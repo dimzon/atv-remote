@@ -1,0 +1,46 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'dev.atvremote'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'dev.atvremote'
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+        resConfigs 'ru', 'en'
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix '.debug'
+        }
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildFeatures {
+        aidl false
+        buildConfig false
+        renderScript false
+        resValues false
+        viewBinding false
+    }
+}
+
+dependencies {
+    implementation project(':core-protocol')
+    // @Keep для Gson-моделей; compileOnly — аннотации в APK не попадают.
+    compileOnly 'androidx.annotation:annotation-jvm:1.9.1'
+}

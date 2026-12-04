@@ -1,0 +1,17 @@
+# Локальные справочники реверса (чужой код) — NEVER publish
+/reference/
+/analysis/
+*.apk
+!gradle/wrapper/gradle-wrapper.jar
+
+# Локная конфигурация и ключи
+local.properties
+*.keystore
+keystore.properties
+/.idea/
+*.iml
+/.gradle/
+/build/
+**/build/
+/captures/
+*.log

@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical" android:layout_width="match_parent"
+    android:layout_height="match_parent" android:padding="12dp">
+
+    <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+        <Spinner android:id="@+id/devices" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" />
+        <Button android:id="@+id/back_to_list" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:text="←" />
+    </LinearLayout>
+
+    <TextView android:id="@+id/status" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:text="@string/not_connected"
+        android:paddingTop="6dp" android:paddingBottom="6dp" />
+
+    <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+        <Button android:id="@+id/btn_home" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:text="@string/home" />
+        <Button android:id="@+id/btn_back" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:text="@string/back" />
+        <Button android:id="@+id/btn_play" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:text="@string/play_pause" />
+        <Button android:id="@+id/btn_log" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:text="@string/log" />
+    </LinearLayout>
+
+    <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:paddingTop="6dp">
+        <Button android:id="@+id/mode_dpad" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:text="@string/dpad" />
+        <Button android:id="@+id/mode_trackpad" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:text="@string/trackpad" />
+        <Button android:id="@+id/mode_keyboard" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:text="@string/keyboard" />
+    </LinearLayout>
+
+    <FrameLayout android:id="@+id/content" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:paddingTop="10dp">
+
+        <LinearLayout android:id="@+id/panel_dpad" android:orientation="vertical"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_gravity="center">
+            <Button android:id="@+id/d_up" android:layout_width="64dp" android:layout_height="56dp"
+                android:layout_gravity="center" android:text="▲" />
+            <LinearLayout android:orientation="horizontal" android:layout_width="wrap_content"
+                android:layout_height="wrap_content">
+                <Button android:id="@+id/d_left" android:layout_width="64dp" android:layout_height="56dp"
+                    android:text="◀" />
+                <Button android:id="@+id/d_ok" android:layout_width="72dp" android:layout_height="56dp"
+                    android:text="OK" />
+                <Button android:id="@+id/d_right" android:layout_width="64dp" android:layout_height="56dp"
+                    android:text="▶" />
+            </LinearLayout>
+            <Button android:id="@+id/d_down" android:layout_width="64dp" android:layout_height="56dp"
+                android:layout_gravity="center" android:text="▼" />
+        </LinearLayout>
+
+        <dev.atvremote.TrackpadView android:id="@+id/panel_trackpad"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:background="@drawable/trackpad_bg" android:visibility="gone" />
+
+        <LinearLayout android:id="@+id/panel_keyboard" android:orientation="vertical"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:visibility="gone" android:layout_gravity="center_horizontal">
+            <EditText android:id="@+id/text" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:hint="@string/text_hint" />
+            <Button android:id="@+id/send_text" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:text="@string/send_text" />
+            <Button android:id="@+id/enter" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:text="@string/enter" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <LinearLayout android:id="@+id/panel_pairing" android:orientation="horizontal"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:visibility="gone" android:paddingTop="8dp">
+        <EditText android:id="@+id/pin" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:hint="@string/pairing_hint"
+            android:inputType="text" android:maxLength="4" />
+        <Button android:id="@+id/pair" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:text="@string/pair" />
+    </LinearLayout>
+</LinearLayout>

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ATV Remote</string>
+    <string name="add_tv">Добавить ТВ</string>
+    <string name="device_name">Имя</string>
+    <string name="device_ip">IP-адрес</string>
+    <string name="device_port">Порт (6466)</string>
+    <string name="connect">Подключиться</string>
+    <string name="disconnect">Отключиться</string>
+    <string name="pairing_title">Сопряжение</string>
+    <string name="pairing_hint">Код с экрана ТВ (4 hex)</string>
+    <string name="pair">Сопрячь</string>
+    <string name="log">Лог протокола</string>
+    <string name="home">Домой</string>
+    <string name="back">Назад</string>
+    <string name="play_pause">Play/Pause</string>
+    <string name="keyboard">Клавиатура</string>
+    <string name="dpad">D-Pad</string>
+    <string name="trackpad">Трекпад</string>
+    <string name="send_text">Отправить текст</string>
+    <string name="text_hint">Текст для ТВ</string>
+    <string name="clear_log">Очистить лог</string>
+    <string name="not_connected">Не подключено</string>
+    <string name="enter">Enter</string>
+</resources>
