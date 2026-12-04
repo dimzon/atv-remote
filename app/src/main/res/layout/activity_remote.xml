@@ -53,33 +53,9 @@
     <FrameLayout android:id="@+id/content" android:layout_width="match_parent"
         android:layout_height="0dp" android:layout_weight="1" android:paddingTop="10dp">
 
-        <LinearLayout android:id="@+id/panel_dpad" android:orientation="vertical"
-            android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:layout_gravity="center">
-            <ImageButton android:id="@+id/d_up" android:layout_width="64dp" android:layout_height="56dp"
-                android:layout_gravity="center" android:background="@drawable/btn_dpad"
-                android:src="@drawable/ic_dpad_up" android:scaleType="fitCenter"
-                android:padding="10dp" android:contentDescription="@string/desc_up" />
-            <LinearLayout android:orientation="horizontal" android:layout_width="wrap_content"
-                android:layout_height="wrap_content">
-                <ImageButton android:id="@+id/d_left" android:layout_width="64dp" android:layout_height="56dp"
-                    android:background="@drawable/btn_dpad" android:src="@drawable/ic_dpad_left"
-                    android:scaleType="fitCenter" android:padding="10dp"
-                    android:contentDescription="@string/desc_left" />
-                <ImageButton android:id="@+id/d_ok" android:layout_width="72dp" android:layout_height="56dp"
-                    android:background="@drawable/btn_dpad" android:src="@drawable/ic_dpad_ok"
-                    android:scaleType="fitCenter" android:padding="10dp"
-                    android:contentDescription="@string/desc_ok" />
-                <ImageButton android:id="@+id/d_right" android:layout_width="64dp" android:layout_height="56dp"
-                    android:background="@drawable/btn_dpad" android:src="@drawable/ic_dpad_right"
-                    android:scaleType="fitCenter" android:padding="10dp"
-                    android:contentDescription="@string/desc_right" />
-            </LinearLayout>
-            <ImageButton android:id="@+id/d_down" android:layout_width="64dp" android:layout_height="56dp"
-                android:layout_gravity="center" android:background="@drawable/btn_dpad"
-                android:src="@drawable/ic_dpad_down" android:scaleType="fitCenter"
-                android:padding="10dp" android:contentDescription="@string/desc_down" />
-        </LinearLayout>
+        <dev.atvremote.DpadView android:id="@+id/dpad"
+            android:layout_width="220dp" android:layout_height="220dp"
+            android:layout_gravity="center" />
 
         <!-- Справа оставлена полоса под кнопку микрофона, чтобы жесты её не задевали. -->
         <dev.atvremote.TrackpadView android:id="@+id/panel_trackpad"

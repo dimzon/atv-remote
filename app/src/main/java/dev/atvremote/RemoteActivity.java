@@ -146,7 +146,7 @@ public final class RemoteActivity extends Activity {
 
         statusView = findViewById(R.id.status);
         imeCaption = findViewById(R.id.ime_caption);
-        panelDpad = findViewById(R.id.panel_dpad);
+        panelDpad = findViewById(R.id.dpad);
         panelTrackpad = findViewById(R.id.panel_trackpad);
         panelKeyboard = findViewById(R.id.panel_keyboard);
         pairingPanel = findViewById(R.id.panel_pairing);
@@ -221,11 +221,13 @@ public final class RemoteActivity extends Activity {
         keyButton(R.id.btn_home, KeyEvent.KEYCODE_HOME);
         keyButton(R.id.btn_back, KeyEvent.KEYCODE_BACK);
         keyButton(R.id.btn_play, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
-        keyButton(R.id.d_up, KeyEvent.KEYCODE_DPAD_UP);
-        keyButton(R.id.d_down, KeyEvent.KEYCODE_DPAD_DOWN);
-        keyButton(R.id.d_left, KeyEvent.KEYCODE_DPAD_LEFT);
-        keyButton(R.id.d_right, KeyEvent.KEYCODE_DPAD_RIGHT);
-        keyButton(R.id.d_ok, KeyEvent.KEYCODE_ENTER);
+        // D-pad как в оригинале: четыре сектора круга и круглая кнопка OK.
+        ((DpadView) findViewById(R.id.dpad)).setListener((action, keyCode) -> {
+            RemoteTV tv = tv();
+            if (tv != null) {
+                tv.sendKeyEvent(action, keyCode);
+            }
+        });
         voiceButton.setOnClickListener(v -> toggleVoice());
 
         findViewById(R.id.mode_dpad).setOnClickListener(v -> showPanel(0));

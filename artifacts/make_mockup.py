@@ -111,15 +111,7 @@ TEMPLATE = r'''<!DOCTYPE html>
       <div class="tab" onclick="tab('keyboard',this)">КЛАВИАТУРА</div>
     </div>
     <div class="content">
-      <div class="panel active" id="dpad"><div class="dpad">
-        <div class="key">__ICON_DPAD_UP__</div>
-        <div class="dpad-mid">
-          <div class="key">__ICON_DPAD_LEFT__</div>
-          <div class="key ok">__ICON_DPAD_OK__</div>
-          <div class="key">__ICON_DPAD_RIGHT__</div>
-        </div>
-        <div class="key">__ICON_DPAD_DOWN__</div>
-      </div></div>
+      <div class="panel active" id="dpad"><svg viewBox="0 0 220 220" width="220" height="220"><circle cx="110" cy="110" r="110" fill="#2b2b2b"/><path d="M110 110 L187.8 32.2 A110 110 0 0 1 187.8 187.8 Z" fill="#4a4a4a"/><path d="M110 110 L187.8 187.8 A110 110 0 0 1 32.2 187.8 Z" fill="#4a4a4a"/><path d="M110 110 L32.2 187.8 A110 110 0 0 1 32.2 32.2 Z" fill="#4a4a4a"/><path d="M110 110 L32.2 32.2 A110 110 0 0 1 187.8 32.2 Z" fill="#4a4a4a"/><line x1="110" y1="110" x2="187.8" y2="32.2" stroke="#212121" stroke-width="2"/><line x1="110" y1="110" x2="187.8" y2="187.8" stroke="#212121" stroke-width="2"/><line x1="110" y1="110" x2="32.2" y2="187.8" stroke="#212121" stroke-width="2"/><line x1="110" y1="110" x2="32.2" y2="32.2" stroke="#212121" stroke-width="2"/><path d="M166.5 84 L192.5 110 M166.5 136 L192.5 110" stroke="#fff" stroke-width="2" fill="none"/><path d="M84 166.5 L110 192.5 M136 166.5 L110 192.5" stroke="#fff" stroke-width="2" fill="none"/><path d="M53.5 84 L27.5 110 M53.5 136 L27.5 110" stroke="#fff" stroke-width="2" fill="none"/><path d="M84 53.5 L110 27.5 M136 53.5 L110 27.5" stroke="#fff" stroke-width="2" fill="none"/><circle cx="110" cy="110" r="45.8" fill="#2b2b2b"/><circle cx="110" cy="110" r="43.8" fill="#616161"/></svg></div>
       <div class="panel" id="trackpad"><div class="trackpad"></div></div>
       <div class="panel" id="keyboard"><div class="keyboard">
         <div class="field">Ввод на ТВ: сюда прилетит текст с пульта</div>
