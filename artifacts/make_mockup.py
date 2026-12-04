@@ -99,12 +99,6 @@ TEMPLATE = r'''<!DOCTYPE html>
       <div class="back">__ICON_BACK__</div>
     </div>
     <div class="state" id="stateText">Подключено</div>
-    <div class="row-icons">
-      <div title="Домой">__ICON_HOME__</div>
-      <div title="Назад">__ICON_BACK__</div>
-      <div title="Воспроизведение/пауза">__ICON_PLAY_PAUSE__</div>
-      <div title="Лог">__ICON_MENU__</div>
-    </div>
     <div class="tabs">
       <div class="tab active" onclick="tab('dpad',this)">D-PAD</div>
       <div class="tab" onclick="tab('trackpad',this)">ТРЕКПАД</div>
@@ -127,7 +121,11 @@ TEMPLATE = r'''<!DOCTYPE html>
     </div>
     <div class="navbar"><span>&#9666;</span><span>&#9675;</span><span>&#9633;</span></div>
   </div></div>
-  <p class="legend">Иконки — из <code>artifacts/tv_remote_icons.py</code>. Кнопки выше переключают состояние и вкладки; это макет, а не рабочий интерфейс.</p>
+  <p class="legend">Иконки — из <code>artifacts/tv_remote_icons.py</code>. Кнопки выше переключают состояние и вкладки; это макет, а     <div class="row-icons">
+      <div title="Назад">__ICON_BACK__</div>
+      <div title="Воспроизведение/пауза">__ICON_PLAY_PAUSE__</div>
+    </div>
+не рабочий интерфейс.</p>
 <script>
   let paired = true, micOpen = false;
   const micOn = `__ICON_MIC__`, micOff = `__ICON_MIC_OFF__`;

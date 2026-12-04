@@ -5,7 +5,6 @@ package dev.atvremote;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -22,7 +21,6 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -47,6 +45,8 @@ public final class RemoteActivity extends Activity {
     private boolean resumed;
     /** ТВ сам просит ввод (SHOWIME): текст поля зеркалится на ТВ живьём. */
     private boolean imeSession;
+    /** Оригинал чередует MEDIA_PLAY / MEDIA_PAUSE. */
+    private boolean mediaPlaying;
     /** Действие редактора, которое ТВ просит выполнить кнопкой Enter. */
     private int imeActionId = 6; // IME_ACTION_DONE
     /** Защита от эха: программные изменения поля не улетают на ТВ. */
@@ -217,10 +217,16 @@ public final class RemoteActivity extends Activity {
         bindService(new Intent(this, ConnectionService.class), connection, Context.BIND_AUTO_CREATE);
 
         findViewById(R.id.back_to_list).setOnClickListener(v -> finish());
-        findViewById(R.id.btn_log).setOnClickListener(v -> showLog());
         keyButton(R.id.btn_home, KeyEvent.KEYCODE_HOME);
         keyButton(R.id.btn_back, KeyEvent.KEYCODE_BACK);
-        keyButton(R.id.btn_play, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+        // Как в оригинале: кнопка чередует MEDIA_PLAY (126) и MEDIA_PAUSE (127).
+        findViewById(R.id.btn_play).setOnClickListener(v -> {
+            RemoteTV tv = tv();
+            if (tv != null) {
+                mediaPlaying = !mediaPlaying;
+                tv.pressKey(mediaPlaying ? 126 : 127);
+            }
+        });
         // D-pad как в оригинале: четыре сектора круга и круглая кнопка OK.
         ((DpadView) findViewById(R.id.dpad)).setListener((action, keyCode) -> {
             RemoteTV tv = tv();
@@ -380,19 +386,6 @@ public final class RemoteActivity extends Activity {
 
     private static boolean isVolumeKey(int keyCode) {
         return keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN;
-    }
-
-    private void showLog() {
-        TextView text = new TextView(this);
-        text.setTextSize(11);
-        text.setText(ProtocolLogStore.get().snapshot());
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(text);
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.log_title)
-                .setView(scroll)
-                .setPositiveButton(android.R.string.ok, null)
-                .show();
     }
 
     @Override

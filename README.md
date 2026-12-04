@@ -2,7 +2,7 @@
 
 Собственный Android-пульт для ТВ-боксов на **старом протоколе** Android TV Remote
 (`com.google.android.tv.remote`, mDNS `_androidtvremote._tcp`). Чистая Java, без AndroidX UI,
-framework Views, R8 — размер release-APK **≈120 КиБ (123 142 байт)**; оригинальное приложение
+framework Views, R8 — размер release-APK **≈120 КиБ (122426 байт)**; оригинальное приложение
 Google — ~7 МБ.
 
 ## Что умеет v1

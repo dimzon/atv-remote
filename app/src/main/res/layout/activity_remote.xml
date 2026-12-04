@@ -15,31 +15,6 @@
         android:layout_height="wrap_content" android:text="@string/not_connected"
         android:paddingTop="6dp" android:paddingBottom="6dp" />
 
-    <!-- Верхний ряд: плоские иконки, как у оригинального пульта. -->
-    <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
-        android:layout_height="wrap_content">
-        <ImageButton android:id="@+id/btn_home" android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="56dp" android:src="@drawable/ic_home"
-            android:scaleType="fitCenter" android:padding="12dp"
-            android:background="?android:attr/selectableItemBackground"
-            android:contentDescription="@string/home" />
-        <ImageButton android:id="@+id/btn_back" android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="56dp" android:src="@drawable/ic_back"
-            android:scaleType="fitCenter" android:padding="12dp"
-            android:background="?android:attr/selectableItemBackground"
-            android:contentDescription="@string/back" />
-        <ImageButton android:id="@+id/btn_play" android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="56dp" android:src="@drawable/ic_play_pause"
-            android:scaleType="fitCenter" android:padding="12dp"
-            android:background="?android:attr/selectableItemBackground"
-            android:contentDescription="@string/desc_play_pause" />
-        <ImageButton android:id="@+id/btn_log" android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="56dp" android:src="@drawable/ic_menu"
-            android:scaleType="fitCenter" android:padding="12dp"
-            android:background="?android:attr/selectableItemBackground"
-            android:contentDescription="@string/log_title" />
-    </LinearLayout>
-
     <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
         android:layout_height="wrap_content" android:paddingTop="6dp">
         <Button android:id="@+id/mode_dpad" android:layout_width="0dp" android:layout_weight="1"
@@ -94,5 +69,24 @@
             android:inputType="text" android:maxLength="4" />
         <Button android:id="@+id/pair" android:layout_width="wrap_content"
             android:layout_height="wrap_content" android:text="@string/pair" />
+    </LinearLayout>
+    <!-- Нижний ряд под большой палец: BACK / HOME / PLAY-PAUSE, как в оригинальном пульте. -->
+    <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:paddingTop="8dp">
+        <ImageButton android:id="@+id/btn_back" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="60dp" android:src="@drawable/ic_back"
+            android:scaleType="fitCenter" android:padding="14dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="@string/back" />
+        <ImageButton android:id="@+id/btn_home" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="60dp" android:src="@drawable/ic_home"
+            android:scaleType="fitCenter" android:padding="14dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="@string/home" />
+        <ImageButton android:id="@+id/btn_play" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="60dp" android:src="@drawable/ic_play_pause"
+            android:scaleType="fitCenter" android:padding="14dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="@string/desc_play_pause" />
     </LinearLayout>
 </LinearLayout>
