@@ -135,7 +135,20 @@ gamma = alpha[0:nonceLen] | nonce        → отображается как 4 h
 format=2 PCM_16BIT)`. Перед START_VOICE отправить VOICE_CONFIG(8000, 16, 2), затем
 START_VOICE, поток VOICE_PACKET(PCM bytes), STOP_VOICE.
 
-## 6. Источники (evidence id)
+## 6. Заметка по живому боксу (192.168.1.21, Android 9)
+
+Проверено на реальном ТВ-боксе: сервер слушает 6466/6467; TLS-handshake на 6466
+отклоняется до сопряжения (ожидаемо), на 6467 — проходит. Сообщения Polo
+PAIRING_REQUEST/OPTIONS/CONFIGURATION и CONFIGURATION_ACK принимаются сервером без
+замечаний; ТВ показывает 4 hex-символа, они совпадают с локально вычисленным
+`gamma = alpha[0] | nonce`. При отправке SECRET сервер этого экземпляра отвечает
+`{"protocol_version":1,"status":400}` (generic error) вместо ожидаемого `SECRET_ACK`.
+Причина не в формуле alpha (совпадает с декомпилированным `AtvRemoteService.apk`) и не
+в Gson-экранировании (исправлено: `disableHtmlEscaping()`). Требуется дополнительная
+отладка именно серверной реализации на этом боксе; на JVM-loopback полный цикл
+сопряжения проходит (see `PoloPairingLoopbackTest`).
+
+## 7. Источники (evidence id)
 
 - `ev_cbed7fd2` / `ev_e9328b52` — package summary (JADX)
 - `ev_a6f8e334` — manifest + strings (apktool)

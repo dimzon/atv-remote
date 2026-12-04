@@ -24,8 +24,10 @@ import dev.atvremote.core.RemoteClient;
 import java.net.InetAddress;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import javax.net.ssl.SSLSocket;
 
 /** Держит соединение с ТВ; UI только посылает команды и показывает состояние. */
@@ -47,6 +49,9 @@ public final class ConnectionService extends Service {
     private RemoteClient client;
     private Device current;
     private String state = "disconnected";
+    private volatile String pendingPin;
+    private volatile CountDownLatch pinLatch;
+    private volatile boolean pairingActive;
     private int widthDip = 1920;
     private int heightDip = 1080;
 
@@ -187,19 +192,38 @@ public final class ConnectionService extends Service {
         });
     }
 
-    /** Сопряжение на порту+1: PIN с экрана ТВ. */
-    public void pair(String pin) {
+    /**
+     * Сопряжение на порту+1. PIN вводится после того, как ТВ показал код:
+     * первый вызов стартует сессию и ждёт код, submitPin() его доставляет.
+     */
+    public void pair(String initialPin) {
+        if (current == null) {
+            return;
+        }
+        pairingActive = true;
+        pendingPin = initialPin;
+        pinLatch = new CountDownLatch(1);
+        if (initialPin != null && !initialPin.isEmpty()) {
+            pinLatch.countDown();
+        }
+        final CountDownLatch latch = pinLatch;
+        setState("pairing...");
         executor.execute(() -> {
-            if (current == null) {
-                return;
-            }
-            setState("pairing...");
             SSLSocket socket = null;
             try {
                 socket = LegacyTls.connect(InetAddress.getByName(current.host), current.port + 1,
                         identity, true, current.key(), 15000, log);
                 PoloClient polo = new PoloClient(socket, "_androidtvremote", "ATV Remote",
-                        () -> pin, log);
+                        () -> {
+                            try {
+                                if (!latch.await(120, TimeUnit.SECONDS)) {
+                                    return null;
+                                }
+                            } catch (InterruptedException e) {
+                                return null;
+                            }
+                            return pendingPin;
+                        }, log);
                 identity.rememberServer(current.key(), polo.pair());
                 saveIdentity();
                 setState("paired, reconnecting");
@@ -208,6 +232,7 @@ public final class ConnectionService extends Service {
                 log.log("Pairing failed: " + e);
                 setState("pairing failed");
             } finally {
+                pairingActive = false;
                 if (socket != null) {
                     try {
                         socket.close();
@@ -216,6 +241,18 @@ public final class ConnectionService extends Service {
                 }
             }
         });
+    }
+
+    public boolean isPairingActive() {
+        return pairingActive;
+    }
+
+    /** Доставить код с экрана ТВ в уже запущенную сессию сопряжения. */
+    public void submitPin(String pin) {
+        pendingPin = pin;
+        if (pinLatch != null) {
+            pinLatch.countDown();
+        }
     }
 
     public void disconnect() {

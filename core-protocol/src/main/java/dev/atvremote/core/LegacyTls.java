@@ -41,8 +41,9 @@ public final class LegacyTls {
         if (!protocols.isEmpty()) {
             socket.setEnabledProtocols(protocols.toArray(new String[0]));
         }
-        String[] suites = socket.getSupportedCipherSuites();
-        socket.setEnabledCipherSuites(suites);
+        // НЕ включаем всё подряд: старые серверы иногда закрывают соединение на ClientHello
+        // с экзотическими наборами (анонимные/экспортные). Оставляем дефолтные suite как в оригинале.
+        String[] suites = socket.getEnabledCipherSuites();
         log.log("TLS protocols=" + Arrays.toString(socket.getEnabledProtocols()));
         log.log("TLS suites=" + suites.length);
         socket.startHandshake();

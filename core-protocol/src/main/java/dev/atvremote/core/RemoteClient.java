@@ -76,6 +76,7 @@ public final class RemoteClient implements AutoCloseable {
 
     private void connectLoop() {
         String reason = "disconnected";
+        boolean pairingRequested = false;
         try {
             log.log("Connecting to " + host.getHostAddress() + ":" + port);
             SSLSocket s = LegacyTls.connect(host, port, identity, false, deviceKey, 15000, log);
@@ -105,6 +106,7 @@ public final class RemoteClient implements AutoCloseable {
             }
         } catch (CertificateException | SSLException e) {
             reason = "TLS handshake failed";
+            pairingRequested = true;
             log.log(reason + ": " + e);
             listener.onPairingNeeded();
         } catch (Exception e) {
@@ -114,7 +116,9 @@ public final class RemoteClient implements AutoCloseable {
         } finally {
             closeSocket();
             running.set(false);
-            listener.onDisconnected(reason);
+            if (!pairingRequested) {
+                listener.onDisconnected(reason);
+            }
         }
     }
 

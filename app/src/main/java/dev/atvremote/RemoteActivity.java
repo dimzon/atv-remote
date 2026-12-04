@@ -144,8 +144,13 @@ public final class RemoteActivity extends Activity {
 
         findViewById(R.id.pair).setOnClickListener(v -> {
             String pin = ((EditText) findViewById(R.id.pin)).getText().toString().trim();
-            if (service != null && !pin.isEmpty()) {
-                service.pair(pin);
+            if (service == null) {
+                return;
+            }
+            if (service.isPairingActive()) {
+                service.submitPin(pin); // сессия уже ждёт код с ТВ
+            } else {
+                service.pair(pin); // стартуем сессию; код можно ввести чуть позже
             }
         });
     }

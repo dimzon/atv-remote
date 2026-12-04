@@ -88,7 +88,8 @@ public final class PoloClient {
         @Keep @SerializedName("secret") String secret;
     }
 
-    private final Gson gson = new GsonBuilder().serializeNulls().create();
+    // disableHtmlEscaping критично: старый Polo-парсер не понимает \u003d вместо '=' в base64
+    private final Gson gson = new GsonBuilder().disableHtmlEscaping().create();
     private final SSLSocket socket;
     private final DataOutputStream out;
     private final DataInputStream in;
@@ -181,7 +182,8 @@ public final class PoloClient {
         outer.addProperty("type", type);
         outer.add("payload", gson.toJsonTree(payload));
         byte[] bytes = outer.toString().getBytes(StandardCharsets.UTF_8);
-        log.log("Polo TX type=" + type + " bytes=" + bytes.length);
+        log.log("Polo TX type=" + type + " bytes=" + bytes.length
+                + (type == TYPE_SECRET ? " payload=" + gson.toJson(payload) : ""));
         out.writeInt(bytes.length);
         out.write(bytes);
         out.flush();
@@ -200,7 +202,8 @@ public final class PoloClient {
         }
         int status = outer.has("status") ? outer.get("status").getAsInt() : -1;
         int receivedType = outer.has("type") ? outer.get("type").getAsInt() : -1;
-        log.log("Polo RX type=" + receivedType + " status=" + status);
+        log.log("Polo RX type=" + receivedType + " status=" + status
+                + (status != STATUS_OK ? " raw=" + new String(bytes, StandardCharsets.UTF_8) : ""));
         if (status != STATUS_OK) {
             throw new IOException("Polo protocol error: status=" + status);
         }
