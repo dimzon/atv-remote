@@ -94,7 +94,7 @@ PING/PONG (в том числе удержание 130 с), INTERACTIVE, KEYEVEN
 
 ## Хранилище
 
-- список ТВ: `SharedPreferences` + Gson JSON (`@Keep` + `@SerializedName` обязательны — см. AGENTS.md);
+- список ТВ: `SharedPreferences` + Gson JSON (`@Keep` + `@SerializedName` на классе и каждом поле — обязательное правило проекта);
 - identity и доверенные сертификаты: `SharedPreferences` + компактный бинарный блоб `IdentityStore`;
 - лог: только в памяти (кольцевой буфер).
 

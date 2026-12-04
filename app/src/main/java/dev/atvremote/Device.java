@@ -6,7 +6,7 @@ package dev.atvremote;
 import androidx.annotation.Keep;
 import com.google.gson.annotations.SerializedName;
 
-/** Сериализуется через Gson — строгое правило @Keep + @SerializedName (AGENTS.md). */
+/** Сериализуется через Gson — строгое правило @Keep + @SerializedName. */
 @Keep
 public final class Device {
     @Keep @SerializedName("name") public String name;

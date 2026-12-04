@@ -28,7 +28,7 @@ import javax.net.ssl.SSLSocket;
 
 /**
  * Клиентская сторона Google Polo (JSON wire) поверх уже установленного TLS-сокета.
- * Для Gson-моделей соблюдается правило AGENTS.md: @Keep + @SerializedName на каждом поле.
+ * Для Gson-моделей: @Keep + @SerializedName на классе и каждом поле.
  */
 public final class PoloClient {
     public interface PinSupplier {

@@ -6,6 +6,7 @@
 !gradle/wrapper/gradle-wrapper.jar
 
 # Локальная конфигурация и ключи
+/AGENTS.md
 local.properties
 *.keystore
 keystore.properties
