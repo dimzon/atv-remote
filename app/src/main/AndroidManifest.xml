@@ -14,7 +14,8 @@
 
     <application
         android:allowBackup="false"
-        android:icon="@mipmap/ic_launcher_tvremote"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="ATV Remote"
         android:theme="@style/AppTheme">
 

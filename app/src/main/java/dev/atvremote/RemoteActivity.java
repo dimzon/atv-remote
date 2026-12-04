@@ -41,6 +41,7 @@ public final class RemoteActivity extends Activity {
     private View panelTrackpad;
     private View panelKeyboard;
     private LinearLayout pairingPanel;
+    private EditText pinField;
     private ImageButton voiceButton;
     private EditText textField;
     private boolean resumed;
@@ -58,6 +59,9 @@ public final class RemoteActivity extends Activity {
             statusView.setText(text);
             pairingPanel.setVisibility(state == RemoteTV.State.PAIRING_REQUIRED
                     || state == RemoteTV.State.PAIRING ? View.VISIBLE : View.GONE);
+            if (state == RemoteTV.State.CONNECTED) {
+                clearPin(); // код больше не нужен: поле чистим, клавиатуру прячем
+            }
         }
 
         @Override
@@ -146,6 +150,7 @@ public final class RemoteActivity extends Activity {
         panelTrackpad = findViewById(R.id.panel_trackpad);
         panelKeyboard = findViewById(R.id.panel_keyboard);
         pairingPanel = findViewById(R.id.panel_pairing);
+        pinField = findViewById(R.id.pin);
         voiceButton = findViewById(R.id.btn_voice);
         textField = findViewById(R.id.text);
         // Живой ввод: каждое изменение поля (набор, backspace телефона) уходит на ТВ composing-текстом.
@@ -245,7 +250,7 @@ public final class RemoteActivity extends Activity {
         });
 
         findViewById(R.id.pair).setOnClickListener(v -> {
-            String pin = ((EditText) findViewById(R.id.pin)).getText().toString().trim();
+            String pin = pinField.getText().toString().trim();
             if (service == null) {
                 return;
             }
@@ -262,6 +267,16 @@ public final class RemoteActivity extends Activity {
         applying = true;
         textField.setText("");
         applying = false;
+    }
+
+    /** После успешного сопряжения: пустое поле кода и убранная клавиатура. */
+    private void clearPin() {
+        pinField.setText("");
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(pinField.getWindowToken(), 0);
+        }
     }
 
     private TrackpadView trackpad() {
@@ -322,7 +337,8 @@ public final class RemoteActivity extends Activity {
     }
 
     private void keyButton(int id, int keyCode) {
-        ((Button) findViewById(id)).setOnClickListener(v -> {
+        View button = findViewById(id);
+        button.setOnClickListener(v -> {
             RemoteTV tv = tv();
             if (tv != null) {
                 tv.pressKey(keyCode);
@@ -371,7 +387,7 @@ public final class RemoteActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(text);
         new AlertDialog.Builder(this)
-                .setTitle(R.string.log)
+                .setTitle(R.string.log_title)
                 .setView(scroll)
                 .setPositiveButton(android.R.string.ok, null)
                 .show();

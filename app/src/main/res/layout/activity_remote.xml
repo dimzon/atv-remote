@@ -15,16 +15,29 @@
         android:layout_height="wrap_content" android:text="@string/not_connected"
         android:paddingTop="6dp" android:paddingBottom="6dp" />
 
+    <!-- Верхний ряд: плоские иконки, как у оригинального пульта. -->
     <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
         android:layout_height="wrap_content">
-        <Button android:id="@+id/btn_home" android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="wrap_content" android:text="@string/home" />
-        <Button android:id="@+id/btn_back" android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="wrap_content" android:text="@string/back" />
-        <Button android:id="@+id/btn_play" android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="wrap_content" android:text="@string/play_pause" />
-        <Button android:id="@+id/btn_log" android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="wrap_content" android:text="@string/log" />
+        <ImageButton android:id="@+id/btn_home" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="56dp" android:src="@drawable/ic_home"
+            android:scaleType="fitCenter" android:padding="12dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="@string/home" />
+        <ImageButton android:id="@+id/btn_back" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="56dp" android:src="@drawable/ic_back"
+            android:scaleType="fitCenter" android:padding="12dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="@string/back" />
+        <ImageButton android:id="@+id/btn_play" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="56dp" android:src="@drawable/ic_play_pause"
+            android:scaleType="fitCenter" android:padding="12dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="@string/desc_play_pause" />
+        <ImageButton android:id="@+id/btn_log" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="56dp" android:src="@drawable/ic_menu"
+            android:scaleType="fitCenter" android:padding="12dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="@string/log_title" />
     </LinearLayout>
 
     <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
@@ -43,19 +56,29 @@
         <LinearLayout android:id="@+id/panel_dpad" android:orientation="vertical"
             android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:layout_gravity="center">
-            <Button android:id="@+id/d_up" android:layout_width="64dp" android:layout_height="56dp"
-                android:layout_gravity="center" android:text="▲" />
+            <ImageButton android:id="@+id/d_up" android:layout_width="64dp" android:layout_height="56dp"
+                android:layout_gravity="center" android:background="@drawable/btn_dpad"
+                android:src="@drawable/ic_dpad_up" android:scaleType="fitCenter"
+                android:padding="10dp" android:contentDescription="@string/desc_up" />
             <LinearLayout android:orientation="horizontal" android:layout_width="wrap_content"
                 android:layout_height="wrap_content">
-                <Button android:id="@+id/d_left" android:layout_width="64dp" android:layout_height="56dp"
-                    android:text="◀" />
-                <Button android:id="@+id/d_ok" android:layout_width="72dp" android:layout_height="56dp"
-                    android:text="OK" />
-                <Button android:id="@+id/d_right" android:layout_width="64dp" android:layout_height="56dp"
-                    android:text="▶" />
+                <ImageButton android:id="@+id/d_left" android:layout_width="64dp" android:layout_height="56dp"
+                    android:background="@drawable/btn_dpad" android:src="@drawable/ic_dpad_left"
+                    android:scaleType="fitCenter" android:padding="10dp"
+                    android:contentDescription="@string/desc_left" />
+                <ImageButton android:id="@+id/d_ok" android:layout_width="72dp" android:layout_height="56dp"
+                    android:background="@drawable/btn_dpad" android:src="@drawable/ic_dpad_ok"
+                    android:scaleType="fitCenter" android:padding="10dp"
+                    android:contentDescription="@string/desc_ok" />
+                <ImageButton android:id="@+id/d_right" android:layout_width="64dp" android:layout_height="56dp"
+                    android:background="@drawable/btn_dpad" android:src="@drawable/ic_dpad_right"
+                    android:scaleType="fitCenter" android:padding="10dp"
+                    android:contentDescription="@string/desc_right" />
             </LinearLayout>
-            <Button android:id="@+id/d_down" android:layout_width="64dp" android:layout_height="56dp"
-                android:layout_gravity="center" android:text="▼" />
+            <ImageButton android:id="@+id/d_down" android:layout_width="64dp" android:layout_height="56dp"
+                android:layout_gravity="center" android:background="@drawable/btn_dpad"
+                android:src="@drawable/ic_dpad_down" android:scaleType="fitCenter"
+                android:padding="10dp" android:contentDescription="@string/desc_down" />
         </LinearLayout>
 
         <!-- Справа оставлена полоса под кнопку микрофона, чтобы жесты её не задевали. -->

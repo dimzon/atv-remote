@@ -138,7 +138,7 @@ public final class MainActivity extends ListActivity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(text);
         new AlertDialog.Builder(this)
-                .setTitle(R.string.log)
+                .setTitle(R.string.log_title)
                 .setView(scroll)
                 .setNeutralButton(R.string.clear_log, (d, w) -> ProtocolLogStore.get().clear())
                 .setPositiveButton(android.R.string.ok, null)

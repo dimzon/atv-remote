@@ -10,7 +10,8 @@
     <string name="pairing_title">Сопряжение</string>
     <string name="pairing_hint">Код с экрана ТВ (4 hex)</string>
     <string name="pair">Сопрячь</string>
-    <string name="log">Лог протокола</string>
+    <string name="log">Лог</string>
+    <string name="log_title">Лог протокола</string>
     <string name="home">Домой</string>
     <string name="back">Назад</string>
     <string name="play_pause">Play/Pause</string>
@@ -33,4 +34,10 @@
     <string name="mic_denied">Без доступа к микрофону голосовой поиск не работает</string>
     <string name="mic_unavailable">Микрофон недоступен</string>
     <string name="ime_active">Ввод на ТВ: %1$s</string>
+    <string name="desc_play_pause">Воспроизведение/пауза</string>
+    <string name="desc_up">Вверх</string>
+    <string name="desc_down">Вниз</string>
+    <string name="desc_left">Влево</string>
+    <string name="desc_right">Вправо</string>
+    <string name="desc_ok">ОК</string>
 </resources>

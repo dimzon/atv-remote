@@ -2,7 +2,7 @@
 
 Собственный Android-пульт для ТВ-боксов на **старом протоколе** Android TV Remote
 (`com.google.android.tv.remote`, mDNS `_androidtvremote._tcp`). Чистая Java, без AndroidX UI,
-framework Views, R8 — размер release-APK **≈101 КиБ (103 098 байт)**; оригинальное приложение
+framework Views, R8 — размер release-APK **≈122 КиБ (125 170 байт)**; оригинальное приложение
 Google — ~7 МБ.
 
 ## Что умеет v1
@@ -13,6 +13,7 @@ Google — ~7 МБ.
 - Сопряжение Google Polo (JSON wire, PIN 4 hex-символа) с сохранением сертификата ТВ.
 - D-Pad, трекпад (жесты разбирает сам ТВ), клавиатура (`commitText`).
 - **Аппаратные кнопки громкости телефона** управляют громкостью ТВ (как в оригинале).
+- Оформление: векторные иконки пульта и adaptive-иконка приложения (генератор в `analysis/`, в git не входит).
 - **Голосовой поиск**: кнопка микрофона → ТВ открывает микрофон пульта → PCM 8 кГц потоком
   на ТВ → на ТВ открывается поиск с живым распознаванием.
 - **Живой ввод с телефона**: когда ТВ открывает поле ввода (SHOWIME), пульт показывает
@@ -45,7 +46,7 @@ docs/            protocol-v1.md — спецификация протокола,
 ```bash
 ./gradlew :core-protocol:test     # 29 тестов: пакеты + автомат RemoteTV + JVM-loopback Polo/TLS
 ./gradlew :app:assembleDebug      # APK для установки
-./gradlew :app:assembleRelease    # R8 + shrinkResources, ≈101 КиБ
+./gradlew :app:assembleRelease    # R8 + shrinkResources, ≈122 КиБ
 ```
 
 Логика протокола отлаживается **без Android**: тесты поднимают TLS-сервер на loopback и
