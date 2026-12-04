@@ -4,13 +4,14 @@
 *.apk
 !gradle/wrapper/gradle-wrapper.jar
 
-# Локная конфигурация и ключи
+# Локальная конфигурация и ключи
 local.properties
 *.keystore
 keystore.properties
 /.idea/
 *.iml
 /.gradle/
+/.zcode/
 /build/
 **/build/
 /captures/

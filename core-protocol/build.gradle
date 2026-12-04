@@ -14,3 +14,13 @@ dependencies {
     compileOnly 'androidx.annotation:annotation-jvm:1.9.1'
     testImplementation 'junit:junit:4.13.2'
 }
+
+// Живая проверка на настоящем ТВ (сеть, не для CI):
+//   gradlew :core-protocol:livePair --args="--host <ip> [--pin-file f] [--key keyCode]"
+tasks.register('livePair', JavaExec) {
+    group = 'verification'
+    description = 'Pairs with a real TV box and checks the control channel (JVM client, no Android).'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.atvremote.core.LivePair'
+    standardInput = System.in
+}

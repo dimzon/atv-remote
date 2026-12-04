@@ -4,10 +4,14 @@
  */
 package dev.atvremote.core;
 
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Бинарный протокол v1: [version=1][type:u8][payloadLen:u16 BE][payload].
@@ -17,6 +21,7 @@ public final class PacketCodec {
     public static final int VERSION = 1;
     public static final int HEADER_SIZE = 4;
     public static final int MAX_PACKET_SIZE = 65539;
+    public static final int MAX_STRING_LENGTH = 1024;
 
     public static final int MT_CONFIGURE = 0;
     public static final int MT_KEYEVENT = 2;
@@ -53,6 +58,10 @@ public final class PacketCodec {
     public static final int MT_BUNDLE = 35;
     public static final int MT_CAPABILITIES = 36;
 
+    // CONFIGURE (PacketConstants): оригинал шлёт 32 указателя и режим «виртуальный пульт».
+    public static final int MAX_POINTERS = 32;
+    public static final int INPUT_MODE_VIRTUAL_REMOTE = 3;
+
     // Bundle-маркеры из PacketConstants
     private static final int BUNDLE_MARKER_INTERNAL = 0x00FA0000;
     public static final short BM_S_HELLO = 1;
@@ -60,14 +69,22 @@ public final class PacketCodec {
     public static final short BM_S_HELLO2 = 3;
     public static final short BM_C_CURRENT_ID = 4;
 
-    private long index;
+    /** KEYEVENT: [index:long][action:int][keyCode:int]. Нажатие — два сообщения: DOWN, затем UP. */
+    public static final int ACTION_DOWN = 0;
+    public static final int ACTION_UP = 1;
 
-    public byte[] keyEvent(int keyCode, int metaState) {
+    private final AtomicLong index = new AtomicLong();
+
+    public byte[] keyEvent(int action, int keyCode) {
         return packet(MT_KEYEVENT, ByteBuffer.allocate(16)
-                .putLong(index++).putInt(keyCode).putInt(metaState).array());
+                .putLong(index.getAndIncrement()).putInt(action).putInt(keyCode).array());
     }
 
-    /** Одна запись истории жеста: время + координаты всех указателей (dip). */
+    /**
+     * Одна запись истории жеста: время + координаты всех указателей.
+     * В режиме INPUT_MODE_VIRTUAL_REMOTE сервер ждёт сырые пиксели (density 1.0) —
+     * его пороги жестов (10 единиц) настроены на них.
+     */
     public static final class Touch {
         public final long time;
         public final float[] xs;
@@ -80,8 +97,21 @@ public final class PacketCodec {
         }
     }
 
+    /**
+     * action — полный MotionEvent.getAction() (действие + индекс указателя в старшем байте).
+     * Число записей не кодируется: сервер выводит его из размера пакета (до 240).
+     */
     public byte[] motionEvent(int action, int[] pointerIds, Touch[] touches) {
-        int size = 4 + 1 + pointerIds.length * 4 + 1
+        // Ограничения сервера: указателей меньше 32 с id 0..31, записей не больше 240.
+        if (pointerIds.length > 31 || touches.length > 240) {
+            throw new IllegalArgumentException("at most 31 pointers and 240 touches");
+        }
+        for (int id : pointerIds) {
+            if (id < 0 || id > 31) {
+                throw new IllegalArgumentException("pointer id must be 0..31, got " + id);
+            }
+        }
+        int size = 4 + 1 + pointerIds.length * 4
                 + touches.length * (8 + pointerIds.length * 8);
         ByteBuffer b = buffer(size);
         b.putInt(action);
@@ -89,7 +119,6 @@ public final class PacketCodec {
         for (int id : pointerIds) {
             b.putInt(id);
         }
-        b.put((byte) touches.length);
         for (Touch t : touches) {
             b.putLong(t.time);
             if (t.xs.length != pointerIds.length || t.ys.length != pointerIds.length) {
@@ -102,14 +131,30 @@ public final class PacketCodec {
         return packet(MT_MOTIONEVENT, b.array());
     }
 
-    public byte[] configure(int widthDip, int heightDip, int maxPointers, int maxTouches, String name) {
-        ByteBuffer b = buffer(10 + 1 + 1 + 1 + 1 + 1 + (name == null ? 0 : 5 + name.getBytes(StandardCharsets.UTF_8).length));
-        b.putInt(widthDip).putInt(heightDip);
-        b.put((byte) maxPointers).put((byte) maxTouches);
+    /**
+     * CONFIGURE: [width][height][maxPointers][inputMode][0][0][name].
+     * Сервер отвечает CONFIGURE_FAILURE с причиной 1 (размер вне 1..10000),
+     * 2 (inputMode вне 0..3) или 4 (maxPointers вне 1..32).
+     */
+    public byte[] configure(int width, int height, int maxPointers, int inputMode, String name) {
+        ByteBuffer b = buffer(8 + 1 + 1 + 1 + 1 + 1 + (name == null ? 0 : 5 + name.getBytes(StandardCharsets.UTF_8).length));
+        b.putInt(width).putInt(height);
+        b.put((byte) maxPointers).put((byte) inputMode);
         b.put((byte) 0).put((byte) 0);
         putCharSequence(b, name);
-        trimAndFlip(b);
         return packet(MT_CONFIGURE, Arrays.copyOf(b.array(), b.position()));
+    }
+
+    /**
+     * Конфигурация как в оригинальном пульте: 1×1, 32 указателя, INPUT_MODE_VIRTUAL_REMOTE.
+     * В этом режиме жесты трекпада (свайпы → D-pad, тап → OK) разбирает сам ТВ.
+     */
+    public byte[] configureVirtualRemote(String name) {
+        return configure(1, 1, MAX_POINTERS, INPUT_MODE_VIRTUAL_REMOTE, name);
+    }
+
+    public byte[] interactive(boolean interactive) {
+        return packet(MT_INTERACTIVE, new byte[]{(byte) (interactive ? 1 : 0)});
     }
 
     public byte[] commitText(String text, int newCursorPosition) {
@@ -134,44 +179,92 @@ public final class PacketCodec {
         return packet(MT_IME_MESSAGE, b.array());
     }
 
-    public byte[] bundleHello(short messageType, Object... entries) {
-        // Marker | type (int), entry count (short), variable type ids (bytes), then values.
-        int valueSize = 0;
-        byte[] ids = new byte[entries.length];
-        for (int i = 0; i < entries.length; i++) {
-            Object value = entries[i];
-            if (value instanceof Integer) {
-                ids[i] = 2;
-                valueSize += 4;
-            } else if (value instanceof Long) {
-                ids[i] = 3;
-                valueSize += 8;
-            } else if (value instanceof String) {
-                ids[i] = 6;
-                valueSize += 5 + ((String) value).getBytes(StandardCharsets.UTF_8).length;
-            } else if (value instanceof Boolean) {
-                ids[i] = 5;
-                valueSize += 1;
-            } else {
-                throw new IllegalArgumentException("Unsupported bundle value type");
-            }
+    /**
+     * BUNDLE: [0x00FA0000|type:int][n:short][types:bytes×n] + [key:cs][value]×n
+     * (encodeTransmitBundle). Аргументы — пары «ключ, значение»
+     * (Byte/Short/Integer/Long/Float/Boolean/String).
+     */
+    public byte[] bundle(short messageType, Object... keyValues) {
+        if (messageType < BM_S_HELLO || messageType > BM_C_CURRENT_ID || (keyValues.length & 1) != 0) {
+            throw new IllegalArgumentException("bundle needs message type 1..4 and key/value pairs");
         }
-        ByteBuffer b = buffer(4 + 2 + ids.length + valueSize);
-        b.putInt(BUNDLE_MARKER_INTERNAL | messageType);
-        b.putShort((short) entries.length);
-        b.put(ids);
-        for (Object value : entries) {
-            if (value instanceof Integer) {
-                b.putInt((Integer) value);
-            } else if (value instanceof Long) {
-                b.putLong((Long) value);
-            } else if (value instanceof Boolean) {
-                b.put((byte) ((Boolean) value ? 1 : 0));
-            } else {
-                putCharSequence(b, (String) value);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(bytes);
+        try {
+            out.writeInt(BUNDLE_MARKER_INTERNAL | messageType);
+            out.writeShort(keyValues.length / 2);
+            for (int i = 0; i < keyValues.length; i += 2) {
+                out.writeByte(bundleType(keyValues[i + 1]));
             }
+            for (int i = 0; i < keyValues.length; i += 2) {
+                writeCharSequence(out, (String) keyValues[i]);
+                Object value = keyValues[i + 1];
+                switch (bundleType(value)) {
+                    case 0:
+                        out.writeByte((Byte) value);
+                        break;
+                    case 1:
+                        out.writeShort((Short) value);
+                        break;
+                    case 2:
+                        out.writeInt((Integer) value);
+                        break;
+                    case 3:
+                        out.writeLong((Long) value);
+                        break;
+                    case 4:
+                        out.writeFloat((Float) value);
+                        break;
+                    case 5:
+                        out.writeBoolean((Boolean) value);
+                        break;
+                    default:
+                        writeCharSequence(out, (String) value);
+                }
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException(e); // ByteArrayOutputStream не бросает IOException
         }
-        return packet(MT_BUNDLE, Arrays.copyOf(b.array(), b.position()));
+        return packet(MT_BUNDLE, bytes.toByteArray());
+    }
+
+    private static int bundleType(Object value) {
+        if (value instanceof Byte) {
+            return 0;
+        }
+        if (value instanceof Short) {
+            return 1;
+        }
+        if (value instanceof Integer) {
+            return 2;
+        }
+        if (value instanceof Long) {
+            return 3;
+        }
+        if (value instanceof Float) {
+            return 4;
+        }
+        if (value instanceof Boolean) {
+            return 5;
+        }
+        if (value instanceof String) {
+            return 6;
+        }
+        throw new IllegalArgumentException("Unsupported bundle value type");
+    }
+
+    private static void writeCharSequence(DataOutputStream out, String text) throws IOException {
+        if (text == null) {
+            out.writeByte(1);
+            return;
+        }
+        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > MAX_STRING_LENGTH) {
+            throw new IllegalArgumentException("string too long");
+        }
+        out.writeByte(0);
+        out.writeInt(bytes.length);
+        out.write(bytes);
     }
 
     public byte[] string(String text) {
@@ -187,20 +280,13 @@ public final class PacketCodec {
         return packet(MT_VOICE_PACKET, pcm);
     }
 
+    /** PING шлёт только ТВ; клиент обязан отвечать PONG (клиентский PING сервер не понимает). */
     public static byte[] ping() {
         return new byte[]{VERSION, MT_PING, 0, 0};
     }
 
     public static byte[] pong() {
         return new byte[]{VERSION, MT_PONG, 0, 0};
-    }
-
-    public static byte[] showImeSimple() {
-        return new byte[]{VERSION, MT_SHOWIME, 0, 0};
-    }
-
-    public static byte[] hideIme() {
-        return new byte[]{VERSION, MT_HIDEIME, 0, 0};
     }
 
     public static byte[] startVoice() {
@@ -267,10 +353,6 @@ public final class PacketCodec {
             byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
             b.put((byte) 0).putInt(bytes.length).put(bytes);
         }
-    }
-
-    private static void trimAndFlip(ByteBuffer b) {
-        // No-op: вызывающие используют Arrays.copyOf(b.array(), b.position()).
     }
 
     private static byte[] packet(int type, byte[] payload) {

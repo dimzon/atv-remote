@@ -20,33 +20,45 @@ public class PacketCodecTest {
     }
 
     @Test
-    public void keyEventHasIndexKeycodeAndMetaState() {
+    public void keyEventIsIndexActionKeyCode() {
+        // Как в оригинале: encodeKeyEvent(index, action, keyCode); сервер ждёт action 0 (DOWN) / 1 (UP).
         PacketCodec codec = new PacketCodec();
-        byte[] packet = codec.keyEvent(24, 0); // VOLUME_UP
+        byte[] packet = codec.keyEvent(PacketCodec.ACTION_DOWN, 24); // VOLUME_UP
         assertArrayEquals(new byte[]{1, 2, 0, 16}, java.util.Arrays.copyOf(packet, 4));
         ByteBuffer b = ByteBuffer.wrap(packet, 4, 16);
         assertEquals(0L, b.getLong());
-        assertEquals(24, b.getInt());
         assertEquals(0, b.getInt());
+        assertEquals(24, b.getInt());
 
-        byte[] next = codec.keyEvent(25, 0); // VOLUME_DOWN, следующий индекс
-        assertEquals(1L, ByteBuffer.wrap(next, 4, 8).getLong());
+        byte[] next = codec.keyEvent(PacketCodec.ACTION_UP, 24);
+        ByteBuffer n = ByteBuffer.wrap(next, 4, 16);
+        assertEquals(1L, n.getLong()); // следующий индекс
+        assertEquals(1, n.getInt());
+        assertEquals(24, n.getInt());
     }
 
     @Test
     public void configureMatchesReferenceLayout() {
-        byte[] packet = new PacketCodec().configure(1920, 1080, (byte) 8, (byte) 240, "Phone");
+        // Как в оригинале: encodeConfigure(1, 1, MAX_POINTERS=32, INPUT_MODE_VIRTUAL_REMOTE=3, name)
+        byte[] packet = new PacketCodec().configureVirtualRemote("Phone");
         assertEquals(1, packet[0]);
         assertEquals(0, packet[1]);
         ByteBuffer b = ByteBuffer.wrap(packet, 4, packet.length - 4);
-        assertEquals(1920, b.getInt());
-        assertEquals(1080, b.getInt());
-        assertEquals(8, b.get() & 0xFF);
-        assertEquals(240, b.get() & 0xFF);
+        assertEquals(1, b.getInt());
+        assertEquals(1, b.getInt());
+        assertEquals(32, b.get() & 0xFF);
+        assertEquals(3, b.get() & 0xFF); // inputMode, не «maxTouches»: иначе CONFIGURE_FAILURE 2
         assertEquals(0, b.get());
         assertEquals(0, b.get());
         assertEquals(0, b.get()); // charSequence: non-null
         assertEquals(5, b.getInt());
+        assertEquals("Phone", new String(packet, b.position(), 5, java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void interactiveIsOneFlagByte() {
+        assertArrayEquals(new byte[]{1, 19, 0, 1, 1}, new PacketCodec().interactive(true));
+        assertArrayEquals(new byte[]{1, 19, 0, 1, 0}, new PacketCodec().interactive(false));
     }
 
     @Test
@@ -65,17 +77,66 @@ public class PacketCodecTest {
 
     @Test
     public void motionEventEncodesPointersAndHistory() {
+        // Размер на проводе сервер проверяет строго: 4 + 1 + 4*n + records*(8 + 8*n), без байта count.
         byte[] packet = new PacketCodec().motionEvent(0, new int[]{0},
                 new PacketCodec.Touch[]{new PacketCodec.Touch(123L, new float[]{10.5f}, new float[]{20.5f})});
         assertEquals(3, packet[1]);
+        assertEquals(4 + 4 + 1 + 4 + 8 + 4 + 4, packet.length);
         ByteBuffer b = ByteBuffer.wrap(packet, 4, packet.length - 4);
         assertEquals(0, b.getInt());
         assertEquals(1, b.get() & 0xFF);
         assertEquals(0, b.getInt());
-        assertEquals(1, b.get() & 0xFF);
         assertEquals(123L, b.getLong());
         assertEquals(10.5f, b.getFloat(), 0.001f);
         assertEquals(20.5f, b.getFloat(), 0.001f);
+        assertEquals(0, b.remaining());
+
+        // Полный action: ACTION_POINTER_UP (6) с индексом указателя 1 в старшем байте.
+        byte[] twoPointers = new PacketCodec().motionEvent((1 << 8) | 6, new int[]{0, 1},
+                new PacketCodec.Touch[]{
+                        new PacketCodec.Touch(5L, new float[]{1f, 2f}, new float[]{3f, 4f}),
+                        new PacketCodec.Touch(6L, new float[]{1f, 2f}, new float[]{3f, 4f})});
+        ByteBuffer p = ByteBuffer.wrap(twoPointers, 4, twoPointers.length - 4);
+        assertEquals((1 << 8) | 6, p.getInt());
+        assertEquals(2, p.get() & 0xFF);
+        assertEquals(4 + 4 + 1 + 8 + 2 * (8 + 16), twoPointers.length);
+    }
+
+    @Test
+    public void bundleCarriesKeysThenValues() {
+        // encodeTransmitBundle: marker|type, счётчик, типы значений, затем «ключ, значение» каждой записи.
+        byte[] packet = new PacketCodec().bundle(PacketCodec.BM_S_HELLO,
+                "b", (byte) 7, "s", (short) 300, "i", 70000, "l", 1L << 40, "f", 1.5f, "ok", true, "n", "x");
+        assertEquals(35, packet[1]);
+        assertEquals(4 + 4 + 2 + 7 + 7 + 8 + 10 + 14 + 10 + 8 + 12, packet.length);
+        ByteBuffer b = ByteBuffer.wrap(packet, 4, packet.length - 4);
+        assertEquals(0x00FA0001, b.getInt()); // 0x00FA0000 | BUNDLE_MESSAGE_S_HELLO
+        assertEquals(7, b.getShort());
+        assertArrayEquals(new byte[]{0, 1, 2, 3, 4, 5, 6},
+                java.util.Arrays.copyOfRange(packet, b.position(), b.position() + 7));
+        b.position(b.position() + 7);
+        assertEquals("b", bundleString(b));
+        assertEquals(7, b.get());
+        assertEquals("s", bundleString(b));
+        assertEquals(300, b.getShort());
+        assertEquals("i", bundleString(b));
+        assertEquals(70000, b.getInt());
+        assertEquals("l", bundleString(b));
+        assertEquals(1L << 40, b.getLong());
+        assertEquals("f", bundleString(b));
+        assertEquals(1.5f, b.getFloat(), 0.001f);
+        assertEquals("ok", bundleString(b));
+        assertEquals(1, b.get());
+        assertEquals("n", bundleString(b));
+        assertEquals("x", bundleString(b));
+        assertEquals(0, b.remaining());
+    }
+
+    private static String bundleString(ByteBuffer b) {
+        assertEquals(0, b.get()); // не null
+        byte[] bytes = new byte[b.getInt()];
+        b.get(bytes);
+        return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
     }
 
     @Test

@@ -6,19 +6,28 @@ package dev.atvremote.core;
 
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.net.InetAddress;
+import java.net.SocketException;
+import java.security.cert.CertificateException;
 import java.util.Arrays;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLSocket;
-import java.security.cert.CertificateException;
 
-/** Постоянное mTLS-соединение с ТВ: чтение пакетов, ping/keepalive, авторазъединение. */
+/**
+ * Одно mTLS-соединение с ТВ: чтение пакетов и ответ на PING. Экземпляр — одна попытка
+ * подключения; переподключение делает владелец (новый экземпляр).
+ *
+ * <p>Keepalive в этом протоколе односторонний: PING шлёт только ТВ, клиент отвечает PONG.
+ * Клиентский PING сервер не понимает (unknown type). Поэтому клиент сам ничего не шлёт
+ * и держит чтение без таймаута — в простое ТВ молчит по две минуты.
+ */
 public final class RemoteClient implements AutoCloseable {
     public interface Listener {
         void onConnected();
@@ -32,6 +41,14 @@ public final class RemoteClient implements AutoCloseable {
         void onError(String message);
     }
 
+    /**
+     * Пока клиент интерактивен (экран пульта на переднем плане), ТВ шлёт PING каждые ~5 с
+     * и разрывает соединение после трёх неотвеченных. Значит тишина дольше этого порога
+     * при интерактивном клиенте = ТВ пропал, соединение мёртво.
+     */
+    private static final long INTERACTIVE_SILENCE_MS = 20000;
+    private static final long WATCHDOG_PERIOD_MS = 2000;
+
     private final InetAddress host;
     private final int port;
     private final String deviceKey;
@@ -39,19 +56,17 @@ public final class RemoteClient implements AutoCloseable {
     private final ProtocolLog log;
     private final Listener listener;
     private final AtomicBoolean running = new AtomicBoolean(false);
-    private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "atv-remote-net");
-        t.setDaemon(true);
-        return t;
-    });
-    private final ScheduledExecutorService pinger = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "atv-remote-ping");
+    private final AtomicLong lastRx = new AtomicLong();
+    private final PacketCodec keys = new PacketCodec(); // сквозной index для KEYEVENT
+    private final ScheduledExecutorService watchdog = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "atv-remote-watchdog");
         t.setDaemon(true);
         return t;
     });
     private volatile SSLSocket socket;
     private volatile DataOutputStream out;
-    private volatile int missedPongs;
+    private volatile boolean interactive;
+    private volatile boolean closedByUser;
 
     public RemoteClient(InetAddress host, int port, String deviceKey, IdentityStore identity,
                         ProtocolLog log, Listener listener) {
@@ -67,72 +82,101 @@ public final class RemoteClient implements AutoCloseable {
         if (!running.compareAndSet(false, true)) {
             return;
         }
-        worker.execute(this::connectLoop);
+        Thread thread = new Thread(this::connectLoop, "atv-remote-net");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     public boolean isConnected() {
-        return running.get() && socket != null && socket.isConnected() && !socket.isClosed();
+        SSLSocket s = socket;
+        return running.get() && s != null && s.isConnected() && !s.isClosed();
+    }
+
+    /** Интерактивен = экран пульта на переднем плане; ТВ начинает пинговать каждые ~5 с. */
+    public void setInteractive(boolean value) {
+        if (interactive == value) {
+            return;
+        }
+        interactive = value;
+        send(new PacketCodec().interactive(value));
+        if (value) {
+            watchdogTick(); // пока клиент был неинтерактивен, тишина не проверялась — соединение может быть уже мёртвым
+        }
     }
 
     private void connectLoop() {
-        String reason = "disconnected";
-        boolean pairingRequested = false;
         try {
-            log.log("Connecting to " + host.getHostAddress() + ":" + port);
-            SSLSocket s = LegacyTls.connect(host, port, identity, false, deviceKey, 15000, log);
+            SSLSocket s;
+            try {
+                log.log("Connecting to " + host.getHostAddress() + ":" + port);
+                s = LegacyTls.connect(host, port, identity, false, deviceKey, 15000, log);
+            } catch (CertificateException | SSLException e) {
+                // TLS не сошёлся: наш сертификат ещё не сопряжён (или ТВ сменил сертификат).
+                log.log("TLS handshake failed: " + e);
+                listener.onPairingNeeded();
+                return;
+            }
             this.socket = s;
             this.out = new DataOutputStream(s.getOutputStream());
-            missedPongs = 0;
+            // Таймаут чтения нужен был только на handshake; дальше читаем без ограничения.
+            try {
+                s.setSoTimeout(0);
+            } catch (Exception ignored) {
+                // не критично
+            }
+            lastRx.set(System.nanoTime());
+            if (interactive) {
+                send(new PacketCodec().interactive(true));
+            }
             listener.onConnected();
-
-            pinger.scheduleAtFixedRate(this::pingTick, 15, 15, TimeUnit.SECONDS);
-            DataInputStream in = new DataInputStream(s.getInputStream());
-            while (running.get()) {
-                byte[] header = new byte[PacketCodec.HEADER_SIZE];
-                in.readFully(header);
-                int length = PacketCodec.payloadLength(header);
-                byte[] payload = new byte[length];
-                in.readFully(payload);
-                byte[] full = Arrays.copyOf(header, header.length + length);
-                System.arraycopy(payload, 0, full, header.length, length);
-                PacketCodec.Packet packet = PacketCodec.decode(full);
-                log.log("RX type=" + packet.type + " len=" + length);
-                if (packet.type == PacketCodec.MT_PING) {
-                    send(PacketCodec.pong());
-                } else if (packet.type == PacketCodec.MT_PONG) {
-                    missedPongs = 0;
-                }
-                listener.onPacket(packet);
-            }
-        } catch (CertificateException | SSLException e) {
-            reason = "TLS handshake failed";
-            pairingRequested = true;
-            log.log(reason + ": " + e);
-            listener.onPairingNeeded();
+            watchdog.scheduleAtFixedRate(this::watchdogTick, WATCHDOG_PERIOD_MS,
+                    WATCHDOG_PERIOD_MS, TimeUnit.MILLISECONDS);
+            readLoop(s);
         } catch (Exception e) {
-            reason = String.valueOf(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
-            log.log("Connection error: " + e);
-            listener.onError(reason);
+            listener.onDisconnected(reason(e));
         } finally {
-            closeSocket();
+            watchdog.shutdownNow();
             running.set(false);
-            if (!pairingRequested) {
-                listener.onDisconnected(reason);
-            }
+            closeSocket();
         }
     }
 
-    private void pingTick() {
-        if (!isConnected()) {
-            return;
+    private void readLoop(SSLSocket s) throws IOException {
+        DataInputStream in = new DataInputStream(s.getInputStream());
+        while (running.get()) {
+            byte[] header = new byte[PacketCodec.HEADER_SIZE];
+            in.readFully(header);
+            int length = PacketCodec.payloadLength(header);
+            byte[] full = Arrays.copyOf(header, header.length + length);
+            in.readFully(full, header.length, length);
+            lastRx.set(System.nanoTime());
+            PacketCodec.Packet packet = PacketCodec.decode(full);
+            log.log("RX type=" + packet.type + " len=" + length);
+            if (packet.type == PacketCodec.MT_PING) {
+                send(PacketCodec.pong());
+            }
+            listener.onPacket(packet);
         }
-        if (missedPongs >= 3) {
-            log.log("Ping timeout — reconnecting");
-            closeSocket();
-            return;
+        throw new IOException("closed");
+    }
+
+    private void watchdogTick() {
+        if (interactive && isConnected()
+                && System.nanoTime() - lastRx.get() > TimeUnit.MILLISECONDS.toNanos(INTERACTIVE_SILENCE_MS)) {
+            log.log("TV is silent while interactive — dropping connection");
+            closeSocket(); // readLoop проснётся с ошибкой → onDisconnected
         }
-        missedPongs++;
-        send(PacketCodec.ping());
+    }
+
+    private String reason(Exception e) {
+        if (closedByUser) {
+            return "closed";
+        }
+        if (e instanceof EOFException || e instanceof SSLException || e instanceof SocketException) {
+            // Обрыв TCP без close_notify приходит как SSLException — это потеря связи, не ошибка TLS.
+            return "connection lost" + (e.getMessage() == null ? "" : " (" + e.getMessage() + ")");
+        }
+        return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
     }
 
     public void send(byte[] packet) {
@@ -152,15 +196,22 @@ public final class RemoteClient implements AutoCloseable {
         }
     }
 
-    public void sendKeyEvent(int keyCode, int metaState) {
-        send(new PacketCodec().keyEvent(keyCode, metaState));
+    /** KEYEVENT: action = {@link PacketCodec#ACTION_DOWN} или {@link PacketCodec#ACTION_UP}. */
+    public void sendKeyEvent(int action, int keyCode) {
+        send(keys.keyEvent(action, keyCode));
+    }
+
+    /** Полное нажатие: DOWN, затем UP. */
+    public void pressKey(int keyCode) {
+        sendKeyEvent(PacketCodec.ACTION_DOWN, keyCode);
+        sendKeyEvent(PacketCodec.ACTION_UP, keyCode);
     }
 
     @Override
     public void close() {
+        closedByUser = true;
         running.set(false);
-        pinger.shutdownNow();
-        worker.shutdownNow();
+        watchdog.shutdownNow();
         closeSocket();
     }
 

@@ -38,15 +38,15 @@ public class RemoteClientLoopbackTest {
         serverSocket.setNeedClientAuth(true);
 
         final List<Integer> serverTypes = new ArrayList<>();
-        final List<Integer> keyCodes = new ArrayList<>();
-        final CountDownLatch gotThree = new CountDownLatch(3);
+        final List<String> keys = new ArrayList<>(); // index:action:keyCode
+        final CountDownLatch gotFour = new CountDownLatch(4);
         final AtomicReference<Throwable> serverError = new AtomicReference<>();
         Thread server = new Thread(() -> {
             try (SSLSocket socket = (SSLSocket) serverSocket.accept()) {
                 socket.startHandshake();
                 DataInputStream in = new DataInputStream(socket.getInputStream());
                 DataOutputStream out = new DataOutputStream(socket.getOutputStream());
-                for (int i = 0; i < 3; i++) {
+                for (int i = 0; i < 4; i++) {
                     byte[] header = new byte[4];
                     in.readFully(header);
                     int length = PacketCodec.payloadLength(header);
@@ -55,10 +55,11 @@ public class RemoteClientLoopbackTest {
                     int type = header[1] & 0xFF;
                     serverTypes.add(type);
                     if (type == PacketCodec.MT_KEYEVENT) {
-                        // index:long, keycode:int, meta:int
-                        keyCodes.add(ByteBuffer.wrap(payload, 8, 4).getInt());
+                        // index:long, action:int, keyCode:int
+                        ByteBuffer b = ByteBuffer.wrap(payload);
+                        keys.add(b.getLong() + ":" + b.getInt() + ":" + b.getInt());
                     }
-                    gotThree.countDown();
+                    gotFour.countDown();
                 }
                 out.write(PacketCodec.ping());
                 out.flush();
@@ -105,17 +106,17 @@ public class RemoteClientLoopbackTest {
         try {
             client.connectAsync();
             assertTrue("not connected", connected.await(5, TimeUnit.SECONDS));
-            client.send(new PacketCodec().configure(1920, 1080, 8, 240, "Phone"));
-            client.sendKeyEvent(24, 0); // VOLUME_UP
-            client.sendKeyEvent(25, 0); // VOLUME_DOWN
-            assertTrue("no CONFIGURE/KEYEVENT packets", gotThree.await(5, TimeUnit.SECONDS));
+            client.send(new PacketCodec().configureVirtualRemote("Phone"));
+            client.pressKey(24); // VOLUME_UP: DOWN + UP
+            client.sendKeyEvent(PacketCodec.ACTION_DOWN, 25); // VOLUME_DOWN удерживается
+            assertTrue("no CONFIGURE/KEYEVENT packets", gotFour.await(5, TimeUnit.SECONDS));
             assertTrue("no PING from server", clientGotPing.await(5, TimeUnit.SECONDS));
 
             if (serverError.get() != null) {
                 throw new AssertionError("server failed", serverError.get());
             }
-            assertEquals(Arrays.asList(0, 2, 2), serverTypes);
-            assertEquals(Arrays.asList(24, 25), keyCodes);
+            assertEquals(Arrays.asList(0, 2, 2, 2), serverTypes);
+            assertEquals(Arrays.asList("0:0:24", "1:1:24", "2:0:25"), keys);
             assertTrue(clientTypes.contains(PacketCodec.MT_PING));
         } finally {
             client.close();

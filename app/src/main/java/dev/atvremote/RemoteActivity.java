@@ -11,7 +11,6 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.os.Bundle;
 import android.os.IBinder;
-import android.util.DisplayMetrics;
 import android.view.KeyEvent;
 import android.view.View;
 import android.widget.ArrayAdapter;
@@ -46,10 +45,9 @@ public final class RemoteActivity extends Activity {
                         ? View.VISIBLE : View.GONE);
             });
             service.register(serviceCallback);
-            if (current != null) {
-                DisplayMetrics metrics = getResources().getDisplayMetrics();
-                service.connect(current, Math.round(metrics.widthPixels / metrics.density),
-                        Math.round(metrics.heightPixels / metrics.density));
+            // Сервис переживает Activity (поворот экрана): переподключаемся только к другому ТВ.
+            if (current != null && !current.key().equals(service.currentKey())) {
+                service.connect(current);
             }
         }
 
@@ -90,6 +88,16 @@ public final class RemoteActivity extends Activity {
                 android.R.layout.simple_spinner_item, deviceNames());
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spinner.setAdapter(adapter);
+        // Выбираем текущий ТВ до подписки onItemSelected, иначе его первый вызов переключил бы нас на первый в списке.
+        if (current != null) {
+            java.util.List<Device> devices = repository.all();
+            for (int i = 0; i < devices.size(); i++) {
+                if (devices.get(i).key().equals(current.key())) {
+                    spinner.setSelection(i, false);
+                    break;
+                }
+            }
+        }
         spinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
@@ -99,9 +107,7 @@ public final class RemoteActivity extends Activity {
                 }
                 current = device;
                 if (service != null) {
-                    DisplayMetrics metrics = getResources().getDisplayMetrics();
-                    service.connect(current, Math.round(metrics.widthPixels / metrics.density),
-                            Math.round(metrics.heightPixels / metrics.density));
+                    service.connect(current);
                 }
             }
 
@@ -167,7 +173,7 @@ public final class RemoteActivity extends Activity {
     private void keyButton(int id, int keyCode) {
         ((Button) findViewById(id)).setOnClickListener(v -> {
             if (service != null) {
-                service.sendKeyEvent(keyCode, 0);
+                service.pressKey(keyCode);
             }
         });
     }
@@ -178,18 +184,30 @@ public final class RemoteActivity extends Activity {
         panelKeyboard.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
     }
 
-    /** Фишка оригинала: аппаратные кнопки громкости телефона управляют ТВ. */
+    /**
+     * Фишка оригинала (CoreRemoteActivity.onKeyDown/onKeyUp): аппаратные кнопки громкости
+     * телефона управляют ТВ. DOWN и UP пересылаются отдельно, громкость телефона не меняется.
+     */
     @Override
-    public boolean dispatchKeyEvent(KeyEvent event) {
-        int code = event.getKeyCode();
-        if ((code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN)
-                && service != null && service.state().equals("connected")) {
-            if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                service.sendKeyEvent(code, event.getMetaState());
-            }
-            return true; // громкость телефона не меняем
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (isVolumeKey(keyCode) && service != null && service.state().equals("connected")) {
+            service.sendKeyEvent(KeyEvent.ACTION_DOWN, keyCode);
+            return true;
         }
-        return super.dispatchKeyEvent(event);
+        return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if (isVolumeKey(keyCode) && service != null && service.state().equals("connected")) {
+            service.sendKeyEvent(KeyEvent.ACTION_UP, keyCode);
+            return true;
+        }
+        return super.onKeyUp(keyCode, event);
+    }
+
+    private static boolean isVolumeKey(int keyCode) {
+        return keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN;
     }
 
     private void showLog() {
@@ -203,6 +221,24 @@ public final class RemoteActivity extends Activity {
                 .setView(scroll)
                 .setPositiveButton(android.R.string.ok, null)
                 .show();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // Экран пульта активен: ТВ включает свой IME для ввода с телефона и начинает
+        // проверять связь пингами каждые ~5 с (заодно это наш индикатор «ТВ жив»).
+        if (service != null) {
+            service.setInteractive(true);
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        if (service != null) {
+            service.setInteractive(false);
+        }
+        super.onPause();
     }
 
     @Override
