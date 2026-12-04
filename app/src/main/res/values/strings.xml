@@ -22,4 +22,14 @@
     <string name="clear_log">Очистить лог</string>
     <string name="not_connected">Не подключено</string>
     <string name="enter">Enter</string>
+    <string name="state_connecting">Подключение…</string>
+    <string name="state_connected">Подключено</string>
+    <string name="state_pairing_required">Нужно сопряжение: введите код с экрана ТВ</string>
+    <string name="state_pairing">Сопряжение…</string>
+    <string name="state_reconnecting">Переподключение через %1$d с (%2$s)</string>
+    <string name="state_connection_lost">Связь потеряна: %s</string>
+    <string name="state_failed">Ошибка: %s</string>
+    <string name="voice_search">Голосовой поиск</string>
+    <string name="mic_denied">Без доступа к микрофону голосовой поиск не работает</string>
+    <string name="mic_unavailable">Микрофон недоступен</string>
 </resources>

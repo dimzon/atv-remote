@@ -58,8 +58,10 @@
                 android:layout_gravity="center" android:text="▼" />
         </LinearLayout>
 
+        <!-- Справа оставлена полоса под кнопку микрофона, чтобы жесты её не задевали. -->
         <dev.atvremote.TrackpadView android:id="@+id/panel_trackpad"
             android:layout_width="match_parent" android:layout_height="match_parent"
+            android:layout_marginEnd="60dp"
             android:background="@drawable/trackpad_bg" android:visibility="gone" />
 
         <LinearLayout android:id="@+id/panel_keyboard" android:orientation="vertical"
@@ -72,6 +74,13 @@
             <Button android:id="@+id/enter" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:text="@string/enter" />
         </LinearLayout>
+
+        <ImageButton android:id="@+id/btn_voice"
+            android:layout_width="56dp" android:layout_height="56dp"
+            android:layout_gravity="end|center_vertical" android:layout_marginEnd="2dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:src="@drawable/btn_mic_closed" android:scaleType="fitCenter"
+            android:padding="10dp" android:contentDescription="@string/voice_search" />
     </FrameLayout>
 
     <LinearLayout android:id="@+id/panel_pairing" android:orientation="horizontal"

@@ -3,12 +3,14 @@
  */
 package dev.atvremote;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.view.KeyEvent;
@@ -16,38 +18,70 @@ import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.FrameLayout;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
-import dev.atvremote.core.PacketCodec;
+import android.widget.Toast;
+import dev.atvremote.core.RemoteTV;
 
 public final class RemoteActivity extends Activity {
+    private static final int REQUEST_MIC = 1;
+
     private ConnectionService service;
     private Device current;
     private DeviceRepository repository;
-    private TrackpadView trackpad;
     private TextView statusView;
     private View panelDpad;
     private View panelTrackpad;
     private View panelKeyboard;
     private LinearLayout pairingPanel;
-    private ConnectionService.Callback serviceCallback;
+    private ImageButton voiceButton;
+    private boolean resumed;
+
+    /** Все колбэки сервиса приходят на главном потоке. */
+    private final ConnectionService.Callback serviceCallback = new ConnectionService.Callback() {
+        @Override
+        public void onState(RemoteTV.State state, String text) {
+            statusView.setText(text);
+            pairingPanel.setVisibility(state == RemoteTV.State.PAIRING_REQUIRED
+                    || state == RemoteTV.State.PAIRING ? View.VISIBLE : View.GONE);
+        }
+
+        @Override
+        public void onVoiceStarted() {
+            voiceButton.setImageResource(R.drawable.btn_mic_open);
+        }
+
+        @Override
+        public void onVoiceStopped() {
+            voiceButton.setImageResource(R.drawable.btn_mic_closed);
+            setVoiceLevel(0);
+        }
+
+        @Override
+        public void onVoiceFailed(String reason) {
+            Toast.makeText(RemoteActivity.this, reason, Toast.LENGTH_LONG).show();
+        }
+
+        @Override
+        public void onVoiceLevel(float level) {
+            setVoiceLevel(level);
+        }
+    };
 
     private final ServiceConnection connection = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName name, IBinder binder) {
             service = ((ConnectionService.LocalBinder) binder).service();
-            serviceCallback = state -> runOnUiThread(() -> {
-                statusView.setText(state);
-                pairingPanel.setVisibility(state.startsWith("pairing")
-                        ? View.VISIBLE : View.GONE);
-            });
             service.register(serviceCallback);
             // Сервис переживает Activity (поворот экрана): переподключаемся только к другому ТВ.
             if (current != null && !current.key().equals(service.currentKey())) {
                 service.connect(current);
+            }
+            if (resumed) {
+                service.setActive(true); // при первом запуске onResume был ещё без сервиса
             }
         }
 
@@ -76,10 +110,11 @@ public final class RemoteActivity extends Activity {
         panelTrackpad = findViewById(R.id.panel_trackpad);
         panelKeyboard = findViewById(R.id.panel_keyboard);
         pairingPanel = findViewById(R.id.panel_pairing);
-        trackpad = findViewById(R.id.panel_trackpad);
-        trackpad.setSender(packet -> {
-            if (service != null) {
-                service.send(packet);
+        voiceButton = findViewById(R.id.btn_voice);
+        trackpad().setSender((action, pointerIds, touches) -> {
+            RemoteTV tv = tv();
+            if (tv != null) {
+                tv.motion(action, pointerIds, touches);
             }
         });
 
@@ -128,6 +163,7 @@ public final class RemoteActivity extends Activity {
         keyButton(R.id.d_left, KeyEvent.KEYCODE_DPAD_LEFT);
         keyButton(R.id.d_right, KeyEvent.KEYCODE_DPAD_RIGHT);
         keyButton(R.id.d_ok, KeyEvent.KEYCODE_ENTER);
+        voiceButton.setOnClickListener(v -> toggleVoice());
 
         findViewById(R.id.mode_dpad).setOnClickListener(v -> showPanel(0));
         findViewById(R.id.mode_trackpad).setOnClickListener(v -> showPanel(1));
@@ -137,14 +173,16 @@ public final class RemoteActivity extends Activity {
         EditText text = findViewById(R.id.text);
         findViewById(R.id.send_text).setOnClickListener(v -> {
             String value = text.getText().toString();
-            if (!value.isEmpty() && service != null) {
-                service.send(new PacketCodec().commitText(value, 1));
+            RemoteTV tv = tv();
+            if (!value.isEmpty() && tv != null) {
+                tv.commitText(value, 1);
                 text.setText("");
             }
         });
         findViewById(R.id.enter).setOnClickListener(v -> {
-            if (service != null) {
-                service.send(new PacketCodec().performEditorAction(6)); // IME_ACTION_DONE
+            RemoteTV tv = tv();
+            if (tv != null) {
+                tv.performEditorAction(6); // IME_ACTION_DONE
             }
         });
 
@@ -161,6 +199,54 @@ public final class RemoteActivity extends Activity {
         });
     }
 
+    private TrackpadView trackpad() {
+        return findViewById(R.id.panel_trackpad);
+    }
+
+    private RemoteTV tv() {
+        return service == null ? null : service.remote();
+    }
+
+    /**
+     * Кнопка микрофона, как в оригинале: нажатие начинает голосовой поиск, повторное —
+     * останавливает. Разрешение на микрофон запрашивается при первом использовании.
+     */
+    private void toggleVoice() {
+        RemoteTV tv = tv();
+        if (tv == null) {
+            return;
+        }
+        if (tv.isVoiceActive()) {
+            tv.stopVoiceSearch();
+        } else if (tv.state() == RemoteTV.State.CONNECTED) {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                tv.startVoiceSearch();
+            } else {
+                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQUEST_MIC);
+            }
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        RemoteTV tv = tv();
+        if (requestCode == REQUEST_MIC && tv != null && tv.state() == RemoteTV.State.CONNECTED) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                tv.startVoiceSearch();
+            } else {
+                Toast.makeText(this, R.string.mic_denied, Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    /** Иконка «дышит» громкостью микрофона, пока ТВ слушает. */
+    private void setVoiceLevel(float level) {
+        float scale = 1f + 0.25f * level;
+        voiceButton.setScaleX(scale);
+        voiceButton.setScaleY(scale);
+    }
+
     private String[] deviceNames() {
         java.util.List<Device> devices = repository.all();
         String[] names = new String[devices.size()];
@@ -172,8 +258,9 @@ public final class RemoteActivity extends Activity {
 
     private void keyButton(int id, int keyCode) {
         ((Button) findViewById(id)).setOnClickListener(v -> {
-            if (service != null) {
-                service.pressKey(keyCode);
+            RemoteTV tv = tv();
+            if (tv != null) {
+                tv.pressKey(keyCode);
             }
         });
     }
@@ -190,8 +277,9 @@ public final class RemoteActivity extends Activity {
      */
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (isVolumeKey(keyCode) && service != null && service.state().equals("connected")) {
-            service.sendKeyEvent(KeyEvent.ACTION_DOWN, keyCode);
+        RemoteTV tv = tv();
+        if (isVolumeKey(keyCode) && tv != null && tv.state() == RemoteTV.State.CONNECTED) {
+            tv.sendKeyEvent(RemoteTV.ACTION_DOWN, keyCode);
             return true;
         }
         return super.onKeyDown(keyCode, event);
@@ -199,8 +287,9 @@ public final class RemoteActivity extends Activity {
 
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent event) {
-        if (isVolumeKey(keyCode) && service != null && service.state().equals("connected")) {
-            service.sendKeyEvent(KeyEvent.ACTION_UP, keyCode);
+        RemoteTV tv = tv();
+        if (isVolumeKey(keyCode) && tv != null && tv.state() == RemoteTV.State.CONNECTED) {
+            tv.sendKeyEvent(RemoteTV.ACTION_UP, keyCode);
             return true;
         }
         return super.onKeyUp(keyCode, event);
@@ -226,24 +315,26 @@ public final class RemoteActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         // Экран пульта активен: ТВ включает свой IME для ввода с телефона и начинает
         // проверять связь пингами каждые ~5 с (заодно это наш индикатор «ТВ жив»).
         if (service != null) {
-            service.setInteractive(true);
+            service.setActive(true);
         }
     }
 
     @Override
     protected void onPause() {
+        resumed = false;
         if (service != null) {
-            service.setInteractive(false);
+            service.setActive(false);
         }
         super.onPause();
     }
 
     @Override
     protected void onDestroy() {
-        if (service != null && serviceCallback != null) {
+        if (service != null) {
             service.unregister(serviceCallback);
         }
         unbindService(connection);

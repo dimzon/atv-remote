@@ -7,21 +7,20 @@ import android.content.Context;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
 import android.view.View;
-import dev.atvremote.core.PacketCodec;
+import dev.atvremote.core.Touch;
 
 /**
- * Трекпад: сырые MotionEvent уходят в MT_MOTIONEVENT, как в оригинале (MotionEventUtils) —
- * координаты в пикселях (density 1.0), полный action с индексом указателя, история жеста.
- * Разбор жестов (свайп → D-pad, тап → OK) делает ТВ в режиме INPUT_MODE_VIRTUAL_REMOTE.
+ * Трекпад: сырые MotionEvent уходят на ТВ, как в оригинале (MotionEventUtils) — координаты
+ * в пикселях (density 1.0), полный action с индексом указателя, история жеста. Разбор жестов
+ * (свайп → D-pad, тап → OK) делает сам ТВ; кодирование — забота протокола за RemoteTV.
  */
 public final class TrackpadView extends View {
     private static final int MAX_TOUCHES = 240;
 
     public interface Sender {
-        void send(byte[] packet);
+        void send(int action, int[] pointerIds, Touch... touches);
     }
 
-    private final PacketCodec codec = new PacketCodec();
     private Sender sender;
 
     public TrackpadView(Context context, AttributeSet attrs) {
@@ -43,17 +42,17 @@ public final class TrackpadView extends View {
             ids[i] = event.getPointerId(i);
         }
         int history = Math.min(event.getHistorySize(), MAX_TOUCHES - 1);
-        PacketCodec.Touch[] touches = new PacketCodec.Touch[history + 1];
+        Touch[] touches = new Touch[history + 1];
         for (int h = 0; h < history; h++) {
             touches[h] = sample(event, event.getHistoricalEventTime(h), h);
         }
         touches[history] = sample(event, event.getEventTime(), -1);
-        sender.send(codec.motionEvent(event.getAction(), ids, touches));
+        sender.send(event.getAction(), ids, touches);
         return true;
     }
 
     /** h >= 0 — исторический образец жеста, h = -1 — текущий. */
-    private static PacketCodec.Touch sample(MotionEvent event, long time, int h) {
+    private static Touch sample(MotionEvent event, long time, int h) {
         int count = event.getPointerCount();
         float[] xs = new float[count];
         float[] ys = new float[count];
@@ -61,6 +60,6 @@ public final class TrackpadView extends View {
             xs[i] = h < 0 ? event.getX(i) : event.getHistoricalX(i, h);
             ys[i] = h < 0 ? event.getY(i) : event.getHistoricalY(i, h);
         }
-        return new PacketCodec.Touch(time, xs, ys);
+        return new Touch(time, xs, ys);
     }
 }

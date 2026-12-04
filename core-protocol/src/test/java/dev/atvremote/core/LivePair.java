@@ -5,15 +5,15 @@
 package dev.atvremote.core;
 
 import java.io.BufferedReader;
-import java.io.ByteArrayInputStream;
-import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.net.InetAddress;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -21,27 +21,32 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import javax.net.ssl.SSLSocket;
 
 /**
  * Живая проверка протокола на настоящем ТВ без Android (не JUnit-тест, сеть не в CI):
- * сопряжение на порту+1, затем канал управления (CONFIGURE_SUCCESS + PING/PONG).
+ * тот же {@link RemoteTV}, что создаёт приложение, — сопряжение, канал управления и голос.
  *
  * <pre>
  * gradlew :core-protocol:livePair --args="--host &lt;ip&gt; [--port 6466] [--identity f]
  *     [--pin-file f] [--pin-timeout 120] [--name n] [--no-pair] [--key keyCode]
- *     [--swipe dx,dy] [--interactive] [--hold seconds]"
+ *     [--swipe dx,dy] [--interactive] [--hold seconds] [--voice [--voice-wav f.wav]]"
  * </pre>
  *
  * Код с экрана ТВ вводится с консоли или появляется в {@code --pin-file} (например, от OCR
  * скриншота), пока диалог сопряжения на ТВ остаётся на переднем плане: сервис ТВ отменяет
  * сессию (generic 400), как только диалог с кодом уходит с экрана.
+ *
+ * <p>Код выхода: 0 — ТВ подтвердил конфигурацию (состояние CONNECTED).
  */
 public final class LivePair {
     private static final String USAGE =
             "Usage: livePair --host <ip> [--port 6466] [--identity file] [--pin-file file]\n"
             + "                [--pin-timeout 120] [--name name] [--no-pair] [--key keyCode]\n"
-            + "                [--swipe dx,dy] [--interactive] [--hold seconds]";
+            + "                [--swipe dx,dy] [--interactive] [--hold seconds]\n"
+            + "                [--voice [--voice-wav file.wav]]";
+
+    /** Флаги без значения; остальные опции — «--ключ значение». */
+    private static final Set<String> FLAGS = Set.of("--no-pair", "--interactive", "--voice");
 
     private LivePair() {
     }
@@ -56,40 +61,99 @@ public final class LivePair {
         int port = Integer.parseInt(args.getOrDefault("--port", "6466"));
         Path identityFile = Paths.get(args.getOrDefault("--identity", "build/live/identity.bin"));
         String name = args.getOrDefault("--name", "ATV Remote (JVM)");
-        String deviceKey = host + ":" + port;
-        ProtocolLog log = System.out::println;
+        String voiceWav = args.get("--voice-wav");
+        boolean voice = args.containsKey("--voice") || voiceWav != null;
 
         IdentityStore identity = loadOrCreate(identityFile, name);
-        InetAddress address = InetAddress.getByName(host);
+        Session session = new Session();
+        session.voiceWav = voiceWav;
+        RemoteTV tv = RemoteTV.create(RemoteTV.LEGACY, host, port, name, identity,
+                System.out::println, session);
+        session.tv = tv;
 
-        if (!args.containsKey("--no-pair")) {
-            SSLSocket socket = LegacyTls.connect(address, port + 1, identity, true, deviceKey,
-                    15000, log);
-            try {
-                PoloClient polo = new PoloClient(socket, name, name, pinSupplier(args), log);
-                identity.rememberServer(deviceKey, polo.pair());
-                save(identityFile, identity);
-                System.out.println("PAIRED: " + host + " (TV certificate trusted)");
-            } finally {
-                socket.close();
+        if (args.containsKey("--interactive")) {
+            tv.setActive(true); // как экран пульта на переднем плане
+        }
+        if (args.containsKey("--no-pair")) {
+            tv.connect();
+        } else {
+            tv.startPairing(pinSupplier(args));
+        }
+        if (!session.connected.await(130, TimeUnit.SECONDS)) {
+            System.out.println("RESULT: not connected — " + tv.state() + " " + tv.detail()
+                    + " after " + msSince(session.started) + " ms");
+            tv.close();
+            System.exit(1);
+        }
+
+        String key = args.get("--key");
+        if (key != null) {
+            tv.pressKey(Integer.parseInt(key.trim()));
+            System.out.println("KEY sent: " + key.trim());
+        }
+        int[] swipe = swipe(args.get("--swipe"));
+        if (swipe != null) {
+            swipe(tv, swipe[0], swipe[1]);
+            System.out.println("SWIPE sent: " + swipe[0] + "," + swipe[1]);
+        }
+        if (voice) {
+            tv.startVoiceSearch();
+            System.out.println("VOICE requested after " + msSince(session.started) + " ms");
+        }
+        Thread.sleep(Integer.parseInt(args.getOrDefault("--hold", "0")) * 1000L);
+        tv.stopVoiceSearch();
+        Thread.sleep(500);
+        System.out.println("RESULT: " + tv.state() + " after " + msSince(session.started) + " ms");
+        tv.close();
+        System.exit(0);
+    }
+
+    /** Печатает события ТВ; моменты рукопожатий видны по отметкам времени. */
+    private static final class Session implements RemoteTV.Listener {
+        final long started = System.nanoTime();
+        final CountDownLatch connected = new CountDownLatch(1);
+        volatile RemoteTV tv;
+        volatile String voiceWav;
+
+        @Override
+        public void onState(RemoteTV.State state, String detail) {
+            System.out.println("STATE " + state + (detail.isEmpty() ? "" : " (" + detail + ")")
+                    + " after " + msSince(started) + " ms");
+            if (state == RemoteTV.State.CONNECTED) {
+                connected.countDown();
             }
         }
-        System.exit(controlChannel(address, port, deviceKey, identity, name, log,
-                args.get("--key"), swipe(args.get("--swipe")), args.containsKey("--interactive"),
-                Integer.parseInt(args.getOrDefault("--hold", "0"))));
-    }
 
-    /** {@code --swipe dx,dy} — синтетический свайп по трекпаду (пиксели). */
-    private static int[] swipe(String arg) {
-        if (arg == null) {
-            return null;
+        @Override
+        public void onIdentityChanged() {
+            System.out.println("PAIRED: TV certificate trusted after " + msSince(started) + " ms");
         }
-        String[] parts = arg.split(",");
-        return new int[]{Integer.parseInt(parts[0].trim()), Integer.parseInt(parts[1].trim())};
-    }
 
-    /** Флаги без значения (--no-pair, --interactive); остальные опции — «--ключ значение». */
-    private static final Set<String> FLAGS = Set.of("--no-pair", "--interactive");
+        @Override
+        public void onVoiceStarted() {
+            System.out.println("TV opened our microphone after " + msSince(started) + " ms");
+            String wav = voiceWav;
+            if (wav != null) {
+                new Thread(() -> {
+                    try {
+                        streamWav(tv, wav);
+                    } catch (Exception e) {
+                        System.out.println("VOICE_WAV failed: " + e);
+                    }
+                }, "atv-live-voice").start();
+            }
+        }
+
+        @Override
+        public void onVoiceStopped() {
+            System.out.println("Voice stopped after " + msSince(started) + " ms");
+        }
+
+        @Override
+        public void onVoiceFailed(String reason) {
+            System.out.println("Voice failed: " + reason + " after " + msSince(started) + " ms");
+        }
+    }
 
     private static Map<String, String> parse(String[] rawArgs) {
         Map<String, String> args = new HashMap<>();
@@ -120,7 +184,7 @@ public final class LivePair {
         Files.write(file, identity.serialize());
     }
 
-    private static PoloClient.PinSupplier pinSupplier(Map<String, String> args) {
+    private static RemoteTV.PinSupplier pinSupplier(Map<String, String> args) {
         String pinFile = args.get("--pin-file");
         int timeout = Integer.parseInt(args.getOrDefault("--pin-timeout", "120"));
         return () -> {
@@ -155,134 +219,86 @@ public final class LivePair {
         };
     }
 
-    /**
-     * @param holdSeconds сколько оставаться на связи после CONFIGURE_SUCCESS: за это время видно
-     *                    keepalive (PING ТВ → наш PONG), не трогая ничего на экране.
-     * @return код выхода процесса: 0 — CONFIGURE_SUCCESS получен.
-     */
-    private static int controlChannel(InetAddress address, int port, String deviceKey,
-                                      IdentityStore identity, String name, ProtocolLog log,
-                                      String key, int[] swipe, boolean interactive, int holdSeconds)
-            throws Exception {
-        CountDownLatch finished = new CountDownLatch(1);
-        long started = System.nanoTime();
-        RemoteClient[] holder = new RemoteClient[1];
-        String[] result = {"timeout"};
-        int[] serverPings = {0};
-        PacketCodec codec = new PacketCodec();
-        RemoteClient client = new RemoteClient(address, port, deviceKey, identity, log,
-                new RemoteClient.Listener() {
-                    @Override
-                    public void onConnected() {
-                        holder[0].send(codec.configureVirtualRemote(name));
-                    }
-
-                    @Override
-                    public void onPacket(PacketCodec.Packet packet) {
-                        if (packet.type == PacketCodec.MT_PING) {
-                            serverPings[0]++; // RemoteClient уже ответил PONG
-                            return;
-                        }
-                        try {
-                            if (packet.type == PacketCodec.MT_CONFIGURE_SUCCESS) {
-                                System.out.println("CONFIGURE_SUCCESS " + describe(packet.payload));
-                                result[0] = "ok";
-                                finished.countDown();
-                            } else if (packet.type == PacketCodec.MT_CONFIGURE_FAILURE) {
-                                result[0] = "CONFIGURE_FAILURE reason=" + new DataInputStream(
-                                        new ByteArrayInputStream(packet.payload)).readInt();
-                                finished.countDown();
-                            }
-                        } catch (IOException e) {
-                            result[0] = e.toString();
-                            finished.countDown();
-                        }
-                    }
-
-                    @Override
-                    public void onPairingNeeded() {
-                        result[0] = "not paired";
-                        finished.countDown();
-                    }
-
-                    @Override
-                    public void onError(String message) {
-                        result[0] = "error: " + message;
-                        finished.countDown();
-                    }
-
-                    @Override
-                    public void onDisconnected(String reason) {
-                        result[0] = "disconnected: " + reason;
-                        finished.countDown();
-                    }
-                });
-        holder[0] = client;
-        if (interactive) {
-            client.setInteractive(true);
+    /** {@code --swipe dx,dy} — синтетический свайп по трекпаду (пиксели). */
+    private static int[] swipe(String arg) {
+        if (arg == null) {
+            return null;
         }
-        client.connectAsync();
-        boolean ok = finished.await(20, TimeUnit.SECONDS) && "ok".equals(result[0]);
-        if (ok) {
-            System.out.println("CONFIGURED in " + msSince(started) + " ms");
-            if (key != null) {
-                holder[0].pressKey(Integer.parseInt(key.trim()));
-                System.out.println("KEYEVENT sent (DOWN+UP): " + key.trim());
-            }
-            if (swipe != null) {
-                swipe(holder[0], swipe[0], swipe[1]);
-                System.out.println("SWIPE sent: " + swipe[0] + "," + swipe[1]);
-            }
-            Thread.sleep(holdSeconds * 1000L);
-        }
-        System.out.println("CONTROL " + result[0] + " in " + msSince(started)
-                + " ms; server PINGs answered: " + serverPings[0]);
-        client.close();
-        return ok && "ok".equals(result[0]) ? 0 : 1;
+        String[] parts = arg.split(",");
+        return new int[]{Integer.parseInt(parts[0].trim()), Integer.parseInt(parts[1].trim())};
     }
 
     // android.view.MotionEvent: ACTION_DOWN=0, ACTION_UP=1, ACTION_MOVE=2.
-    private static final int ACTION_DOWN = 0;
-    private static final int ACTION_UP = 1;
-    private static final int ACTION_MOVE = 2;
+    private static final int ACTION_DOWN = RemoteTV.ACTION_DOWN;
+    private static final int ACTION_UP = RemoteTV.ACTION_UP;
+    private static final int ACTION_MOVE = RemoteTV.ACTION_MOVE;
 
     /**
      * Свайп как с трекпада: DOWN, MOVE на (dx, dy), UP; время записей в мс, координаты в пикселях
      * (density 1.0). В режиме INPUT_MODE_VIRTUAL_REMOTE ТВ превращает его в нажатие D-pad
      * (порог 10 единиц); тап без движения — это DPAD_CENTER, поэтому для проверки годится только свайп.
      */
-    private static void swipe(RemoteClient client, int dx, int dy) {
-        PacketCodec codec = new PacketCodec();
+    private static void swipe(RemoteTV tv, int dx, int dy) {
         long t = System.currentTimeMillis();
         int[] id = {0};
-        client.send(codec.motionEvent(ACTION_DOWN, id, new PacketCodec.Touch[]{touch(t, 500f, 500f)}));
-        client.send(codec.motionEvent(ACTION_MOVE, id,
-                new PacketCodec.Touch[]{touch(t + 16, 500f + dx, 500f + dy)}));
-        client.send(codec.motionEvent(ACTION_UP, id,
-                new PacketCodec.Touch[]{touch(t + 32, 500f + dx, 500f + dy)}));
+        tv.motion(ACTION_DOWN, id, new Touch[]{touch(t, 500f, 500f)});
+        tv.motion(ACTION_MOVE, id, new Touch[]{touch(t + 16, 500f + dx, 500f + dy)});
+        tv.motion(ACTION_UP, id, new Touch[]{touch(t + 32, 500f + dx, 500f + dy)});
     }
 
-    private static PacketCodec.Touch touch(long time, float x, float y) {
-        return new PacketCodec.Touch(time, new float[]{x}, new float[]{y});
+    private static Touch touch(long time, float x, float y) {
+        return new Touch(time, new float[]{x}, new float[]{y});
     }
 
-    /** [controllerNumber:int][name][fingerprint][id][manufacturer][model][sdk:int]. */
-    private static String describe(byte[] payload) throws IOException {
-        DataInputStream in = new DataInputStream(new ByteArrayInputStream(payload));
-        StringBuilder text = new StringBuilder("controller=").append(in.readInt());
-        for (String label : new String[]{"name", "fingerprint", "id", "manufacturer", "model"}) {
-            text.append(' ').append(label).append('=').append(readCharSequence(in));
+    /** 100 мс звука: как в приложении (VoiceRecorder). */
+    private static final int VOICE_CHUNK_MS = 100;
+
+    /**
+     * {@code --voice-wav}: вместо микрофона отправить ТВ этот WAV в реальном темпе и закончить
+     * запись. Так с ПК видно, принимает ли распознаватель ТВ звук этого формата.
+     */
+    private static void streamWav(RemoteTV tv, String file) throws IOException, InterruptedException {
+        byte[] wav = Files.readAllBytes(Paths.get(file));
+        RemoteTV.VoiceFormat format = tv.voiceFormat();
+        ByteBuffer riff = ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN);
+        int dataOffset = -1;
+        int dataLength = 0;
+        for (int pos = 12; pos + 8 <= riff.capacity(); ) {
+            riff.position(pos);
+            byte[] id = new byte[4];
+            riff.get(id);
+            int length = riff.getInt();
+            if (Arrays.equals(id, "fmt ".getBytes(StandardCharsets.US_ASCII))) {
+                // PCM=1, каналы, частота, биты на сэмпл — ровно то, что мы объявляем в VOICE_CONFIG.
+                if (riff.getShort() != 1 || riff.getShort() != format.channels
+                        || riff.getInt() != format.sampleRate
+                        || riff.getShort(pos + 8 + 14) != format.bitsPerSample) {
+                    throw new IOException(file + ": need " + format.sampleRate + " Hz, "
+                            + format.channels + " channel(s), PCM" + format.bitsPerSample);
+                }
+            } else if (Arrays.equals(id, "data".getBytes(StandardCharsets.US_ASCII))) {
+                dataOffset = pos + 8;
+                dataLength = Math.min(length, riff.capacity() - dataOffset);
+                break;
+            }
+            pos += 8 + length + (length & 1);
         }
-        return text.append(" sdk=").append(in.readInt()).toString();
-    }
-
-    private static String readCharSequence(DataInputStream in) throws IOException {
-        if (in.readUnsignedByte() == 1) {
-            return "null";
+        if (dataOffset < 0) {
+            throw new IOException(file + ": no data chunk");
         }
-        byte[] bytes = new byte[in.readInt()];
-        in.readFully(bytes);
-        return new String(bytes, StandardCharsets.UTF_8);
+        int chunkBytes = format.bytesPer(VOICE_CHUNK_MS);
+        long started = System.nanoTime();
+        for (int offset = 0; offset < dataLength; offset += chunkBytes) {
+            long due = offset * VOICE_CHUNK_MS / chunkBytes; // реальный темп: 100 мс на чанк
+            long wait = due - msSince(started);
+            if (wait > 0) {
+                Thread.sleep(wait);
+            }
+            tv.sendVoice(Arrays.copyOfRange(wav, dataOffset + offset,
+                    dataOffset + offset + Math.min(chunkBytes, dataLength - offset)));
+        }
+        tv.stopVoiceSearch();
+        System.out.println("VOICE_WAV sent: " + dataLength + " bytes in " + msSince(started) + " ms");
     }
 
     private static long msSince(long startedNanos) {

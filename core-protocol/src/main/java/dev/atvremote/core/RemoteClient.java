@@ -48,6 +48,8 @@ public final class RemoteClient implements AutoCloseable {
      */
     private static final long INTERACTIVE_SILENCE_MS = 20000;
     private static final long WATCHDOG_PERIOD_MS = 2000;
+    /** Голосовые пакеты пишутся в лог сводкой не чаще раза в этот период. */
+    private static final long VOICE_LOG_PERIOD_MS = 1000;
 
     private final InetAddress host;
     private final int port;
@@ -67,6 +69,9 @@ public final class RemoteClient implements AutoCloseable {
     private volatile DataOutputStream out;
     private volatile boolean interactive;
     private volatile boolean closedByUser;
+    // Счётчик голосовых пакетов трогается только под монитором stream в send().
+    private int voicePackets;
+    private long voiceReportAt;
 
     public RemoteClient(InetAddress host, int port, String deviceKey, IdentityStore identity,
                         ProtocolLog log, Listener listener) {
@@ -188,11 +193,39 @@ public final class RemoteClient implements AutoCloseable {
             try {
                 stream.write(packet);
                 stream.flush();
-                log.log("TX type=" + (packet.length > 1 ? packet[1] & 0xFF : -1) + " bytes=" + packet.length);
+                logSent(packet);
             } catch (IOException e) {
                 log.log("Send failed: " + e);
                 closeSocket();
             }
+        }
+    }
+
+    /**
+     * Пакеты голоса идут по десять в секунду: чтобы не заливать лог, они считаются и пишутся
+     * сводкой раз в секунду (logcat к тому же схлопывает одинаковые строки подряд).
+     */
+    private void logSent(byte[] packet) {
+        int type = packet.length > 1 ? packet[1] & 0xFF : -1;
+        if (type != PacketCodec.MT_VOICE_PACKET) {
+            flushVoiceLog();
+            log.log("TX type=" + type + " bytes=" + packet.length);
+            return;
+        }
+        voicePackets++;
+        long now = System.currentTimeMillis();
+        if (now - voiceReportAt >= VOICE_LOG_PERIOD_MS) {
+            log.log("TX type=" + type + " x" + voicePackets);
+            voicePackets = 0;
+            voiceReportAt = now;
+        }
+    }
+
+    /** Дописать в лог голосовые пакеты, накопившиеся с прошлой сводки. */
+    private void flushVoiceLog() {
+        if (voicePackets > 0) {
+            log.log("TX type=" + PacketCodec.MT_VOICE_PACKET + " x" + voicePackets);
+            voicePackets = 0;
         }
     }
 

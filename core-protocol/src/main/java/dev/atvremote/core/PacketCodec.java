@@ -81,23 +81,6 @@ public final class PacketCodec {
     }
 
     /**
-     * Одна запись истории жеста: время + координаты всех указателей.
-     * В режиме INPUT_MODE_VIRTUAL_REMOTE сервер ждёт сырые пиксели (density 1.0) —
-     * его пороги жестов (10 единиц) настроены на них.
-     */
-    public static final class Touch {
-        public final long time;
-        public final float[] xs;
-        public final float[] ys;
-
-        public Touch(long time, float[] xs, float[] ys) {
-            this.time = time;
-            this.xs = xs;
-            this.ys = ys;
-        }
-    }
-
-    /**
      * action — полный MotionEvent.getAction() (действие + индекс указателя в старшем байте).
      * Число записей не кодируется: сервер выводит его из размера пакета (до 240).
      */

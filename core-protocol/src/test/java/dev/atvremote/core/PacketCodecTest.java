@@ -79,7 +79,7 @@ public class PacketCodecTest {
     public void motionEventEncodesPointersAndHistory() {
         // Размер на проводе сервер проверяет строго: 4 + 1 + 4*n + records*(8 + 8*n), без байта count.
         byte[] packet = new PacketCodec().motionEvent(0, new int[]{0},
-                new PacketCodec.Touch[]{new PacketCodec.Touch(123L, new float[]{10.5f}, new float[]{20.5f})});
+                new Touch[]{new Touch(123L, new float[]{10.5f}, new float[]{20.5f})});
         assertEquals(3, packet[1]);
         assertEquals(4 + 4 + 1 + 4 + 8 + 4 + 4, packet.length);
         ByteBuffer b = ByteBuffer.wrap(packet, 4, packet.length - 4);
@@ -93,9 +93,9 @@ public class PacketCodecTest {
 
         // Полный action: ACTION_POINTER_UP (6) с индексом указателя 1 в старшем байте.
         byte[] twoPointers = new PacketCodec().motionEvent((1 << 8) | 6, new int[]{0, 1},
-                new PacketCodec.Touch[]{
-                        new PacketCodec.Touch(5L, new float[]{1f, 2f}, new float[]{3f, 4f}),
-                        new PacketCodec.Touch(6L, new float[]{1f, 2f}, new float[]{3f, 4f})});
+                new Touch[]{
+                        new Touch(5L, new float[]{1f, 2f}, new float[]{3f, 4f}),
+                        new Touch(6L, new float[]{1f, 2f}, new float[]{3f, 4f})});
         ByteBuffer p = ByteBuffer.wrap(twoPointers, 4, twoPointers.length - 4);
         assertEquals((1 << 8) | 6, p.getInt());
         assertEquals(2, p.get() & 0xFF);
