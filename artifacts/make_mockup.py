@@ -4,7 +4,7 @@ from pathlib import Path
 import importlib.util
 import sys
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("gen", ROOT / "artifacts/tv_remote_icons.py")
 gen = importlib.util.module_from_spec(spec)
 sys.modules["gen"] = gen
