@@ -3,47 +3,157 @@
  */
 package dev.atvremote;
 
+import android.content.ContentValues;
 import android.content.Context;
-import android.content.SharedPreferences;
-import com.google.gson.Gson;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteOpenHelper;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 
-/** Список ТВ в SharedPreferences (Gson-модель Device снабжена @Keep/@SerializedName). */
+/**
+ * Одна строка = один известный адрес ТВ в конкретной сети. ТВ идентифицируется по отпечатку
+ * сертификата, поэтому один и тот же телевизор может иметь несколько IPv4/IPv6-адресов.
+ */
 public final class DeviceRepository {
-    private static final String PREFS = "atv-devices";
-    private static final String KEY = "devices";
-    private final SharedPreferences prefs;
-    private final Gson gson = new Gson();
+    private static final String DB = "atv-devices.db";
+    private static final int VERSION = 1;
+    private static final String TABLE = "devices";
+
+    private final SQLiteOpenHelper helper;
 
     public DeviceRepository(Context context) {
-        prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        helper = new SQLiteOpenHelper(context, DB, null, VERSION) {
+            @Override
+            public void onCreate(SQLiteDatabase db) {
+                db.execSQL("CREATE TABLE " + TABLE + " ("
+                        + "_id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                        + "fingerprint TEXT NOT NULL,"
+                        + "network_hash TEXT NOT NULL,"
+                        + "name TEXT NOT NULL,"
+                        + "host TEXT NOT NULL,"
+                        + "port INTEGER NOT NULL,"
+                        + "protocol TEXT NOT NULL,"
+                        + "paired INTEGER NOT NULL,"
+                        + "last_seen INTEGER NOT NULL,"
+                        + "source TEXT NOT NULL,"
+                        + "UNIQUE(fingerprint, network_hash, host, port))");
+            }
+
+            @Override
+            public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+                // Релиза не было — миграции не нужны.
+            }
+        };
+    }
+
+    /** Одна строка на ТВ (последний использованный адрес) в заданной сети. */
+    public List<Device> forNetwork(String networkHash) {
+        String sql = "SELECT * FROM (SELECT * FROM " + TABLE + " WHERE network_hash=? "
+                + "ORDER BY last_seen DESC) GROUP BY fingerprint ORDER BY name";
+        return query(sql, new String[]{networkHash == null ? "" : networkHash});
     }
 
     public List<Device> all() {
-        String json = prefs.getString(KEY, null);
-        if (json == null) {
-            return new ArrayList<>();
-        }
-        try {
-            Device[] devices = gson.fromJson(json, Device[].class);
-            return devices == null ? new ArrayList<>() : new ArrayList<>(Arrays.asList(devices));
-        } catch (Exception e) {
-            return new ArrayList<>();
-        }
+        return query("SELECT * FROM " + TABLE + " ORDER BY name", null);
     }
 
-    public void addOrUpdate(Device device) {
-        List<Device> devices = all();
-        devices.removeIf(d -> d.key().equals(device.key()));
-        devices.add(device);
-        prefs.edit().putString(KEY, gson.toJson(devices.toArray(new Device[0]))).apply();
+    /** Все адреса одного ТВ — для попыток подключения по очереди. */
+    public List<Device> addresses(String fingerprint) {
+        return query("SELECT * FROM " + TABLE + " WHERE fingerprint=? ORDER BY last_seen DESC",
+                new String[]{fingerprint});
+    }
+
+    public Device findByAddress(String networkHash, String host, int port) {
+        List<Device> found = query("SELECT * FROM " + TABLE
+                        + " WHERE network_hash=? AND host=? AND port=? LIMIT 1",
+                new String[]{networkHash == null ? "" : networkHash, host, String.valueOf(port)});
+        return found.isEmpty() ? null : found.get(0);
+    }
+
+    public void upsert(Device device) {
+        if (device.host == null) {
+            return;
+        }
+        if (device.fingerprint == null) {
+            device.fingerprint = ""; // кандидат, сертификат ещё не проверен
+        }
+        if (device.networkHash == null) {
+            device.networkHash = "";
+        }
+        if (device.name == null) {
+            device.name = device.host;
+        }
+        if (device.protocol == null) {
+            device.protocol = "v1";
+        }
+        if (device.source == null) {
+            device.source = "manual";
+        }
+        ContentValues v = new ContentValues();
+        v.put("fingerprint", device.fingerprint);
+        v.put("network_hash", device.networkHash);
+        v.put("name", device.name);
+        v.put("host", device.host);
+        v.put("port", device.port);
+        v.put("protocol", device.protocol);
+        v.put("paired", device.paired ? 1 : 0);
+        v.put("last_seen", device.lastSeen == 0 ? System.currentTimeMillis() : device.lastSeen);
+        v.put("source", device.source);
+        SQLiteDatabase db = helper.getWritableDatabase();
+        db.beginTransaction();
+        try {
+            // Если адрес сменился у той же ТВ — старую строку этого ТВ в этой сети удаляем.
+            if (!device.fingerprint.isEmpty()) {
+                db.delete(TABLE, "fingerprint=? AND network_hash=? AND host<>?",
+                        new String[]{device.fingerprint, device.networkHash, device.host});
+            }
+            db.insertWithOnConflict(TABLE, null, v, SQLiteDatabase.CONFLICT_REPLACE);
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
     }
 
     public void remove(Device device) {
-        List<Device> devices = all();
-        devices.removeIf(d -> d.key().equals(device.key()));
-        prefs.edit().putString(KEY, gson.toJson(devices.toArray(new Device[0]))).apply();
+        SQLiteDatabase db = helper.getWritableDatabase();
+        if (!device.fingerprint.isEmpty()) {
+            db.delete(TABLE, "fingerprint=?", new String[]{device.fingerprint});
+        } else {
+            db.delete(TABLE, "_id=?", new String[]{String.valueOf(device.id)});
+        }
+    }
+
+    public void touch(Device device) {
+        SQLiteDatabase db = helper.getWritableDatabase();
+        ContentValues v = new ContentValues();
+        v.put("last_seen", System.currentTimeMillis());
+        v.put("paired", device.paired ? 1 : 0);
+        db.update(TABLE, v, "_id=?", new String[]{String.valueOf(device.id)});
+    }
+
+    private List<Device> query(String sql, String[] args) {
+        List<Device> result = new ArrayList<>();
+        SQLiteDatabase db = helper.getReadableDatabase();
+        Cursor c = db.rawQuery(sql, args);
+        try {
+            while (c.moveToNext()) {
+                Device d = new Device();
+                d.id = c.getLong(c.getColumnIndexOrThrow("_id"));
+                d.fingerprint = c.getString(c.getColumnIndexOrThrow("fingerprint"));
+                d.networkHash = c.getString(c.getColumnIndexOrThrow("network_hash"));
+                d.name = c.getString(c.getColumnIndexOrThrow("name"));
+                d.host = c.getString(c.getColumnIndexOrThrow("host"));
+                d.port = c.getInt(c.getColumnIndexOrThrow("port"));
+                d.protocol = c.getString(c.getColumnIndexOrThrow("protocol"));
+                d.paired = c.getInt(c.getColumnIndexOrThrow("paired")) != 0;
+                d.lastSeen = c.getLong(c.getColumnIndexOrThrow("last_seen"));
+                d.source = c.getString(c.getColumnIndexOrThrow("source"));
+                result.add(d);
+            }
+        } finally {
+            c.close();
+        }
+        return result;
     }
 }

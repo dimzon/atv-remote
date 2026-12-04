@@ -36,6 +36,7 @@ public final class RemoteActivity extends Activity {
     private TextView statusView;
     private TextView imeCaption;
     private View panelDpad;
+    private View panelMedia;
     private View panelTrackpad;
     private View panelKeyboard;
     private LinearLayout pairingPanel;
@@ -140,13 +141,14 @@ public final class RemoteActivity extends Activity {
         String name = getIntent().getStringExtra("name");
         if (host != null) {
             current = new Device(name == null ? host : name, host, port);
-        } else if (!repository.all().isEmpty()) {
-            current = repository.all().get(0);
+        } else if (!repository.forNetwork(NetworkKey.current(RemoteActivity.this)).isEmpty()) {
+            current = repository.forNetwork(NetworkKey.current(RemoteActivity.this)).get(0);
         }
 
         statusView = findViewById(R.id.status);
         imeCaption = findViewById(R.id.ime_caption);
         panelDpad = findViewById(R.id.dpad);
+        panelMedia = findViewById(R.id.panel_media);
         panelTrackpad = findViewById(R.id.panel_trackpad);
         panelKeyboard = findViewById(R.id.panel_keyboard);
         pairingPanel = findViewById(R.id.panel_pairing);
@@ -188,7 +190,7 @@ public final class RemoteActivity extends Activity {
         spinner.setAdapter(adapter);
         // Выбираем текущий ТВ до подписки onItemSelected, иначе его первый вызов переключил бы нас на первый в списке.
         if (current != null) {
-            java.util.List<Device> devices = repository.all();
+            java.util.List<Device> devices = repository.forNetwork(NetworkKey.current(RemoteActivity.this));
             for (int i = 0; i < devices.size(); i++) {
                 if (devices.get(i).key().equals(current.key())) {
                     spinner.setSelection(i, false);
@@ -199,7 +201,7 @@ public final class RemoteActivity extends Activity {
         spinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
-                Device device = repository.all().get(position);
+                Device device = repository.forNetwork(NetworkKey.current(RemoteActivity.this)).get(position);
                 if (current != null && device.key().equals(current.key())) {
                     return;
                 }
@@ -220,13 +222,7 @@ public final class RemoteActivity extends Activity {
         keyButton(R.id.btn_home, KeyEvent.KEYCODE_HOME);
         keyButton(R.id.btn_back, KeyEvent.KEYCODE_BACK);
         // Как в оригинале: кнопка чередует MEDIA_PLAY (126) и MEDIA_PAUSE (127).
-        findViewById(R.id.btn_play).setOnClickListener(v -> {
-            RemoteTV tv = tv();
-            if (tv != null) {
-                mediaPlaying = !mediaPlaying;
-                tv.pressKey(mediaPlaying ? 126 : 127);
-            }
-        });
+        findViewById(R.id.btn_play).setOnClickListener(v -> togglePlayPause());
         // D-pad как в оригинале: четыре сектора круга и круглая кнопка OK.
         ((DpadView) findViewById(R.id.dpad)).setListener((action, keyCode) -> {
             RemoteTV tv = tv();
@@ -239,7 +235,20 @@ public final class RemoteActivity extends Activity {
         findViewById(R.id.mode_dpad).setOnClickListener(v -> showPanel(0));
         findViewById(R.id.mode_trackpad).setOnClickListener(v -> showPanel(1));
         findViewById(R.id.mode_keyboard).setOnClickListener(v -> showPanel(2));
+        findViewById(R.id.mode_media).setOnClickListener(v -> showPanel(3));
         showPanel(0);
+
+        // Медиакнопки: коды из белого списка Google (сервер KEYEVENT не фильтрует, кроме 177).
+        int[][] keys = {
+                {R.id.m_prev, 88}, {R.id.m_rewind, 89}, {R.id.m_stop, 86},
+                {R.id.m_ff, 90}, {R.id.m_next, 87},
+                {R.id.m_mute, 91}, {R.id.m_ch_up, 166}, {R.id.m_ch_down, 167}
+        };
+        for (int[] key : keys) {
+            View button = findViewById(key[0]);
+            button.setOnClickListener(v -> sendKey(key[1]));
+        }
+        findViewById(R.id.m_play).setOnClickListener(v -> togglePlayPause());
 
         EditText text = textField;
         findViewById(R.id.send_text).setOnClickListener(v -> {
@@ -336,7 +345,7 @@ public final class RemoteActivity extends Activity {
     }
 
     private String[] deviceNames() {
-        java.util.List<Device> devices = repository.all();
+        java.util.List<Device> devices = repository.forNetwork(NetworkKey.current(RemoteActivity.this));
         String[] names = new String[devices.size()];
         for (int i = 0; i < devices.size(); i++) {
             names[i] = devices.get(i).name;
@@ -358,6 +367,23 @@ public final class RemoteActivity extends Activity {
         panelDpad.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
         panelTrackpad.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
         panelKeyboard.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
+        panelMedia.setVisibility(index == 3 ? View.VISIBLE : View.GONE);
+    }
+
+    private void sendKey(int keyCode) {
+        RemoteTV tv = tv();
+        if (tv != null) {
+            tv.pressKey(keyCode);
+        }
+    }
+
+    /** Оригинал чередует MEDIA_PLAY (126) и MEDIA_PAUSE (127). */
+    private void togglePlayPause() {
+        RemoteTV tv = tv();
+        if (tv != null) {
+            mediaPlaying = !mediaPlaying;
+            tv.pressKey(mediaPlaying ? 126 : 127);
+        }
     }
 
     /**

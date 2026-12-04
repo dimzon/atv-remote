@@ -69,8 +69,51 @@ public final class IdentityStore {
         list.add(cert);
     }
 
+    /** Отпечаток последнего сохранённого сертификата ТВ для устройства. */
+    public String fingerprintFor(String deviceKey) {
+        java.util.List<X509Certificate> list = trusted.get(deviceKey);
+        if (list == null || list.isEmpty()) {
+            return "";
+        }
+        return fingerprint(list.get(list.size() - 1));
+    }
+
     public void forgetServer(String deviceKey) {
         trusted.remove(deviceKey);
+    }
+
+    /** Все когда-либо сохранённые сертификаты ТВ — доверие не привязано к адресу. */
+    public java.util.List<X509Certificate> trustedCertificates() {
+        java.util.List<X509Certificate> all = new ArrayList<>();
+        for (java.util.List<X509Certificate> list : trusted.values()) {
+            all.addAll(list);
+        }
+        return all;
+    }
+
+    public boolean isTrusted(X509Certificate cert) {
+        byte[] encoded = encoded(cert);
+        for (X509Certificate known : trustedCertificates()) {
+            if (Arrays.equals(encoded(known), encoded)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Отпечаток сертификата — стабильная идентичность ТВ, не зависящая от IP. */
+    public static String fingerprint(X509Certificate cert) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] hash = md.digest(cert.getEncoded());
+            StringBuilder sb = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                sb.append(String.format("%02x", b & 0xFF));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     public boolean isTrusted(String deviceKey, X509Certificate cert) {
@@ -134,7 +177,7 @@ public final class IdentityStore {
                     return;
                 }
                 X509Certificate leaf = chain[0];
-                if (!isTrusted(deviceKey, leaf)) {
+                if (!isTrusted(leaf)) {
                     throw new CertificateException("TV certificate is not paired (device " + deviceKey + ")");
                 }
             }

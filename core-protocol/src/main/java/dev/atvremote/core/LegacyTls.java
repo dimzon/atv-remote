@@ -22,7 +22,8 @@ public final class LegacyTls {
                                     ProtocolLog log) throws Exception {
         SSLContext context = SSLContext.getInstance("TLS");
         context.init(identity.keyManagers(), identity.trustManagers(trustAll, deviceKey), null);
-        SSLSocket socket = (SSLSocket) context.getSocketFactory().createSocket(host, port);
+        SSLSocket socket = (SSLSocket) context.getSocketFactory().createSocket();
+        socket.connect(new java.net.InetSocketAddress(host, port), timeoutMs);
         socket.setSoTimeout(timeoutMs);
         socket.setTcpNoDelay(true);
         socket.setKeepAlive(true);

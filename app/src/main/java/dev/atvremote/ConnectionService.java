@@ -244,7 +244,12 @@ public final class ConnectionService extends Service {
                     @Override
                     public void onState(RemoteTV.State state, String detail) {
                         final int seconds = me[0].reconnectInSeconds();
-                        ui(() -> publish(state, detail, seconds));
+                        ui(() -> {
+                            publish(state, detail, seconds);
+                            if (state == RemoteTV.State.CONNECTED) {
+                                rememberDevice();
+                            }
+                        });
                     }
 
                     @Override
@@ -302,7 +307,22 @@ public final class ConnectionService extends Service {
         created.connect();
     }
 
-    /** Ключ ТВ (host:port), к которому сейчас подключаемся; null — никто не выбран. */
+    /** Успешное подключение = сопряжение есть: обновляем адрес в базе текущей сети. */
+    private void rememberDevice() {
+        Device device = current;
+        if (device == null || identity == null) {
+            return;
+        }
+        device.fingerprint = identity.fingerprintFor(device.key());
+        device.networkHash = NetworkKey.current(this);
+        device.protocol = "v1";
+        device.paired = true;
+        device.lastSeen = System.currentTimeMillis();
+        device.source = "pair";
+        new DeviceRepository(this).upsert(device);
+    }
+
+    /** Ключ ТВ (host:port), к которому сейчас подключаемся; null — nobody не выбран. */
     public String currentKey() {
         Device device = current;
         return device == null ? null : device.key();

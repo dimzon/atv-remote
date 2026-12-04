@@ -2,7 +2,7 @@
 
 Собственный Android-пульт для ТВ-боксов на **старом протоколе** Android TV Remote
 (`com.google.android.tv.remote`, mDNS `_androidtvremote._tcp`). Чистая Java, без AndroidX UI,
-framework Views, R8 — размер release-APK **≈120 КиБ (122426 байт)**; оригинальное приложение
+framework Views, R8 — размер release-APK **≈132 КиБ (122426 байт)**; оригинальное приложение
 Google — ~7 МБ.
 
 ## Что умеет v1
@@ -46,7 +46,7 @@ docs/            protocol-v1.md — спецификация протокола,
 ```bash
 ./gradlew :core-protocol:test     # 29 тестов: пакеты + автомат RemoteTV + JVM-loopback Polo/TLS
 ./gradlew :app:assembleDebug      # APK для установки
-./gradlew :app:assembleRelease    # R8 + shrinkResources, ≈120 КиБ
+./gradlew :app:assembleRelease    # R8 + shrinkResources, ≈132 КиБ
 ```
 
 Логика протокола отлаживается **без Android**: тесты поднимают TLS-сервер на loopback и
@@ -94,8 +94,11 @@ PING/PONG (в том числе удержание 130 с), INTERACTIVE, KEYEVEN
 
 ## Хранилище
 
-- список ТВ: `SharedPreferences` + Gson JSON (`@Keep` + `@SerializedName` на классе и каждом поле — обязательное правило проекта);
-- identity и доверенные сертификаты: `SharedPreferences` + компактный бинарный блоб `IdentityStore`;
+- список ТВ: SQLite (`DeviceRepository`, framework `SQLiteOpenHelper`) — по строке на адрес ТВ;
+  ТВ идентифицируется отпечатком сертификата, поэтому IPv4/IPv6-адреса и сети (`network_hash`)
+  хранятся отдельно; discovery = mDNS + проверка последних адресов текущей сети + сканер подсети;
+- identity и доверенные сертификаты: `SharedPreferences` + компактный бинарный блоб `IdentityStore`
+  (доверие по сертификату, а не по `host:port`);
 - лог: только в памяти (кольцевой буфер).
 
 ## Происхождение и лицензия

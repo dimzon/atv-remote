@@ -40,4 +40,22 @@
     <string name="desc_left">Влево</string>
     <string name="desc_right">Вправо</string>
     <string name="desc_ok">ОК</string>
+    <string name="media">Медиа</string>
+    <string name="desc_prev">Предыдущий трек</string>
+    <string name="desc_rewind">Перемотка назад</string>
+    <string name="desc_stop">Стоп</string>
+    <string name="desc_ff">Перемотка вперёд</string>
+    <string name="desc_next">Следующий трек</string>
+    <string name="desc_mute">Без звука</string>
+    <string name="desc_channel_up">Канал вверх</string>
+    <string name="desc_channel_down">Канал вниз</string>
+    <string name="enter_ip">Введите IP-адрес</string>
+    <string name="bad_port">Неверный порт</string>
+    <string name="checking_tv">Проверяем телевизор…</string>
+    <string name="tv_not_found">Телевизор не отвечает. Проверьте IP и включите ТВ, затем нажмите ОК ещё раз</string>
+    <string name="no_wifi">Нет Wi-Fi сети — сканирование недоступно</string>
+    <string name="scan_network">Сканировать подсеть</string>
+    <string name="scanning">Сканируем подсеть…</string>
+    <string name="stop">Прервать</string>
+    <string name="scan_progress">Проверено %1$d/%2$d · найдено ТВ: %3$d</string>
 </resources>

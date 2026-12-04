@@ -3,15 +3,21 @@
  */
 package dev.atvremote;
 
-import androidx.annotation.Keep;
-import com.google.gson.annotations.SerializedName;
-
-/** Сериализуется через Gson — строгое правило @Keep + @SerializedName. */
-@Keep
+/** Одна строка — один известный адрес ТВ. Одна ТВ = {@link #fingerprint}. */
 public final class Device {
-    @Keep @SerializedName("name") public String name;
-    @Keep @SerializedName("host") public String host;
-    @Keep @SerializedName("port") public int port = 6466;
+    public long id;
+    public String name;
+    public String host;
+    public int port = 6466;
+    /** Отпечаток сертификата ТВ — стабильная идентичность, не зависящая от адреса. */
+    public String fingerprint;
+    /** Ключ сети, в которой этот адрес актуален. */
+    public String networkHash;
+    public String protocol = "v1";
+    public boolean paired;
+    public long lastSeen;
+    /** Откуда адрес найден: mdns / probe / scan / manual. */
+    public String source;
 
     public Device() {
     }
@@ -22,7 +28,7 @@ public final class Device {
         this.port = port;
     }
 
-    /** Ключ доверенного сертификата в IdentityStore. */
+    /** Ключ адреса в таблице. */
     public String key() {
         return host + ":" + port;
     }

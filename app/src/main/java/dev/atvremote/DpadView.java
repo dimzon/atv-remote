@@ -32,17 +32,17 @@ public final class DpadView extends View {
     private static final int BUTTON_RIGHT = 4;
     private static final int BUTTON_CENTER = 5;
 
-    private final Paint backgroundPaint = paint(0xFF2B2B2B);
+    private final Paint backgroundPaint = paint(0xFF37474F);
     private final Paint cutoutPaint;
-    private final Paint buttonPaint = paint(0xFF4A4A4A);
-    private final Paint buttonHitPaint = paint(0xFF7B7B7B);
-    private final Paint centerPaint = paint(0xFF616161);
-    private final Paint centerHitPaint = paint(0xFF9E9E9E);
+    private final Paint buttonPaint = paint(0xFF546E7A);
+    private final Paint buttonHitPaint = paint(0xFF90A4AE);
+    private final Paint centerPaint = paint(0xFF90A4AE);
+    private final Paint centerHitPaint = paint(0xFFCFD8DC);
     private final Paint chevronPaint;
 
     private final float chevronLength;
     private final float maxDiameter;
-    private final float selectDiameterRatio = 0.42f;
+    private final float selectDiameterRatio = 0.4f;
 
     private Listener listener;
     private int currentButton = BUTTON_NONE;
@@ -55,10 +55,10 @@ public final class DpadView extends View {
     public DpadView(Context context, AttributeSet attrs) {
         super(context, attrs);
         density = context.getResources().getDisplayMetrics().density;
-        cutoutPaint = paint(0xFF2B2B2B, 2f * density);
-        chevronPaint = paint(0xFFFFFFFF, 2f * density);
-        chevronLength = 26f * density;
-        maxDiameter = 220f * density;
+        cutoutPaint = paint(0xFF37474F, 4f * density);
+        chevronPaint = paint(0xFFFFFFFF, 6f * density);
+        chevronLength = 16f * density;
+        maxDiameter = 455f * density;
         setContentDescription("D-pad");
     }
 

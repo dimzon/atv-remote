@@ -12,6 +12,8 @@
         android:layout_height="wrap_content" android:paddingTop="8dp">
         <Button android:id="@+id/add" android:layout_width="0dp" android:layout_weight="1"
             android:layout_height="wrap_content" android:text="@string/add_tv" />
+        <Button android:id="@+id/scan" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:text="@string/scan_network" />
         <Button android:id="@+id/log" android:layout_width="0dp" android:layout_weight="1"
             android:layout_height="wrap_content" android:text="@string/log" />
     </LinearLayout>
