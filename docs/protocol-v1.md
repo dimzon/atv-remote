@@ -162,15 +162,22 @@ PACKET_VERSION_TOO_* 1.
 - IME-команды выполняются только когда виртуальный IME зарегистрирован в системе,
   иначе отбрасываются («with unregistered IME»).
 
-**[живой бокс]** `ImeBridgeService` заявлен в системе (AndroidManifest с `android.view.InputMethod`),
-но **не входит в `enabled_input_methods`** прошивки — система не может переключиться на него,
-поэтому SHOWIME не приходит даже при активном поле ввода и интерактивном клиенте (проверено:
-голосовая сессия → экран поиска, SHOWIME не пришёл за 40 с; `ime list -a` показывает IME,
-а `settings get secure enabled_input_methods` — нет). Чтобы клавиатурный мост заработал,
-нужно разрешить метод ввода «Android TV Remote» на боксе (`ime enable …` — изменение состояния,
-без согласия не делаем). Подтипы IME_MESSAGE сверены с серверным парсером (`c.b.a`): 1=editor
-action, 2=setComposingText, 3=commitText, 4=deleteSurroundingText, 8=finishComposingText —
-совпадают с энкодером клиента.
+**[живой бокс]** Требования и живая проверка (04.12.2026):
+
+- На `.21` `ImeBridgeService` есть в системе, но не в `enabled_input_methods` — включить:
+  `ime enable com.google.android.tv.remote.service/.ImeBridgeService` (обратимо: `ime disable`).
+  На `.23` прошивка включает его с завода.
+- Пока нет интерактивных клиентов, сервис держит прежний IME; с первым активным — переключает
+  `default_input_method` на мост (проверено по `dumpsys input_method`: mCurMethodId =
+  `…service/.ImeBridgeService`), с уходом последнего — возвращает.
+- «Пустые» редакторы с `inputType=0` (лаунчер так делает всегда) сервис игнорирует — по коду
+  `onStartInput`; SHOWIME приходит только на настоящее текстовое поле.
+- **Живой цикл подтверждён** (бокс `.23` как ТВ, JVM-клиент): фокус в поле → SHOWIME через
+  ~0.5 с с реальным EditorInfo (`inputType=1`, `imeOptions=6` (IME_ACTION_DONE), `hintText`,
+  `packageName`); `setComposingText("abc")` появился в поле на ТВ (лог тестового приложения:
+  `text now: "abc"`); `finishComposingText()` очистил. Подтипы IME_MESSAGE сверены с серверным
+  парсером (`c.b.a`): 1=editor action, 2=setComposingText, 3=commitText,
+  4=deleteSurroundingText, 8=finishComposingText — совпадают с энкодером клиента.
 
 ### 3.5 Keepalive
 
@@ -298,7 +305,7 @@ D-pad до сетки плиток не доходят, пока не нажат
 | MOTIONEVENT | синтетический свайп → ровно одно нажатие D-pad, тапа нет |
 | INTERACTIVE | уходит сразу после TLS; ТВ шлёт PING каждые ~5 с, PONG — автоматически |
 | голос | START_VOICE → START_VOICE от ТВ через ~0.5 с → VOICE_CONFIG + VOICE_PACKET 10/с (87 пакетов ≈ 140 КБ на проводе за 8.8 с) → STOP_VOICE от ТВ; речь из WAV распознана |
-| SHOWIME | не приходит на этой прошивке: ImeBridgeService не в enabled_input_methods (см. 3.4); HIDEIME (type 6) приходит периодически даже без поля ввода |
+| SHOWIME | бокс `.23`: полный цикл живьём — EditorInfo при фокусе поля, setComposingText отражается в поле, finishComposingText очищает; бокс `.21`: требует `ime enable` ImeBridgeService (см. 3.4); HIDEIME (type 6) приходит периодически даже без поля ввода |
 
 Инструмент — `LivePair` (см. README): клиент запускается **с компьютера**, код с экрана ТВ
 читается по read-only скриншоту через adb (`adb exec-out screencap -p`) и подаётся через
