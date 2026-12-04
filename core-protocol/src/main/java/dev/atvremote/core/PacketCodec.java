@@ -162,6 +162,65 @@ public final class PacketCodec {
         return packet(MT_IME_MESSAGE, b.array());
     }
 
+    /** Подтип 4: удалить символы перед/после курсора (как deleteSurroundingText у InputConnection). */
+    public byte[] deleteSurroundingText(int beforeLength, int afterLength) {
+        return packet(MT_IME_MESSAGE, ByteBuffer.allocate(9)
+                .put((byte) 4).putInt(beforeLength).putInt(afterLength).array());
+    }
+
+    /** Подтип 8: завершить composing-текст (как finishComposingText у InputConnection). */
+    public byte[] finishComposingText() {
+        return packet(MT_IME_MESSAGE, new byte[]{8});
+    }
+
+    /**
+     * SHOWIME (пустой payload — общий запрос без поля ввода): EditorInfo с провода в порядке
+     * клиентского парсера оригинала. Хвост пакета (ExtractedText) не нужен UI — пропускается.
+     * @return null, если разобрать нечего (пустой payload или обрыв посередине).
+     */
+    public static ImeInfo parseShowIme(byte[] payload) {
+        if (payload == null || payload.length <= 0) {
+            return null;
+        }
+        try {
+            ByteBuffer b = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN);
+            int inputType = b.getInt();
+            int imeOptions = b.getInt();
+            String privateImeOptions = readCharSequence(b);
+            String actionLabel = readCharSequence(b);
+            int actionId = b.getInt();
+            int initialSelStart = b.getInt();
+            int initialSelEnd = b.getInt();
+            int initialCapsMode = b.getInt();
+            String hintText = readCharSequence(b);
+            String label = readCharSequence(b);
+            String packageName = readCharSequence(b);
+            int fieldId = b.getInt();
+            String fieldName = readCharSequence(b);
+            boolean restart = b.get() == 1;
+            return new ImeInfo(inputType, imeOptions, actionId, initialSelStart, initialSelEnd,
+                    initialCapsMode, fieldId, restart, privateImeOptions, actionLabel, hintText,
+                    label, packageName, fieldName);
+        } catch (RuntimeException e) {
+            return null; // обрыв или чужой формат — поля ввода не будет
+        }
+    }
+
+    /** Чтение CharSequence с провода: 1 = null, 0 + длина + UTF-8 (зеркало putCharSequence). */
+    private static String readCharSequence(ByteBuffer b) {
+        byte marker = b.get();
+        if (marker != 0) {
+            return null;
+        }
+        int length = b.getInt();
+        if (length < 0 || length > b.remaining()) {
+            throw new IllegalArgumentException("bad charsequence length: " + length);
+        }
+        byte[] bytes = new byte[length];
+        b.get(bytes);
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
     /**
      * BUNDLE: [0x00FA0000|type:int][n:short][types:bytes×n] + [key:cs][value]×n
      * (encodeTransmitBundle). Аргументы — пары «ключ, значение»

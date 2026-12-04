@@ -104,6 +104,12 @@ public final class RemoteTvV1 extends RemoteTV {
             int reason = packet.payload.length >= 4
                     ? ByteBuffer.wrap(packet.payload).getInt() : -1;
             rejected("TV refused configuration (reason " + reason + ")");
+        } else if (packet.type == PacketCodec.MT_SHOWIME) {
+            ImeInfo info = PacketCodec.parseShowIme(packet.payload);
+            log.log("ShowIme: " + (info == null ? "no field info" : info));
+            imeShown(info);
+        } else if (packet.type == PacketCodec.MT_HIDEIME) {
+            imeHidden();
         } else if (packet.type == PacketCodec.MT_START_VOICE) {
             // ТВ открыл наш микрофон: объявляем формат звука, как VoiceInput оригинала.
             send(codec.voiceConfig(voiceFormat().sampleRate, CHANNEL_IN_MONO, ENCODING_PCM_16BIT));
@@ -182,6 +188,16 @@ public final class RemoteTvV1 extends RemoteTV {
     @Override
     protected void sendEditorAction(int action) {
         send(codec.performEditorAction(action));
+    }
+
+    @Override
+    protected void sendDeleteSurroundingText(int beforeLength, int afterLength) {
+        send(codec.deleteSurroundingText(beforeLength, afterLength));
+    }
+
+    @Override
+    protected void sendFinishComposingText() {
+        send(codec.finishComposingText());
     }
 
     @Override

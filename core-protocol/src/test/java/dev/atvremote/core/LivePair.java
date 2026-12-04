@@ -29,7 +29,8 @@ import java.util.concurrent.TimeoutException;
  * <pre>
  * gradlew :core-protocol:livePair --args="--host &lt;ip&gt; [--port 6466] [--identity f]
  *     [--pin-file f] [--pin-timeout 120] [--name n] [--no-pair] [--key keyCode]
- *     [--swipe dx,dy] [--interactive] [--hold seconds] [--voice [--voice-wav f.wav]]"
+ *     [--swipe dx,dy] [--interactive] [--hold seconds] [--voice [--voice-wav f.wav]]
+ *     [--compose text]"
  * </pre>
  *
  * Код с экрана ТВ вводится с консоли или появляется в {@code --pin-file} (например, от OCR
@@ -43,7 +44,7 @@ public final class LivePair {
             "Usage: livePair --host <ip> [--port 6466] [--identity file] [--pin-file file]\n"
             + "                [--pin-timeout 120] [--name name] [--no-pair] [--key keyCode]\n"
             + "                [--swipe dx,dy] [--interactive] [--hold seconds]\n"
-            + "                [--voice [--voice-wav file.wav]]";
+            + "                [--voice [--voice-wav file.wav]] [--compose text]";
 
     /** Флаги без значения; остальные опции — «--ключ значение». */
     private static final Set<String> FLAGS = Set.of("--no-pair", "--interactive", "--voice");
@@ -65,7 +66,7 @@ public final class LivePair {
         boolean voice = args.containsKey("--voice") || voiceWav != null;
 
         IdentityStore identity = loadOrCreate(identityFile, name);
-        Session session = new Session();
+        Session session = new Session(identityFile, identity);
         session.voiceWav = voiceWav;
         RemoteTV tv = RemoteTV.create(RemoteTV.LEGACY, host, port, name, identity,
                 System.out::println, session);
@@ -100,7 +101,13 @@ public final class LivePair {
             tv.startVoiceSearch();
             System.out.println("VOICE requested after " + msSince(session.started) + " ms");
         }
-        Thread.sleep(Integer.parseInt(args.getOrDefault("--hold", "0")) * 1000L);
+        String compose = args.get("--compose");
+        if (compose != null) {
+            // Ждём SHOWIME (ТВ открывает поле ввода сам, когда его IME выбран), зеркалим текст.
+            compose(session, tv, compose,
+                    Integer.parseInt(args.getOrDefault("--hold", "10")));
+        }
+        Thread.sleep(500);
         tv.stopVoiceSearch();
         Thread.sleep(500);
         System.out.println("RESULT: " + tv.state() + " after " + msSince(session.started) + " ms");
@@ -108,12 +115,44 @@ public final class LivePair {
         System.exit(0);
     }
 
+    /**
+     * {@code --compose text}: ждать SHOWIME до таймаута, ввести текст composing-текстом,
+     * подержать поле, затем очистить и завершить composing. Таймаут в секундах.
+     */
+    private static void compose(Session session, RemoteTV tv, String text, int timeoutSeconds)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+        while (session.imeInfo == null && System.nanoTime() < deadline) {
+            Thread.sleep(100);
+        }
+        ImeInfo info = session.imeInfo;
+        if (info == null) {
+            System.out.println("COMPOSE: no SHOWIME within " + timeoutSeconds + " s");
+            return;
+        }
+        System.out.println("SHOWIME after " + msSince(session.started) + " ms: " + info);
+        tv.setComposingText(text, 1);
+        System.out.println("COMPOSE: setComposingText(\"" + text + "\") sent");
+        Thread.sleep(3000); // подержать текст в поле, чтобы снять скриншот
+        tv.setComposingText("", 1);
+        tv.finishComposingText();
+        System.out.println("COMPOSE: cleared and finished after " + msSince(session.started) + " ms");
+    }
+
     /** Печатает события ТВ; моменты рукопожатий видны по отметкам времени. */
     private static final class Session implements RemoteTV.Listener {
         final long started = System.nanoTime();
         final CountDownLatch connected = new CountDownLatch(1);
+        final Path identityFile;
+        final IdentityStore identity;
         volatile RemoteTV tv;
         volatile String voiceWav;
+        volatile ImeInfo imeInfo;
+
+        Session(Path identityFile, IdentityStore identity) {
+            this.identityFile = identityFile;
+            this.identity = identity;
+        }
 
         @Override
         public void onState(RemoteTV.State state, String detail) {
@@ -125,8 +164,27 @@ public final class LivePair {
         }
 
         @Override
+        public void onShowIme(ImeInfo info) {
+            imeInfo = info;
+            System.out.println("TV asked for input after " + msSince(started) + " ms"
+                    + (info == null ? "" : ": " + info));
+        }
+
+        @Override
+        public void onHideIme() {
+            System.out.println("TV closed the input field after " + msSince(started) + " ms");
+        }
+
+        @Override
         public void onIdentityChanged() {
+            // Сертификат ТВ появился в identity: сохраняем, чтобы следующие запуски
+            // подключались без сопряжения (как ConnectionService.saveIdentity).
             System.out.println("PAIRED: TV certificate trusted after " + msSince(started) + " ms");
+            try {
+                Files.write(identityFile, identity.serialize());
+            } catch (Exception e) {
+                System.out.println("Identity save failed: " + e);
+            }
         }
 
         @Override

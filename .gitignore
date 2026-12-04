@@ -1,6 +1,7 @@
 # Локальные справочники реверса (чужой код) — NEVER publish
 /reference/
 /analysis/
+**/analysis/
 *.apk
 !gradle/wrapper/gradle-wrapper.jar
 

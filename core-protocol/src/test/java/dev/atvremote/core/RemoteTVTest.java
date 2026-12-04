@@ -6,6 +6,7 @@ package dev.atvremote.core;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -16,6 +17,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import org.junit.Test;
 
@@ -94,6 +96,16 @@ public class RemoteTVTest {
         }
 
         @Override
+        protected void sendDeleteSurroundingText(int beforeLength, int afterLength) {
+            commands.add("delete " + beforeLength + " " + afterLength);
+        }
+
+        @Override
+        protected void sendFinishComposingText() {
+            commands.add("finish");
+        }
+
+        @Override
         protected void requestVoice() {
             commands.add("voice-request");
         }
@@ -120,6 +132,8 @@ public class RemoteTVTest {
         final AtomicInteger voiceStopped = new AtomicInteger();
         final List<String> voiceFailures = Collections.synchronizedList(new ArrayList<>());
         final AtomicInteger identityChanged = new AtomicInteger();
+        final AtomicReference<ImeInfo> imeShown = new AtomicReference<>();
+        final AtomicInteger imeHidden = new AtomicInteger();
 
         @Override
         public void onState(RemoteTV.State state, String detail) {
@@ -143,6 +157,16 @@ public class RemoteTVTest {
         @Override
         public void onVoiceFailed(String reason) {
             voiceFailures.add(reason);
+        }
+
+        @Override
+        public void onShowIme(ImeInfo info) {
+            imeShown.set(info);
+        }
+
+        @Override
+        public void onHideIme() {
+            imeHidden.incrementAndGet();
         }
     }
 
@@ -342,6 +366,29 @@ public class RemoteTVTest {
     public void voiceFormatMatchesOriginalRecorder() {
         assertEquals(8000, new FakeTv(new Events(), 5000).voiceFormat().sampleRate);
         assertEquals(1600, RemoteTV.VoiceFormat.PCM_8000_MONO_16.bytesPer(100));
+    }
+
+    @Test
+    public void imeCommandsAreGatedAndEventsDelivered() throws Exception {
+        FakeTv tv = new FakeTv(new Events(), 5000);
+        ImeInfo info = new ImeInfo(1, 2, 3, 0, 0, 0, 7, true, null, null, "hint", "label",
+                "pkg", "field");
+        tv.deleteSurroundingText(2, 0);
+        tv.finishComposingText();
+        settled(tv);
+        assertTrue(tv.commands.isEmpty()); // не подключён — команды ввода не идут
+        // События IME не гейтятся: они возможны только по живому каналу.
+        tv.imeShown(info);
+        tv.imeHidden();
+        await("ime events before connect", () -> tv.events.imeHidden.get() == 1);
+        assertSame(info, tv.events.imeShown.get());
+        tv.connect();
+        tv.ready();
+        await("CONNECTED", () -> tv.state() == RemoteTV.State.CONNECTED);
+        tv.deleteSurroundingText(2, 0);
+        tv.finishComposingText();
+        await("delete+finish", () -> tv.count("delete 2 0") == 1 && tv.count("finish") == 1);
+        assertEquals(Arrays.asList("delete 2 0", "finish"), tv.commands);
     }
 
     private static FakeTv connected() throws InterruptedException {

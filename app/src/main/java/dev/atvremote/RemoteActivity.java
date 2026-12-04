@@ -13,6 +13,8 @@ import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.KeyEvent;
 import android.view.View;
 import android.widget.ArrayAdapter;
@@ -24,6 +26,7 @@ import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
+import dev.atvremote.core.ImeInfo;
 import dev.atvremote.core.RemoteTV;
 
 public final class RemoteActivity extends Activity {
@@ -33,12 +36,20 @@ public final class RemoteActivity extends Activity {
     private Device current;
     private DeviceRepository repository;
     private TextView statusView;
+    private TextView imeCaption;
     private View panelDpad;
     private View panelTrackpad;
     private View panelKeyboard;
     private LinearLayout pairingPanel;
     private ImageButton voiceButton;
+    private EditText textField;
     private boolean resumed;
+    /** ТВ сам просит ввод (SHOWIME): текст поля зеркалится на ТВ живьём. */
+    private boolean imeSession;
+    /** Действие редактора, которое ТВ просит выполнить кнопкой Enter. */
+    private int imeActionId = 6; // IME_ACTION_DONE
+    /** Защита от эха: программные изменения поля не улетают на ТВ. */
+    private boolean applying;
 
     /** Все колбэки сервиса приходят на главном потоке. */
     private final ConnectionService.Callback serviceCallback = new ConnectionService.Callback() {
@@ -68,6 +79,30 @@ public final class RemoteActivity extends Activity {
         @Override
         public void onVoiceLevel(float level) {
             setVoiceLevel(level);
+        }
+
+        @Override
+        public void onShowIme(ImeInfo info) {
+            // ТВ открыл поле ввода: показываем клавиатуру и зеркалим её текст на ТВ.
+            imeSession = true;
+            imeActionId = info != null && info.actionId != 0 ? info.actionId : 6;
+            String field = info == null ? null
+                    : info.fieldName != null ? info.fieldName
+                    : info.hintText != null ? info.hintText : info.packageName;
+            imeCaption.setVisibility(field == null ? View.GONE : View.VISIBLE);
+            if (field != null) {
+                imeCaption.setText(getString(R.string.ime_active, field));
+            }
+            clearTextField();
+            showPanel(2);
+        }
+
+        @Override
+        public void onHideIme() {
+            imeSession = false;
+            imeCaption.setVisibility(View.GONE);
+            clearTextField();
+            showPanel(0);
         }
     };
 
@@ -106,11 +141,34 @@ public final class RemoteActivity extends Activity {
         }
 
         statusView = findViewById(R.id.status);
+        imeCaption = findViewById(R.id.ime_caption);
         panelDpad = findViewById(R.id.panel_dpad);
         panelTrackpad = findViewById(R.id.panel_trackpad);
         panelKeyboard = findViewById(R.id.panel_keyboard);
         pairingPanel = findViewById(R.id.panel_pairing);
         voiceButton = findViewById(R.id.btn_voice);
+        textField = findViewById(R.id.text);
+        // Живой ввод: каждое изменение поля (набор, backspace телефона) уходит на ТВ composing-текстом.
+        textField.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (applying || !imeSession) {
+                    return;
+                }
+                RemoteTV tv = tv();
+                if (tv != null && tv.state() == RemoteTV.State.CONNECTED) {
+                    tv.setComposingText(s.toString(), 1);
+                }
+            }
+        });
         trackpad().setSender((action, pointerIds, touches) -> {
             RemoteTV tv = tv();
             if (tv != null) {
@@ -170,19 +228,19 @@ public final class RemoteActivity extends Activity {
         findViewById(R.id.mode_keyboard).setOnClickListener(v -> showPanel(2));
         showPanel(0);
 
-        EditText text = findViewById(R.id.text);
+        EditText text = textField;
         findViewById(R.id.send_text).setOnClickListener(v -> {
             String value = text.getText().toString();
             RemoteTV tv = tv();
             if (!value.isEmpty() && tv != null) {
-                tv.commitText(value, 1);
-                text.setText("");
+                tv.commitText(value, 1); // завершает composing и ставит текст целиком
+                clearTextField();
             }
         });
         findViewById(R.id.enter).setOnClickListener(v -> {
             RemoteTV tv = tv();
             if (tv != null) {
-                tv.performEditorAction(6); // IME_ACTION_DONE
+                tv.performEditorAction(imeActionId);
             }
         });
 
@@ -197,6 +255,13 @@ public final class RemoteActivity extends Activity {
                 service.pair(pin); // стартуем сессию; код можно ввести чуть позже
             }
         });
+    }
+
+    /** Очистить поле ввода, не запуская зеркалирование. */
+    private void clearTextField() {
+        applying = true;
+        textField.setText("");
+        applying = false;
     }
 
     private TrackpadView trackpad() {

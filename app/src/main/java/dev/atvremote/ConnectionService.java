@@ -47,6 +47,12 @@ public final class ConnectionService extends Service {
 
         /** Громкость микрофона 0..1 во время прослушивания. */
         void onVoiceLevel(float level);
+
+        /** ТВ просит ввод: на нём активировалось поле ввода (info может быть null). */
+        void onShowIme(dev.atvremote.core.ImeInfo info);
+
+        /** Поле ввода на ТВ закрылось. */
+        void onHideIme();
     }
 
     private static final String TAG = "AtvRemote";
@@ -266,6 +272,24 @@ public final class ConnectionService extends Service {
                         ui(() -> {
                             for (Callback callback : callbacks) {
                                 callback.onVoiceFailed(reason);
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onShowIme(dev.atvremote.core.ImeInfo info) {
+                        ui(() -> {
+                            for (Callback callback : callbacks) {
+                                callback.onShowIme(info);
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onHideIme() {
+                        ui(() -> {
+                            for (Callback callback : callbacks) {
+                                callback.onHideIme();
                             }
                         });
                     }

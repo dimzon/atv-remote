@@ -57,6 +57,14 @@ public abstract class RemoteTV implements AutoCloseable {
 
         /** Голосовой поиск не удался (ТВ не открыл микрофон и т. п.). */
         void onVoiceFailed(String reason);
+
+        /** ТВ просит ввод: на нём стало активно поле ввода (info может быть null). */
+        default void onShowIme(ImeInfo info) {
+        }
+
+        /** Поле ввода на ТВ закрылось: клавиатуру пульта можно спрятать. */
+        default void onHideIme() {
+        }
     }
 
     /** Поставщик кода сопряжения: блокирует, пока пользователь не введёт код с экрана ТВ; null — отмена. */
@@ -272,6 +280,24 @@ public abstract class RemoteTV implements AutoCloseable {
         });
     }
 
+    /** Удалить символы вокруг курсора в поле на ТВ (как deleteSurroundingText у InputConnection). */
+    public final void deleteSurroundingText(int beforeLength, int afterLength) {
+        onThread(() -> {
+            if (state == State.CONNECTED) {
+                sendDeleteSurroundingText(beforeLength, afterLength);
+            }
+        });
+    }
+
+    /** Завершить composing-текст в поле на ТВ (как finishComposingText у InputConnection). */
+    public final void finishComposingText() {
+        onThread(() -> {
+            if (state == State.CONNECTED) {
+                sendFinishComposingText();
+            }
+        });
+    }
+
     // ------------------------------------------------------------------ сопряжение
 
     /**
@@ -449,6 +475,16 @@ public abstract class RemoteTV implements AutoCloseable {
         });
     }
 
+    /** ТВ открыл поле ввода (payload SHOWIME; null — общий запрос без сведений о поле). */
+    protected final void imeShown(ImeInfo info) {
+        onThread(() -> listener.onShowIme(info));
+    }
+
+    /** ТВ закрыл поле ввода. */
+    protected final void imeHidden() {
+        onThread(listener::onHideIme);
+    }
+
     /** Выполнить на потоке объекта, в порядке вызова. */
     protected final void onThread(Runnable task) {
         if (!executor.isShutdown()) {
@@ -509,6 +545,10 @@ public abstract class RemoteTV implements AutoCloseable {
     protected abstract void sendSetComposingText(String text, int newCursorPosition);
 
     protected abstract void sendEditorAction(int action);
+
+    protected abstract void sendDeleteSurroundingText(int beforeLength, int afterLength);
+
+    protected abstract void sendFinishComposingText();
 
     /** Попросить ТВ открыть наш микрофон; ответ придёт через voiceOpened / voiceClosed. */
     protected abstract void requestVoice();

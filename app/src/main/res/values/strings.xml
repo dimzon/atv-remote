@@ -32,4 +32,5 @@
     <string name="voice_search">Голосовой поиск</string>
     <string name="mic_denied">Без доступа к микрофону голосовой поиск не работает</string>
     <string name="mic_unavailable">Микрофон недоступен</string>
+    <string name="ime_active">Ввод на ТВ: %1$s</string>
 </resources>

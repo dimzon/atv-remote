@@ -151,4 +151,58 @@ public class PacketCodecTest {
             // ok
         }
     }
+
+    @Test
+    public void deleteAndFinishAreImeSubtypes() {
+        // Серверный парсер (c.b.a): subtype 4 → deleteSurroundingText(before, after); 8 → finishComposingText.
+        byte[] delete = new PacketCodec().deleteSurroundingText(3, 1);
+        assertEquals(PacketCodec.MT_IME_MESSAGE, delete[1] & 0xFF);
+        ByteBuffer b = ByteBuffer.wrap(delete, 4, delete.length - 4);
+        assertEquals(4, b.get());
+        assertEquals(3, b.getInt());
+        assertEquals(1, b.getInt());
+        assertArrayEquals(new byte[]{1, 18, 0, 1, 8}, new PacketCodec().finishComposingText());
+    }
+
+    @Test
+    public void showImeParsesEditorInfoFields() {
+        // Порядок полей — клиентский парсер оригинала (ClientPacketParser case 5).
+        ByteBuffer b = ByteBuffer.allocate(128);
+        b.putInt(131073).putInt(0x51);            // inputType, imeOptions
+        putCs(b, "private");                      // privateImeOptions
+        b.put((byte) 1);                          // actionLabel = null
+        b.putInt(42).putInt(0).putInt(5).putInt(1); // actionId, selStart, selEnd, capsMode
+        putCs(b, "подсказка");                    // hintText
+        b.put((byte) 1);                          // label = null
+        putCs(b, "com.example");                  // packageName
+        b.putInt(7);                              // fieldId
+        putCs(b, "fieldName");                    // fieldName
+        b.put((byte) 1);                          // restart
+        ImeInfo info = PacketCodec.parseShowIme(java.util.Arrays.copyOf(b.array(), b.position()));
+        assertEquals(131073, info.inputType);
+        assertEquals(0x51, info.imeOptions);
+        assertEquals("private", info.privateImeOptions);
+        assertEquals(null, info.actionLabel);
+        assertEquals(42, info.actionId);
+        assertEquals(5, info.initialSelEnd);
+        assertEquals(1, info.initialCapsMode);
+        assertEquals("подсказка", info.hintText);
+        assertEquals(null, info.label);
+        assertEquals("com.example", info.packageName);
+        assertEquals(7, info.fieldId);
+        assertEquals("fieldName", info.fieldName);
+        assertEquals(true, info.restart);
+    }
+
+    @Test
+    public void showImeToleratesEmptyAndTruncatedPayload() {
+        assertEquals(null, PacketCodec.parseShowIme(new byte[0]));
+        assertEquals(null, PacketCodec.parseShowIme(null));
+        assertEquals(null, PacketCodec.parseShowIme(new byte[]{0, 0, 0})); // обрыв посередине int
+    }
+
+    private static void putCs(ByteBuffer b, String text) {
+        byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        b.put((byte) 0).putInt(bytes.length).put(bytes);
+    }
 }
