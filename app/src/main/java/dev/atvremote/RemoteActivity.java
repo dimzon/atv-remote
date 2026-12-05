@@ -16,6 +16,7 @@ import android.os.IBinder;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.ImageButton;
@@ -56,6 +57,10 @@ public final class RemoteActivity extends Activity {
     private int imeActionId = 6; // IME_ACTION_DONE
     /** Защита от эха: программные изменения поля не улетают на ТВ. */
     private boolean applying;
+    /** Палец держит микрофон: касание = push-to-talk, отпускание = стоп. */
+    private boolean voiceHolding;
+    /** Разрешение на микрофон запрошено именно из push-to-talk. */
+    private boolean voicePermissionFromHold;
 
     /** Все колбэки сервиса приходят на главном потоке. */
     private final ConnectionService.Callback serviceCallback = new ConnectionService.Callback() {
@@ -278,6 +283,27 @@ public final class RemoteActivity extends Activity {
             }
         });
         voiceButton.setOnClickListener(v -> toggleVoice());
+        // Телефон: удержание = push-to-talk, как на физическом пульте. Клик оставлен
+        // для DPAD/accessibility (на TV-приставке удержание стиком не различить).
+        voiceButton.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    voiceHolding = true;
+                    v.setPressed(true);
+                    v.setAlpha(0.75f); // видно, что кнопка удерживается
+                    startVoiceHold();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    voiceHolding = false;
+                    v.setPressed(false);
+                    v.setAlpha(1f);
+                    stopVoiceHold();
+                    return true;
+                default:
+                    return false;
+            }
+        });
 
         findViewById(R.id.mode_dpad).setOnClickListener(v -> showPanel(0));
         findViewById(R.id.mode_trackpad).setOnClickListener(v -> showPanel(1));
@@ -437,8 +463,8 @@ public final class RemoteActivity extends Activity {
     }
 
     /**
-     * Кнопка микрофона, как в оригинале: нажатие начинает голосовой поиск, повторное —
-     * останавливает. Разрешение на микрофон запрашивается при первом использовании.
+     * Клик (DPAD/accessibility): переключатель, как раньше. На телефоне касание
+     * перехватывает {@link #startVoiceHold()}/{@link #stopVoiceHold()}.
      */
     private void toggleVoice() {
         RemoteTV tv = tv();
@@ -451,8 +477,31 @@ public final class RemoteActivity extends Activity {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 tv.startVoiceSearch();
             } else {
+                voicePermissionFromHold = false;
                 requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQUEST_MIC);
             }
+        }
+    }
+
+    /** Палец на кнопке: начинаем сессию и держим её, пока палец не отпустят. */
+    private void startVoiceHold() {
+        RemoteTV tv = tv();
+        if (tv == null || tv.state() != RemoteTV.State.CONNECTED || tv.isVoiceActive()) {
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            tv.startVoiceSearch();
+        } else {
+            voicePermissionFromHold = true;
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQUEST_MIC);
+        }
+    }
+
+    /** Палец отпущен/жест отменён: закрываем микрофон и отдаём фразу на распознавание. */
+    private void stopVoiceHold() {
+        RemoteTV tv = tv();
+        if (tv != null && tv.isVoiceActive()) {
+            tv.stopVoiceSearch();
         }
     }
 
@@ -461,9 +510,15 @@ public final class RemoteActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         RemoteTV tv = tv();
         if (requestCode == REQUEST_MIC && tv != null && tv.state() == RemoteTV.State.CONNECTED) {
+            boolean fromHold = voicePermissionFromHold;
+            voicePermissionFromHold = false;
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                tv.startVoiceSearch();
+                // Если это был push-to-talk и палец уже отпустили — не начинаем зря.
+                if (!fromHold || voiceHolding) {
+                    tv.startVoiceSearch();
+                }
             } else {
+                voiceHolding = false;
                 Toast.makeText(this, R.string.mic_denied, Toast.LENGTH_LONG).show();
             }
         }
