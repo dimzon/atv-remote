@@ -57,6 +57,9 @@ public final class DpadView extends View {
         density = context.getResources().getDisplayMetrics().density;
         cutoutPaint = paint(0xFF37474F, 4f * density);
         chevronPaint = paint(0xFFFFFFFF, 6f * density);
+        // Круглые стыки: две линии шеврона сходятся в одной точке без «дырки» на острие.
+        chevronPaint.setStrokeCap(Paint.Cap.ROUND);
+        chevronPaint.setStrokeJoin(Paint.Join.ROUND);
         chevronLength = 16f * density;
         maxDiameter = 455f * density;
         setContentDescription("D-pad");
@@ -102,19 +105,18 @@ public final class DpadView extends View {
         float cx = width / 2f;
         float cy = height / 2f;
         float arm = outer * 3f / 4f;
-        float half = chevronPaint.getStrokeWidth() / 3f;
         RectF rect = new RectF(0f, 0f, width, height);
 
         canvas.drawCircle(cx, cy, outer, backgroundPaint);
         // right (-45..45), bottom (45..135), left (135..225), top (225..315)
         drawSector(canvas, rect, -45f, BUTTON_RIGHT);
-        chevronRight(canvas, cx, cy, arm, half);
+        chevronRight(canvas, cx, cy, arm);
         drawSector(canvas, rect, 45f, BUTTON_DOWN);
-        chevronDown(canvas, cx, cy, arm, half);
+        chevronDown(canvas, cx, cy, arm);
         drawSector(canvas, rect, 135f, BUTTON_LEFT);
-        chevronLeft(canvas, cx, cy, arm, half);
+        chevronLeft(canvas, cx, cy, arm);
         drawSector(canvas, rect, 225f, BUTTON_UP);
-        chevronUp(canvas, cx, cy, arm, half);
+        chevronUp(canvas, cx, cy, arm);
 
         // разделители секторов — строго внутри круга
         float d = outer / 1.4142f;
@@ -132,24 +134,24 @@ public final class DpadView extends View {
                 currentButton == button ? buttonHitPaint : buttonPaint);
     }
 
-    private void chevronRight(Canvas c, float cx, float cy, float arm, float half) {
-        c.drawLine(cx + arm - chevronLength, cy - chevronLength - half, cx + arm, cy - half, chevronPaint);
-        c.drawLine(cx + arm - chevronLength, cy + chevronLength + half, cx + arm, cy + half, chevronPaint);
+    private void chevronRight(Canvas c, float cx, float cy, float arm) {
+        c.drawLine(cx + arm - chevronLength, cy - chevronLength, cx + arm, cy, chevronPaint);
+        c.drawLine(cx + arm - chevronLength, cy + chevronLength, cx + arm, cy, chevronPaint);
     }
 
-    private void chevronDown(Canvas c, float cx, float cy, float arm, float half) {
-        c.drawLine(cx - chevronLength + half, cy + arm - chevronLength, cx + half, cy + arm, chevronPaint);
-        c.drawLine(cx + chevronLength - half, cy + arm - chevronLength, cx - half, cy + arm, chevronPaint);
+    private void chevronDown(Canvas c, float cx, float cy, float arm) {
+        c.drawLine(cx - chevronLength, cy + arm - chevronLength, cx, cy + arm, chevronPaint);
+        c.drawLine(cx + chevronLength, cy + arm - chevronLength, cx, cy + arm, chevronPaint);
     }
 
-    private void chevronLeft(Canvas c, float cx, float cy, float arm, float half) {
-        c.drawLine(cx - arm + chevronLength, cy - chevronLength - half, cx - arm, cy - half, chevronPaint);
-        c.drawLine(cx - arm + chevronLength, cy + chevronLength + half, cx - arm, cy + half, chevronPaint);
+    private void chevronLeft(Canvas c, float cx, float cy, float arm) {
+        c.drawLine(cx - arm + chevronLength, cy - chevronLength, cx - arm, cy, chevronPaint);
+        c.drawLine(cx - arm + chevronLength, cy + chevronLength, cx - arm, cy, chevronPaint);
     }
 
-    private void chevronUp(Canvas c, float cx, float cy, float arm, float half) {
-        c.drawLine(cx - chevronLength + half, cy - arm + chevronLength, cx + half, cy - arm, chevronPaint);
-        c.drawLine(cx + chevronLength - half, cy - arm + chevronLength, cx - half, cy - arm, chevronPaint);
+    private void chevronUp(Canvas c, float cx, float cy, float arm) {
+        c.drawLine(cx - chevronLength, cy - arm + chevronLength, cx, cy - arm, chevronPaint);
+        c.drawLine(cx + chevronLength, cy - arm + chevronLength, cx, cy - arm, chevronPaint);
     }
 
     @Override

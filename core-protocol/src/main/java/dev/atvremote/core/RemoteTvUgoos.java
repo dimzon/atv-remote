@@ -53,6 +53,7 @@ public final class RemoteTvUgoos extends RemoteTV {
     private static final int KEY_ENTER = 66;
     private static final int KEY_DEL = 67;
     private static final int KEY_MENU = 82;
+    private static final int KEY_MUTE = 91;
     private static final int KEY_PLAY_PAUSE = 85;
     private static final int KEY_REWIND = 89;
     private static final int KEY_FAST_FORWARD = 90;
@@ -172,25 +173,30 @@ public final class RemoteTvUgoos extends RemoteTV {
     }
 
     private void readLoop(Socket socket, DataInputStream in, int gen) {
-        try {
-            while (running && gen == generation.get()) {
-                byte[] payload = readFrame(in);
-                UgoosKryo.Incoming message = UgoosKryo.read(payload);
-                onThread(() -> {
-                    if (gen != generation.get()) {
-                        return;
-                    }
-                    if (message.classId == UgoosKryo.SOME_RESPONSE) {
-                        log.log("ugoos: response type=" + message.value + " " + preview(message.text));
-                    } else {
-                        log.log("ugoos: incoming " + message);
-                    }
-                });
+        while (running && gen == generation.get()) {
+            byte[] payload;
+            try {
+                payload = readFrame(in);
+            } catch (java.net.SocketTimeoutException silence) {
+                // Сервер молчит между командами — это НЕ обрыв: связь держит KeepAlive.
+                continue;
+            } catch (Exception e) {
+                if (gen == generation.get() && running) {
+                    whenCurrent(gen, () -> linkLost("connection lost: " + e));
+                }
+                return;
             }
-        } catch (Exception e) {
-            if (gen == generation.get() && running) {
-                whenCurrent(gen, () -> linkLost("connection lost: " + e));
-            }
+            UgoosKryo.Incoming message = UgoosKryo.read(payload);
+            onThread(() -> {
+                if (gen != generation.get()) {
+                    return;
+                }
+                if (message.classId == UgoosKryo.SOME_RESPONSE) {
+                    log.log("ugoos: response type=" + message.value + " " + preview(message.text));
+                } else {
+                    log.log("ugoos: incoming " + message);
+                }
+            });
         }
     }
 
@@ -308,16 +314,27 @@ public final class RemoteTvUgoos extends RemoteTV {
             sendUdp(datagram, UgoosKryo.withText(UgoosKryo.PAIRING_REQUEST,
                     hex(rsaEncrypt(start.getBytes(StandardCharsets.UTF_8), publicKey))));
 
-            String authKeyValue;
+            String authKeyValue = null;
             if (stored != null) {
-                UgoosKryo.Incoming done = await(in, UgoosKryo.SOME_RESPONSE, 5000);
-                String text = rsaText(done, publicKey);
-                if (!"SUCCESS_KEY".equals(text)) {
-                    throw new IllegalStateException("pairing with stored key failed: " + text);
+                try {
+                    UgoosKryo.Incoming done = await(in, UgoosKryo.SOME_RESPONSE, 5000);
+                    String text = rsaText(done, publicKey);
+                    if ("SUCCESS_KEY".equals(text)) {
+                        authKeyValue = stored;
+                        log.log("ugoos pairing: known key accepted");
+                    } else {
+                        // Ключ устарел/отозван: забываем его и идём по коду — сервер уже
+                        // показал новый код на ТВ и ждёт "auth <код>".
+                        log.log("ugoos pairing: stored key rejected (" + text + "), fallback to code");
+                        identity.forgetAuthKey(authKeyId(serverSerial));
+                    }
+                } catch (Exception e) {
+                    // Даже таймаут/битый ответ на старый ключ: больше им не пользуемся.
+                    identity.forgetAuthKey(authKeyId(serverSerial));
+                    throw e;
                 }
-                authKeyValue = stored;
-                log.log("ugoos pairing: known key accepted");
-            } else {
+            }
+            if (authKeyValue == null) {
                 // Сервер показал 5-значный код на ТВ и ждёт "auth <код>".
                 String pin = code.get();
                 if (pin == null) {
@@ -406,6 +423,8 @@ public final class RemoteTvUgoos extends RemoteTV {
             case KEY_BACK: return new Command("back", false);
             case KEY_HOME: return new Command("home", false);
             case KEY_MENU: return new Command("menu", false);
+            // Mute в именах сервера нет — Linux KEY_MUTE = 113, raw-код сервер принимает.
+            case KEY_MUTE: return new Command("113", false);
             case KEY_DEL: return new Command("backspace", false);
             case KEY_PLAY_PAUSE:
             case KEY_MEDIA_PLAY:

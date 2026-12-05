@@ -1,145 +1,270 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:orientation="vertical" android:layout_width="match_parent"
-    android:layout_height="match_parent" android:padding="12dp">
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent">
 
-    <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
-        android:layout_height="wrap_content">
-        <Spinner android:id="@+id/devices" android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="wrap_content" />
-        <Button android:id="@+id/back_to_list" android:layout_width="wrap_content"
-            android:layout_height="wrap_content" android:text="←" />
-    </LinearLayout>
+    <LinearLayout android:orientation="vertical" android:layout_width="match_parent"
+        android:layout_height="match_parent" android:padding="12dp"
+        android:background="@drawable/bg_remote">
 
-    <TextView android:id="@+id/status" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:text="@string/not_connected"
-        android:paddingTop="6dp" android:paddingBottom="6dp" />
-
-    <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:paddingTop="6dp">
-        <Button android:id="@+id/mode_dpad" android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="wrap_content" android:text="@string/dpad" />
-        <Button android:id="@+id/mode_trackpad" android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="wrap_content" android:text="@string/trackpad" />
-        <Button android:id="@+id/mode_keyboard" android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="wrap_content" android:text="@string/keyboard" />
-        <Button android:id="@+id/mode_media" android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="wrap_content" android:text="@string/media" />
-    </LinearLayout>
-
-    <FrameLayout android:id="@+id/content" android:layout_width="match_parent"
-        android:layout_height="0dp" android:layout_weight="1" android:paddingTop="10dp">
-
-        <dev.atvremote.DpadView android:id="@+id/dpad"
-            android:layout_width="match_parent" android:layout_height="match_parent"
-            android:layout_gravity="center"
-            android:layout_marginStart="40dp" android:layout_marginEnd="70dp" />
-
-        <!-- Справа оставлена полоса под кнопку микрофона, чтобы жесты её не задевали. -->
-        <dev.atvremote.TrackpadView android:id="@+id/panel_trackpad"
-            android:layout_width="match_parent" android:layout_height="match_parent"
-            android:layout_marginEnd="60dp"
-            android:background="@drawable/trackpad_bg" android:visibility="gone" />
-
-        <LinearLayout android:id="@+id/panel_media" android:orientation="vertical"
-            android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:visibility="gone" android:layout_gravity="center_horizontal">
-            <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-                <ImageButton android:id="@+id/m_prev" android:layout_width="0dp" android:layout_weight="1"
-                    android:layout_height="58dp" android:src="@drawable/ic_prev" android:scaleType="fitCenter"
-                    android:padding="12dp" android:background="?android:attr/selectableItemBackground"
-                    android:contentDescription="@string/desc_prev" />
-                <ImageButton android:id="@+id/m_rewind" android:layout_width="0dp" android:layout_weight="1"
-                    android:layout_height="58dp" android:src="@drawable/ic_rewind" android:scaleType="fitCenter"
-                    android:padding="12dp" android:background="?android:attr/selectableItemBackground"
-                    android:contentDescription="@string/desc_rewind" />
-                <ImageButton android:id="@+id/m_stop" android:layout_width="0dp" android:layout_weight="1"
-                    android:layout_height="58dp" android:src="@drawable/ic_stop" android:scaleType="fitCenter"
-                    android:padding="12dp" android:background="?android:attr/selectableItemBackground"
-                    android:contentDescription="@string/desc_stop" />
-            </LinearLayout>
-            <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-                <ImageButton android:id="@+id/m_play" android:layout_width="0dp" android:layout_weight="1"
-                    android:layout_height="58dp" android:src="@drawable/ic_play_pause" android:scaleType="fitCenter"
-                    android:padding="12dp" android:background="?android:attr/selectableItemBackground"
-                    android:contentDescription="@string/desc_play_pause" />
-                <ImageButton android:id="@+id/m_ff" android:layout_width="0dp" android:layout_weight="1"
-                    android:layout_height="58dp" android:src="@drawable/ic_fast_forward" android:scaleType="fitCenter"
-                    android:padding="12dp" android:background="?android:attr/selectableItemBackground"
-                    android:contentDescription="@string/desc_ff" />
-                <ImageButton android:id="@+id/m_next" android:layout_width="0dp" android:layout_weight="1"
-                    android:layout_height="58dp" android:src="@drawable/ic_next" android:scaleType="fitCenter"
-                    android:padding="12dp" android:background="?android:attr/selectableItemBackground"
-                    android:contentDescription="@string/desc_next" />
-            </LinearLayout>
-            <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-                <ImageButton android:id="@+id/m_mute" android:layout_width="0dp" android:layout_weight="1"
-                    android:layout_height="58dp" android:src="@drawable/ic_volume_mute" android:scaleType="fitCenter"
-                    android:padding="12dp" android:background="?android:attr/selectableItemBackground"
-                    android:contentDescription="@string/desc_mute" />
-                <ImageButton android:id="@+id/m_ch_up" android:layout_width="0dp" android:layout_weight="1"
-                    android:layout_height="58dp" android:src="@drawable/ic_channel_up" android:scaleType="fitCenter"
-                    android:padding="12dp" android:background="?android:attr/selectableItemBackground"
-                    android:contentDescription="@string/desc_channel_up" />
-                <ImageButton android:id="@+id/m_ch_down" android:layout_width="0dp" android:layout_weight="1"
-                    android:layout_height="58dp" android:src="@drawable/ic_channel_down" android:scaleType="fitCenter"
-                    android:padding="12dp" android:background="?android:attr/selectableItemBackground"
-                    android:contentDescription="@string/desc_channel_down" />
-            </LinearLayout>
+        <!-- Шапка как в оригинале: гамбургер слева и имя текущего ТВ. -->
+        <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:gravity="center_vertical">
+            <ImageButton android:id="@+id/menu" android:layout_width="48dp"
+                android:layout_height="48dp" android:src="@drawable/ic_menu"
+                android:scaleType="fitCenter" android:padding="10dp"
+                android:background="@drawable/glass_outline_chip"
+                android:contentDescription="@string/menu_desc" />
+            <TextView android:id="@+id/title" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="wrap_content" android:textSize="18sp"
+                android:textStyle="bold" android:paddingStart="10dp" />
         </LinearLayout>
 
-        <LinearLayout android:id="@+id/panel_keyboard" android:orientation="vertical"
-            android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:visibility="gone" android:layout_gravity="center_horizontal">
-            <!-- Появляется, когда ТВ сам попросил ввод (SHOWIME): что за поле открыто. -->
-            <TextView android:id="@+id/ime_caption" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:visibility="gone"
-                android:textSize="12sp" android:paddingBottom="4dp" />
-            <EditText android:id="@+id/text" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:hint="@string/text_hint" />
-            <Button android:id="@+id/send_text" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:text="@string/send_text" />
-            <Button android:id="@+id/enter" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:text="@string/enter" />
+        <TextView android:id="@+id/status" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="@string/not_connected"
+            android:paddingTop="6dp" android:paddingBottom="6dp" />
+
+        <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:paddingTop="6dp">
+            <Button android:id="@+id/mode_dpad" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="wrap_content" android:text="@string/dpad"
+                android:textSize="11sp" android:maxLines="1" android:ellipsize="end" android:padding="2dp"
+                android:background="@drawable/glass_outline_chip" />
+            <Button android:id="@+id/mode_trackpad" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="wrap_content" android:text="@string/trackpad"
+                android:textSize="11sp" android:maxLines="1" android:ellipsize="end" android:padding="2dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/glass_outline_chip" />
+            <Button android:id="@+id/mode_keyboard" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="wrap_content" android:text="@string/keyboard"
+                android:textSize="11sp" android:maxLines="1" android:ellipsize="end" android:padding="2dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/glass_outline_chip" />
+            <Button android:id="@+id/mode_media" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="wrap_content" android:text="@string/media"
+                android:textSize="11sp" android:maxLines="1" android:ellipsize="end" android:padding="2dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/glass_outline_chip" />
         </LinearLayout>
 
-        <ImageButton android:id="@+id/btn_voice"
-            android:layout_width="56dp" android:layout_height="56dp"
-            android:layout_gravity="end|center_vertical" android:layout_marginEnd="2dp"
-            android:background="?android:attr/selectableItemBackground"
-            android:src="@drawable/btn_mic_closed" android:scaleType="fitCenter"
-            android:padding="10dp" android:contentDescription="@string/voice_search" />
-    </FrameLayout>
+        <FrameLayout android:id="@+id/content" android:layout_width="match_parent"
+            android:layout_height="0dp" android:layout_weight="1" android:paddingTop="10dp">
 
-    <LinearLayout android:id="@+id/panel_pairing" android:orientation="horizontal"
-        android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:visibility="gone" android:paddingTop="8dp">
-        <EditText android:id="@+id/pin" android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="wrap_content" android:hint="@string/pairing_hint"
-            android:inputType="text" android:maxLength="4" />
-        <Button android:id="@+id/pair" android:layout_width="wrap_content"
-            android:layout_height="wrap_content" android:text="@string/pair" />
+            <!-- Резерв сверху под тройку кружков (8dp + 80dp + 12dp), чтобы ничего не налезало. -->
+            <dev.atvremote.DpadView android:id="@+id/dpad"
+                android:layout_width="match_parent" android:layout_height="match_parent"
+                android:layout_gravity="center"
+                android:layout_marginStart="40dp" android:layout_marginEnd="40dp"
+                android:layout_marginTop="100dp" />
+
+            <dev.atvremote.TrackpadView android:id="@+id/panel_trackpad"
+                android:layout_width="match_parent" android:layout_height="match_parent"
+                android:background="@drawable/trackpad_bg" android:visibility="gone" />
+
+            <!-- Медиа как на пульте: капсулы транспорта и высокие рокеры громкости/канала. -->
+            <LinearLayout android:id="@+id/panel_media" android:orientation="vertical"
+                android:layout_width="match_parent" android:layout_height="match_parent"
+                android:layout_marginTop="100dp"
+                android:visibility="gone">
+
+                <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
+                    android:layout_height="68dp" android:clipToOutline="true"
+                    android:background="@drawable/glass_outline_capsule">
+                    <ImageButton android:id="@+id/m_prev" android:layout_width="0dp" android:layout_weight="1"
+                        android:layout_height="match_parent" android:src="@drawable/ic_prev" android:scaleType="fitCenter"
+                        android:padding="16dp" android:background="?android:attr/selectableItemBackground"
+                        android:contentDescription="@string/desc_prev" />
+                    <View android:layout_width="1dp" android:layout_height="match_parent"
+                        android:background="#33FFFFFF" />
+                    <ImageButton android:id="@+id/m_play" android:layout_width="0dp" android:layout_weight="1"
+                        android:layout_height="match_parent" android:src="@drawable/ic_play_pause" android:scaleType="fitCenter"
+                        android:padding="16dp" android:background="?android:attr/selectableItemBackground"
+                        android:contentDescription="@string/desc_play_pause" />
+                    <View android:layout_width="1dp" android:layout_height="match_parent"
+                        android:background="#33FFFFFF" />
+                    <ImageButton android:id="@+id/m_next" android:layout_width="0dp" android:layout_weight="1"
+                        android:layout_height="match_parent" android:src="@drawable/ic_next" android:scaleType="fitCenter"
+                        android:padding="16dp" android:background="?android:attr/selectableItemBackground"
+                        android:contentDescription="@string/desc_next" />
+                </LinearLayout>
+
+                <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
+                    android:layout_height="68dp" android:layout_marginTop="8dp" android:clipToOutline="true"
+                    android:background="@drawable/glass_outline_capsule">
+                    <ImageButton android:id="@+id/m_rewind" android:layout_width="0dp" android:layout_weight="1"
+                        android:layout_height="match_parent" android:src="@drawable/ic_rewind" android:scaleType="fitCenter"
+                        android:padding="16dp" android:background="?android:attr/selectableItemBackground"
+                        android:contentDescription="@string/desc_rewind" />
+                    <View android:layout_width="1dp" android:layout_height="match_parent"
+                        android:background="#33FFFFFF" />
+                    <ImageButton android:id="@+id/m_stop" android:layout_width="0dp" android:layout_weight="1"
+                        android:layout_height="match_parent" android:src="@drawable/ic_stop" android:scaleType="fitCenter"
+                        android:padding="16dp" android:background="?android:attr/selectableItemBackground"
+                        android:contentDescription="@string/desc_stop" />
+                    <View android:layout_width="1dp" android:layout_height="match_parent"
+                        android:background="#33FFFFFF" />
+                    <ImageButton android:id="@+id/m_ff" android:layout_width="0dp" android:layout_weight="1"
+                        android:layout_height="match_parent" android:src="@drawable/ic_fast_forward" android:scaleType="fitCenter"
+                        android:padding="16dp" android:background="?android:attr/selectableItemBackground"
+                        android:contentDescription="@string/desc_ff" />
+                </LinearLayout>
+
+                <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
+                    android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="8dp">
+                    <LinearLayout android:orientation="vertical" android:layout_width="0dp"
+                        android:layout_weight="1" android:layout_height="match_parent"
+                        android:clipToOutline="true" android:background="@drawable/glass_outline_capsule">
+                        <ImageButton android:id="@+id/m_vol_up" android:layout_width="match_parent"
+                            android:layout_height="0dp" android:layout_weight="1" android:src="@drawable/ic_volume_up"
+                            android:scaleType="fitCenter" android:padding="16dp"
+                            android:background="?android:attr/selectableItemBackground"
+                            android:contentDescription="@string/desc_volume_up" />
+                        <View android:layout_width="match_parent" android:layout_height="1dp"
+                            android:background="#33FFFFFF" />
+                        <ImageButton android:id="@+id/m_vol_down" android:layout_width="match_parent"
+                            android:layout_height="0dp" android:layout_weight="1" android:src="@drawable/ic_volume_down"
+                            android:scaleType="fitCenter" android:padding="16dp"
+                            android:background="?android:attr/selectableItemBackground"
+                            android:contentDescription="@string/desc_volume_down" />
+                    </LinearLayout>
+                    <LinearLayout android:orientation="vertical" android:layout_width="0dp"
+                        android:layout_weight="1" android:layout_height="match_parent" android:layout_marginStart="10dp"
+                        android:clipToOutline="true" android:background="@drawable/glass_outline_capsule">
+                        <ImageButton android:id="@+id/m_ch_up" android:layout_width="match_parent"
+                            android:layout_height="0dp" android:layout_weight="1" android:src="@drawable/ic_channel_up"
+                            android:scaleType="fitCenter" android:padding="16dp"
+                            android:background="?android:attr/selectableItemBackground"
+                            android:contentDescription="@string/desc_channel_up" />
+                        <View android:layout_width="match_parent" android:layout_height="1dp"
+                            android:background="#33FFFFFF" />
+                        <ImageButton android:id="@+id/m_ch_down" android:layout_width="match_parent"
+                            android:layout_height="0dp" android:layout_weight="1" android:src="@drawable/ic_channel_down"
+                            android:scaleType="fitCenter" android:padding="16dp"
+                            android:background="?android:attr/selectableItemBackground"
+                            android:contentDescription="@string/desc_channel_down" />
+                    </LinearLayout>
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/panel_keyboard" android:orientation="vertical"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:visibility="gone" android:layout_gravity="bottom|center_horizontal">
+                <TextView android:id="@+id/ime_caption" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:visibility="gone"
+                    android:textSize="12sp" android:paddingBottom="4dp" />
+                <EditText android:id="@+id/text" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:hint="@string/text_hint" />
+                <Button android:id="@+id/send_text" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:text="@string/send_text"
+                    android:background="@drawable/glass_outline_chip" />
+                <Button android:id="@+id/enter" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:text="@string/enter"
+                    android:background="@drawable/glass_outline_chip" />
+            </LinearLayout>
+
+            <!-- Тройка круглых кнопок как в макете: меню слева, микрофон в центре, mute справа. -->
+            <LinearLayout android:id="@+id/panel_trio" android:orientation="horizontal"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_gravity="top|center_horizontal" android:paddingTop="8dp">
+                <ImageButton android:id="@+id/btn_menu"
+                    android:layout_width="80dp" android:layout_height="80dp"
+                    android:background="@drawable/glass_outline_round"
+                    android:src="@drawable/ic_menu" android:scaleType="fitCenter"
+                    android:padding="16dp" android:contentDescription="@string/menu_desc" />
+                <ImageButton android:id="@+id/btn_voice"
+                    android:layout_width="80dp" android:layout_height="80dp"
+                    android:layout_marginStart="20dp"
+                    android:background="@drawable/glass_outline_round"
+                    android:src="@drawable/btn_mic_closed" android:scaleType="fitCenter"
+                    android:padding="11dp" android:contentDescription="@string/voice_search" />
+                <ImageButton android:id="@+id/btn_mute_quick"
+                    android:layout_width="80dp" android:layout_height="80dp"
+                    android:layout_marginStart="20dp"
+                    android:background="@drawable/glass_outline_round"
+                    android:src="@drawable/ic_volume_mute" android:scaleType="fitCenter"
+                    android:padding="16dp" android:contentDescription="@string/desc_mute" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <!-- Нижний ряд под большой палец: BACK / HOME / PLAY-PAUSE. -->
+        <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:paddingTop="8dp">
+            <ImageButton android:id="@+id/btn_back" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="74dp" android:src="@drawable/ic_back"
+                android:scaleType="fitCenter" android:padding="18dp"
+                android:background="@drawable/glass_outline_rect"
+                android:contentDescription="@string/back" />
+            <ImageButton android:id="@+id/btn_home" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="74dp" android:src="@drawable/ic_home"
+                android:scaleType="fitCenter" android:padding="18dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/glass_outline_rect"
+                android:contentDescription="@string/home" />
+            <ImageButton android:id="@+id/btn_play" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="74dp" android:src="@drawable/ic_play_pause"
+                android:scaleType="fitCenter" android:padding="18dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/glass_outline_rect"
+                android:contentDescription="@string/desc_play_pause" />
+        </LinearLayout>
     </LinearLayout>
-    <!-- Нижний ряд под большой палец: BACK / HOME / PLAY-PAUSE, как в оригинальном пульте. -->
-    <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:paddingTop="8dp">
-        <ImageButton android:id="@+id/btn_back" android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="60dp" android:src="@drawable/ic_back"
-            android:scaleType="fitCenter" android:padding="14dp"
-            android:background="?android:attr/selectableItemBackground"
-            android:contentDescription="@string/back" />
-        <ImageButton android:id="@+id/btn_home" android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="60dp" android:src="@drawable/ic_home"
-            android:scaleType="fitCenter" android:padding="14dp"
-            android:background="?android:attr/selectableItemBackground"
-            android:contentDescription="@string/home" />
-        <ImageButton android:id="@+id/btn_play" android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="60dp" android:src="@drawable/ic_play_pause"
-            android:scaleType="fitCenter" android:padding="14dp"
-            android:background="?android:attr/selectableItemBackground"
-            android:contentDescription="@string/desc_play_pause" />
+
+    <!-- Затемнение под выдвижным меню. -->
+    <View android:id="@+id/drawer_scrim" android:layout_width="match_parent"
+        android:layout_height="match_parent" android:background="#66000000"
+        android:visibility="gone" android:clickable="true" android:focusable="true" />
+
+    <!-- Гамбургер-меню в стиле оригинала: Подключение / О программе / Лицензия. -->
+    <LinearLayout android:id="@+id/drawer" android:orientation="vertical"
+        android:layout_width="280dp" android:layout_height="match_parent"
+        android:layout_gravity="start" android:padding="18dp"
+        android:background="@drawable/bg_drawer"
+        android:visibility="gone" android:clickable="true" android:focusable="true">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="@string/app_name" android:textSize="17sp" android:textStyle="bold"
+            android:paddingStart="10dp" android:paddingEnd="10dp"
+            android:paddingTop="6dp" android:paddingBottom="16dp" />
+        <TextView android:id="@+id/nav_connection" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="@string/connection"
+            android:textSize="15sp" android:padding="13dp"
+            android:background="?android:attr/selectableItemBackground" />
+        <TextView android:id="@+id/nav_about" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="@string/about"
+            android:textSize="15sp" android:padding="13dp"
+            android:background="?android:attr/selectableItemBackground" />
+        <TextView android:id="@+id/nav_license" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="@string/license"
+            android:textSize="15sp" android:padding="13dp"
+            android:background="?android:attr/selectableItemBackground" />
     </LinearLayout>
-</LinearLayout>
+
+    <!-- Сопряжение — отдельный экран, как PairingFragment в оригинале. -->
+    <LinearLayout android:id="@+id/panel_pairing" android:orientation="vertical"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:gravity="center" android:padding="22dp"
+        android:background="@drawable/bg_remote"
+        android:visibility="gone" android:clickable="true" android:focusable="true">
+        <LinearLayout android:orientation="vertical" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:padding="18dp"
+            android:background="@drawable/glass_outline_capsule">
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/pairing_title" android:textSize="18sp" android:textStyle="bold" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/pairing_hint" android:textSize="12.5sp"
+                android:textColor="#FFB0BEC5" android:paddingTop="6dp" android:paddingBottom="14dp" />
+            <!-- Длина кода зависит от протокола: v1 — 4 hex, v2 — 6, Ugoos — 5 цифр. -->
+            <EditText android:id="@+id/pin" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:inputType="text"
+                android:singleLine="true" />
+            <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:gravity="end" android:paddingTop="14dp">
+                <Button android:id="@+id/pairing_cancel" android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" android:text="@string/cancel"
+                    android:background="@drawable/glass_outline_chip" />
+                <Button android:id="@+id/pair" android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" android:text="@string/pair"
+                    android:layout_marginStart="10dp"
+                    android:background="@drawable/glass_outline_chip" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

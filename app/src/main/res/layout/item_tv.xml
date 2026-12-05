@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Строка списка ТВ: стеклянная капсула с иконкой, именем, адресом/протоколом
+     и меткой «текущий» у ТВ, к которому приложение сейчас подключено. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical" android:layout_width="match_parent"
+    android:layout_height="wrap_content" android:paddingBottom="8dp">
+    <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:minHeight="64dp"
+        android:padding="12dp" android:gravity="center_vertical"
+        android:background="@drawable/glass_outline_capsule">
+        <ImageView android:id="@+id/tv_icon" android:layout_width="26dp" android:layout_height="26dp"
+            android:src="@drawable/ic_tv" android:layout_marginEnd="12dp"
+            android:contentDescription="@null" />
+        <LinearLayout android:orientation="vertical" android:layout_width="0dp"
+            android:layout_weight="1" android:layout_height="wrap_content">
+            <TextView android:id="@+id/tv_name" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:textSize="15sp"
+                android:textStyle="bold" android:textColor="#FFE8EAF2" />
+            <TextView android:id="@+id/tv_state" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:textSize="12sp"
+                android:textColor="#FFB0BEC5" />
+        </LinearLayout>
+        <ImageView android:id="@+id/tv_badge" android:layout_width="22dp"
+            android:layout_height="22dp" android:src="@drawable/ic_check"
+            android:layout_marginStart="8dp" android:visibility="gone"
+            android:contentDescription="@string/current_tv" />
+    </LinearLayout>
+</LinearLayout>

@@ -9,6 +9,7 @@ import dev.atvremote.core.PacketCodec;
 import dev.atvremote.core.Proto;
 import dev.atvremote.core.UgoosProbe;
 import dev.atvremote.core.ProtocolLog;
+import dev.atvremote.core.RemoteTvUgoos;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.net.InetAddress;
@@ -29,35 +30,54 @@ public final class TvProber {
         public String fingerprint = "";
         public String name;
         public String protocol = "v1";
+        /** Реальный порт протокола (ugoos — 54555); 0 — использовать порт запроса. */
+        public int port;
     }
 
     private TvProber() {
     }
 
-    public static Result probe(String host, int port, IdentityStore identity, String fallbackName,
-                               ProtocolLog log) {
-        Result result = new Result();
+    /**
+     * Все протоколы, ответившие на этом адресе: Ugoos (54555) и Google v1/v2 (порт управления).
+     * Так один ТВ, поддерживающий оба, даёт две строки в списке — по строке на протокол.
+     */
+    public static java.util.List<Result> probeAll(String host, int port, IdentityStore identity,
+                                                  String fallbackName, ProtocolLog log) {
+        java.util.List<Result> results = new java.util.ArrayList<>();
         if (host == null) {
-            return result;
+            return results;
         }
         // Ugoos (третий протокол) — свой Kryonet-порт; на не-Ugoos боксах connect
-        // мгновенно отказывает, поэтому пробуем первым.
-        if (tryUgoos(host, identity, fallbackName, log, result)) {
-            return result;
+        // мгновенно отказывает.
+        Result ugoos = new Result();
+        if (tryUgoos(host, identity, fallbackName, log, ugoos)) {
+            ugoos.port = RemoteTvUgoos.TCP_PORT;
+            results.add(ugoos);
         }
         // Контрольный порт: v2 определяется «читаем первым», иначе пробуем v1-CONFIGURE.
-        if (tryControl(host, port, identity, fallbackName, log, result)) {
-            return result;
+        Result google = new Result();
+        boolean tv = tryControl(host, port, identity, fallbackName, log, google);
+        if (!tv) {
+            // Контрольный порт не подтвердил ТВ (handshake fail у неспаренного, или не ТВ):
+            // порт сопряжения принимает любые клиентские сертификаты — там различаем протоколы
+            // ответом ТВ на v2 pairing_request (v1 ждёт Polo JSON и молчит).
+            google = new Result();
+            tv = tryPairing(host, port + 1, identity, fallbackName, log, google);
+            google.paired = false;
         }
-        // Контрольный порт не подтвердил ТВ (handshake fail у неспаренного, или не ТВ):
-        // порт сопряжения принимает любые клиентские сертификаты — там различаем протоколы
-        // ответом ТВ на v2 pairing_request (v1 ждёт Polo JSON и молчит).
-        result = new Result();
-        if (tryPairing(host, port + 1, identity, fallbackName, log, result)) {
-            result.tv = true;
+        if (tv) {
+            google.tv = true;
+            google.port = port;
+            results.add(google);
         }
-        result.paired = false;
-        return result;
+        return results;
+    }
+
+    /** Первый найденный протокол (совместимость со старыми вызовами). */
+    public static Result probe(String host, int port, IdentityStore identity, String fallbackName,
+                               ProtocolLog log) {
+        java.util.List<Result> all = probeAll(host, port, identity, fallbackName, log);
+        return all.isEmpty() ? new Result() : all.get(0);
     }
 
     /** Ugoos: TCP 54555; identity отдаёт модель и serial — serial и есть идентичность ТВ. */

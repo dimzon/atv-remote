@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- «Добавить ТВ»: адрес → проверка → сопряжение, не закрывая диалог. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical" android:layout_width="match_parent"
+    android:layout_height="wrap_content" android:padding="20dp">
+
+    <EditText android:id="@+id/add_name" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:hint="@string/device_name"
+        android:inputType="text" android:singleLine="true" />
+    <EditText android:id="@+id/add_host" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:hint="@string/device_ip"
+        android:inputType="text" android:singleLine="true" />
+    <EditText android:id="@+id/add_port" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:hint="@string/port_auto"
+        android:inputType="number" android:singleLine="true" />
+
+    <TextView android:id="@+id/add_status" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:textSize="12sp"
+        android:textColor="#FFB0BEC5" android:paddingTop="6dp"
+        android:visibility="gone" />
+
+    <EditText android:id="@+id/add_pin" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:hint="@string/pairing_hint"
+        android:inputType="text" android:singleLine="true"
+        android:imeOptions="actionDone" android:visibility="gone" />
+</LinearLayout>

@@ -103,16 +103,30 @@ public final class DeviceRepository {
         SQLiteDatabase db = helper.getWritableDatabase();
         db.beginTransaction();
         try {
-            // Если адрес сменился у той же ТВ — старую строку этого ТВ в этой сети удаляем.
+            // Если адрес (или порт протокола) сменился у той же ТВ — старую строку удаляем.
             if (!device.fingerprint.isEmpty()) {
-                db.delete(TABLE, "fingerprint=? AND network_hash=? AND host<>?",
-                        new String[]{device.fingerprint, device.networkHash, device.host});
+                db.delete(TABLE, "fingerprint=? AND network_hash=? AND (host<>? OR port<>?)",
+                        new String[]{device.fingerprint, device.networkHash, device.host,
+                                String.valueOf(device.port)});
             }
             db.insertWithOnConflict(TABLE, null, v, SQLiteDatabase.CONFLICT_REPLACE);
             db.setTransactionSuccessful();
         } finally {
             db.endTransaction();
         }
+    }
+
+    /**
+     * Удалить устаревшие записи того же устройства (host+protocol) с другим fingerprint:
+     * старые ugoos-записи без serial иначе остаются второй строкой в списке.
+     */
+    public void removeStale(String host, String protocol, String fingerprint, String networkHash) {
+        if (fingerprint == null || fingerprint.isEmpty()) {
+            return;
+        }
+        SQLiteDatabase db = helper.getWritableDatabase();
+        db.delete(TABLE, "host=? AND protocol=? AND network_hash=? AND fingerprint<>?",
+                new String[]{host, protocol, networkHash, fingerprint});
     }
 
     public void remove(Device device) {

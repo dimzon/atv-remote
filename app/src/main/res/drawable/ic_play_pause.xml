@@ -1,12 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Play/pause контуром (как остальные иконки ряда), геометрия отцентрирована в 24dp. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:tint="#FFE8EAF2" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M 6.4 5.5 L 16.6 12 L 6.4 18.5 Z"/>
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M 4.6 5.8 L 12.6 12 L 4.6 18.2 Z"/>
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M 18.6 5.8 H 18.6 A 1.2 1.2 0 0 1 19.8 7 V 17 A 1.2 1.2 0 0 1 18.6 18.2 H 18.6 A 1.2 1.2 0 0 1 17.4 17 V 7 A 1.2 1.2 0 0 1 18.6 5.8 Z"/>
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:pathData="M 15.8 5.8 V 18.2"/>
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M 21.4 5.8 H 21.4 A 1.2 1.2 0 0 1 22.6 7 V 17 A 1.2 1.2 0 0 1 21.4 18.2 H 21.4 A 1.2 1.2 0 0 1 20.2 17 V 7 A 1.2 1.2 0 0 1 21.4 5.8 Z"/>
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:pathData="M 18.8 5.8 V 18.2"/>
 </vector>

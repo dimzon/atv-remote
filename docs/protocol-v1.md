@@ -339,3 +339,24 @@ D-pad, трекпад (быстрый длинный свайп ТВ читае�
 Серверная сторона (декомпил сервиса бокса, в репозиторий не входит): парсер `c.b.a` и таблица
 минимальных размеров `c.a.a`; обработчики `service.ad`, `service.RemoteService`; распознаватель
 жестов `service.P`; keepalive `service.aa`; сопряжение `service.pairing.*`.
+
+## 8. Известный баг прошивки .22 (Ugoos AM3): краш RemoteService при быстром reconnect
+
+`com.google.android.tv.remote.service` на прошивке Ugoos падает при остановке
+`ImeBridgeService`:
+
+```
+Unable to stop service ImeBridgeService@...
+  → IllegalArgumentException: Service not registered: bif@...
+  → LoadedApk.forgetServiceDispatcher → ContextImpl.unbindService
+  → ImeBridgeService.onDestroy(PG:1)
+```
+
+`onDestroy()` вызывает `unbindService()` по уже отвязанному коннекту — ошибка жизненного
+цикла внутри самого APK сервиса. Триггер — не клавиатура, а пульт: если клиент отключается
+и переподключается в течение ~1.5 с, остановка IME-моста гоняется с новым `openInputBridge()`,
+процесс падает целиком, и Android откладывает перезапуск по backoff (порт 6466 закрыт,
+`ECONNREFUSED`, пока сервис не поднимется сам).
+
+Со стороны клиента не хаммерить: один адрес — одна проба за раз (в приложении это
+`probing` в MainActivity: mDNS-находка и проверка запомненных адресов не дублируются).

@@ -315,7 +315,11 @@ public final class ConnectionService extends Service {
         if (device == null || identity == null) {
             return;
         }
-        device.fingerprint = identity.fingerprintFor(device.key());
+        // У ugoos нет TLS-сертификата: fingerprint — "ugoos:<serial>" из пробы, не затираем.
+        if (!"ugoos".equals(device.protocol)
+                || device.fingerprint == null || device.fingerprint.isEmpty()) {
+            device.fingerprint = identity.fingerprintFor(device.key());
+        }
         device.networkHash = NetworkKey.current(this);
         device.protocol = current.protocol == null || current.protocol.isEmpty()
                 ? "v1" : current.protocol;
@@ -391,6 +395,25 @@ public final class ConnectionService extends Service {
     public boolean isPairingActive() {
         RemoteTV tv = remote;
         return tv != null && tv.state() == RemoteTV.State.PAIRING;
+    }
+
+    /** Сопряжение идёт или вот-вот начнётся: в это время ничего не сканируем. */
+    public boolean isPairing() {
+        RemoteTV tv = remote;
+        return tv != null && (tv.state() == RemoteTV.State.PAIRING
+                || tv.state() == RemoteTV.State.PAIRING_REQUIRED);
+    }
+
+    /** Отмена сопряжения: прерываем сессию и закрываем связь с ТВ. */
+    public void cancelPairing() {
+        pendingPin = null;
+        if (pinLatch != null) {
+            pinLatch.countDown();
+        }
+        RemoteTV tv = remote;
+        if (tv != null) {
+            tv.disconnect();
+        }
     }
 
     public void register(Callback callback) {

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <!-- Одинаковая светлота (HSL L=20%): яркость по площади ровная, меняется только оттенок. -->
+    <gradient
+        android:angle="270"
+        android:startColor="#FF17254F"
+        android:centerColor="#FF17414F"
+        android:endColor="#FF174F41" />
+</shape>

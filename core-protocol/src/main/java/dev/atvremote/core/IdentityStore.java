@@ -94,6 +94,11 @@ public final class IdentityStore {
         return authKeys.get(deviceKey);
     }
 
+    /** Забыть ключ устройства (сервер его отверг): следующее сопряжение — по коду с ТВ. */
+    public void forgetAuthKey(String deviceKey) {
+        authKeys.remove(deviceKey);
+    }
+
     /** Все когда-либо сохранённые сертификаты ТВ — доверие не привязано к адресу. */
     public java.util.List<X509Certificate> trustedCertificates() {
         java.util.List<X509Certificate> all = new ArrayList<>();

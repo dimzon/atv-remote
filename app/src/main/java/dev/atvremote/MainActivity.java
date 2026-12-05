@@ -8,14 +8,17 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.ListActivity;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
 import android.util.Base64;
 import android.util.Log;
@@ -23,6 +26,7 @@ import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -50,9 +54,31 @@ public final class MainActivity extends ListActivity {
     private final ArrayDeque<NsdServiceInfo> resolveQueue = new ArrayDeque<>();
     private boolean resolving;
     private final ExecutorService workers = Executors.newFixedThreadPool(32);
+    /** Общая очередь кандидатов на проверку (mDNS/запомненные/скан) — по одному, с дедупом. */
+    private ScanQueue scanQueue;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private String networkHash;
     private IdentityStore identity;
+    /** «Подключение» открыто поверх пульта (из меню): отмена ничего не меняет. */
+    private boolean chooser;
+    private boolean scanning;
+    private volatile boolean scanCancelled;
+    /** Сервис нужен, чтобы показать в списке, к какому ТВ мы сейчас подключены. */
+    private ConnectionService service;
+    private boolean bound;
+    private final ServiceConnection serviceConnection = new ServiceConnection() {
+        @Override
+        public void onServiceConnected(ComponentName name, IBinder binder) {
+            service = ((ConnectionService.LocalBinder) binder).service();
+            bound = true;
+            refresh();
+        }
+
+        @Override
+        public void onServiceDisconnected(ComponentName name) {
+            service = null;
+        }
+    };
     private final ProtocolLog log = message -> {
         Log.d(TAG, message);
         ProtocolLogStore.get().log(message);
@@ -62,13 +88,26 @@ public final class MainActivity extends ListActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+        Insets.apply(this);
         repository = new DeviceRepository(this);
         networkHash = NetworkKey.current(this);
         identity = loadIdentity();
         refresh();
 
+        chooser = getIntent().getBooleanExtra("chooser", false);
+        Button cancel = findViewById(R.id.chooser_cancel);
+        cancel.setVisibility(chooser ? View.VISIBLE : View.GONE);
+        cancel.setOnClickListener(v -> finish());
+
         findViewById(R.id.add).setOnClickListener(v -> showAddDialog());
-        findViewById(R.id.scan).setOnClickListener(v -> showScanDialog());
+        // Одна кнопка: пока идёт скан — «Прервать», иначе «Сканировать».
+        findViewById(R.id.scan).setOnClickListener(v -> {
+            if (scanning) {
+                scanCancelled = true;
+            } else {
+                startScan();
+            }
+        });
         findViewById(R.id.log).setOnClickListener(v -> showLog());
         getListView().setOnItemClickListener((parent, view, position, id) -> open(devices.get(position)));
         getListView().setOnItemLongClickListener((parent, view, position, id) -> {
@@ -84,14 +123,30 @@ public final class MainActivity extends ListActivity {
                 != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
         }
-        startDiscovery();
-        probeRememberedAddresses();
-        Intent service = new Intent(this, ConnectionService.class);
+        scanQueue = new ScanQueue(new ScanQueue.Sink() {
+            @Override
+            public void scan(ScanQueue.Candidate candidate) {
+                probeAndStore(candidate.host, candidate.port, candidate.name, candidate.source);
+            }
+
+            @Override
+            public boolean isActiveEndpoint(String host, int port) {
+                return MainActivity.this.isActiveEndpoint(host, port);
+            }
+
+            @Override
+            public boolean isPairing() {
+                return service != null && service.isPairing();
+            }
+        });
+        scanQueue.start();
+        Intent serviceIntent = new Intent(this, ConnectionService.class);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(service);
+            startForegroundService(serviceIntent);
         } else {
-            startService(service);
+            startService(serviceIntent);
         }
+        bindService(serviceIntent, serviceConnection, Context.BIND_AUTO_CREATE);
     }
 
     private IdentityStore loadIdentity() {
@@ -118,16 +173,22 @@ public final class MainActivity extends ListActivity {
 
     private void refresh() {
         devices = repository.forNetwork(networkHash);
-        adapter = new ArrayAdapter<Device>(this, android.R.layout.simple_list_item_2,
-                android.R.id.text1, devices) {
+        adapter = new ArrayAdapter<Device>(this, R.layout.item_tv, devices) {
             @Override
             public View getView(int position, View convertView, android.view.ViewGroup parent) {
-                View view = super.getView(position, convertView, parent);
+                View view = convertView != null ? convertView
+                        : getLayoutInflater().inflate(R.layout.item_tv, parent, false);
                 Device d = devices.get(position);
-                ((TextView) view.findViewById(android.R.id.text1)).setText(d.name);
-                ((TextView) view.findViewById(android.R.id.text2)).setText(
+                ((TextView) view.findViewById(R.id.tv_name)).setText(d.name);
+                ((TextView) view.findViewById(R.id.tv_state)).setText(
                         d.host + ":" + d.port + " · " + d.protocol
                                 + (d.paired ? "" : " · не сопряжён"));
+                // Ugoos — ТВ-приставка, а не телевизор: своя иконка.
+                ((ImageView) view.findViewById(R.id.tv_icon)).setImageResource(
+                        "ugoos".equals(d.protocol) ? R.drawable.ic_tv_box : R.drawable.ic_tv);
+                boolean current = service != null && d.key().equals(service.currentKey());
+                view.findViewById(R.id.tv_badge).setVisibility(
+                        current ? View.VISIBLE : View.GONE);
                 return view;
             }
         };
@@ -140,196 +201,142 @@ public final class MainActivity extends ListActivity {
         intent.putExtra("port", device.port);
         intent.putExtra("name", device.name);
         intent.putExtra("protocol", device.protocol);
+        intent.putExtra("fingerprint", device.fingerprint);
         startActivity(intent);
+        if (chooser) {
+            finish(); // выбрали ТВ — «Подключение» закрылось, поверх пульт
+        }
     }
 
-    /** Найденный адрес проверяем перед тем, как положить в список. */
+    /** Кандидат от источника (mDNS/скан) — в общую очередь; проверка идёт по одному. */
     private void acceptFound(String host, int port, String name, String source) {
-        workers.execute(() -> {
-            TvProber.Result result = TvProber.probe(host, port, identity, name, log);
-            log.log("probe " + host + ":" + port + " tv=" + result.tv + " paired=" + result.paired);
-            if (!result.tv) {
-                return;
-            }
+        scanQueue.enqueue(host, port, name, source);
+    }
+
+    /** Запомненные адреса — в ту же очередь (активный эндпойнт очередь пропустит). */
+    private void probeRememberedAddresses() {
+        for (Device device : repository.forNetwork(networkHash)) {
+            scanQueue.enqueue(device.host, device.port, device.name, "probe");
+        }
+    }
+
+    /** Эндпойнт, к которому приложение сейчас подключено (или подключается). */
+    private boolean isActiveEndpoint(String host, int port) {
+        return service != null && (host + ":" + port).equals(service.currentKey());
+    }
+
+    /** Проверка кандидата на потоке очереди: все протоколы, затем обновление репозитория. */
+    private void probeAndStore(String host, int port, String name, String source) {
+        List<TvProber.Result> results = TvProber.probeAll(host, port, identity, name, log);
+        for (TvProber.Result result : results) {
+            log.log("probe " + host + ":" + port + " tv=" + result.tv
+                    + " paired=" + result.paired + " proto=" + result.protocol);
+            final int devicePort = result.port != 0 ? result.port : port;
             ui.post(() -> {
-                Device found = repository.findByAddress(networkHash, host, port);
+                if ("ugoos".equals(result.protocol)) {
+                    repository.removeStale(host, "ugoos", result.fingerprint, networkHash);
+                }
+                Device found = repository.findByAddress(networkHash, host, devicePort);
                 if (found == null) {
-                    found = new Device(name, host, port);
+                    found = new Device(name, host, devicePort);
                 }
                 found.fingerprint = result.fingerprint;
                 found.networkHash = networkHash;
-                found.paired = result.paired;
+                found.paired = result.paired || found.paired;
                 found.protocol = result.protocol;
                 found.source = source;
                 found.lastSeen = System.currentTimeMillis();
                 repository.upsert(found);
                 refresh();
             });
-        });
-    }
-
-    /** Раз в запуск проверяем последние известные адреса текущей сети. */
-    private void probeRememberedAddresses() {
-        List<Device> known = new ArrayList<>(repository.forNetwork(networkHash));
-        for (Device device : known) {
-            workers.execute(() -> {
-                TvProber.Result result = TvProber.probe(device.host, device.port, identity,
-                        device.name, log);
-                if (!result.tv) {
-                    return;
-                }
-                ui.post(() -> {
-                    if (!device.fingerprint.isEmpty()
-                            && !device.fingerprint.equals(result.fingerprint)) {
-                        // По старому адресу теперь другой ТВ — оставляем старую запись и
-                        // добавляем кандидата, не переиспользуя чужое сопряжение.
-                        Device other = new Device(device.name, device.host, device.port);
-                        other.fingerprint = result.fingerprint;
-                        other.networkHash = networkHash;
-                        other.paired = result.paired;
-                        other.protocol = result.protocol;
-                        other.source = "probe";
-                        other.lastSeen = System.currentTimeMillis();
-                        repository.upsert(other);
-                    } else {
-                        device.lastSeen = System.currentTimeMillis();
-                        device.fingerprint = result.fingerprint;
-                        device.protocol = result.protocol;
-                        device.paired = result.paired || device.paired;
-                        repository.upsert(device);
-                    }
-                    refresh();
-                });
-            });
         }
     }
 
+    /** «Добавить ТВ»: адрес → проверка → сопряжение в одном диалоге (AddDeviceFlow). */
     private void showAddDialog() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (12 * getResources().getDisplayMetrics().density);
-        box.setPadding(pad, pad, pad, pad);
-        EditText name = new EditText(this);
-        name.setHint(R.string.device_name);
-        EditText host = new EditText(this);
-        host.setHint(R.string.device_ip);
-        EditText port = new EditText(this);
-        port.setHint(R.string.device_port);
-        port.setText("6466");
-        TextView error = new TextView(this);
-        error.setVisibility(View.GONE);
-        error.setTextColor(0xFFFF8A80);
-        box.addView(error);
-        box.addView(name);
-        box.addView(host);
-        box.addView(port);
+        new AddDeviceFlow(this, new AddDeviceFlow.Host() {
+            @Override
+            public ConnectionService service() {
+                return service;
+            }
 
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(R.string.add_tv)
-                .setView(box)
-                .setPositiveButton("OK", null)
-                .setNegativeButton(android.R.string.cancel, null)
-                .create();
-        dialog.show();
-        Button ok = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-        ok.setOnClickListener(v -> {
-            String h = host.getText().toString().trim();
-            String p = port.getText().toString().trim();
-            if (h.isEmpty()) {
-                error.setText(R.string.enter_ip);
-                error.setVisibility(View.VISIBLE);
-                return;
+            @Override
+            public DeviceRepository repository() {
+                return repository;
             }
-            final int number;
-            try {
-                number = p.isEmpty() ? 6466 : Integer.parseInt(p);
-            } catch (NumberFormatException e) {
-                error.setText(R.string.bad_port);
-                error.setVisibility(View.VISIBLE);
-                return;
+
+            @Override
+            public IdentityStore identity() {
+                return identity;
             }
-            String n = name.getText().toString().trim();
-            log.log("manual probe " + h + ":" + number);
-            error.setText(R.string.checking_tv);
-            error.setVisibility(View.VISIBLE);
-            ok.setEnabled(false);
-            workers.execute(() -> {
-                TvProber.Result result = TvProber.probe(h, number, identity, n, log);
-                ui.post(() -> {
-                    ok.setEnabled(true);
-                    if (!result.tv) {
-                        error.setText(R.string.tv_not_found);
-                        error.setVisibility(View.VISIBLE);
-                        return; // диалог остаётся открытым — можно исправить/включить ТВ
-                    }
-                    dialog.dismiss();
-                    if (!result.paired) {
-                        Device candidate = new Device(n.isEmpty() ? h : n, h, number);
-                        candidate.protocol = result.protocol;
-                        open(candidate); // сопряжение в пульте
-                        return;
-                    }
-                    Device found = new Device(n.isEmpty() ? h : n, h, number);
-                    found.fingerprint = result.fingerprint;
-                    found.networkHash = networkHash;
-                    found.paired = true;
-                    found.protocol = result.protocol;
-                    found.source = "manual";
-                    found.lastSeen = System.currentTimeMillis();
-                    repository.upsert(found);
-                    refresh();
-                });
-            });
-        });
+
+            @Override
+            public String networkHash() {
+                return networkHash;
+            }
+
+            @Override
+            public ProtocolLog log() {
+                return log;
+            }
+
+            @Override
+            public void onFinished() {
+                refresh();
+            }
+        }).show();
     }
 
     /** Принудительное сканирование подсети с прогрессом и возможностью прервать. */
-    private void showScanDialog() {
+    /** Сканирование подсети прямо в «Подключении»: полоса прогресса, счётчик, прервать. */
+    private void startScan() {
         String subnet = NetworkKey.subnet(this);
         if (subnet == null) {
             Toast.makeText(this, R.string.no_wifi, Toast.LENGTH_SHORT).show();
             return;
         }
-        String base = subnet.substring(0, subnet.lastIndexOf('.'));
-        TextView status = new TextView(this);
+        if (scanning) {
+            return;
+        }
+        scanning = true;
+        scanCancelled = false;
+        final String base = subnet.substring(0, subnet.lastIndexOf('.'));
+        final View box = findViewById(R.id.scan_box);
+        final Button scanButton = findViewById(R.id.scan);
+        final View bar = findViewById(R.id.scan_bar);
+        final View fill = findViewById(R.id.scan_fill);
+        final TextView status = findViewById(R.id.scan_status);
+        box.setVisibility(View.VISIBLE);
+        scanButton.setText(R.string.stop);
+        setFill(fill, bar, 0);
         status.setText(R.string.scanning);
-        ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        progress.setMax(254);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (12 * getResources().getDisplayMetrics().density);
-        box.setPadding(pad, pad, pad, pad);
-        box.addView(status);
-        box.addView(progress);
-        AtomicBoolean cancelled = new AtomicBoolean(false);
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(R.string.scan_network)
-                .setView(box)
-                .setNegativeButton(R.string.stop, (d, which) -> cancelled.set(true))
-                .setCancelable(false)
-                .create();
-        dialog.show();
         workers.execute(() -> {
-            final int[] done = {0};
-            for (int last = 1; last <= 254 && !cancelled.get(); last++) {
+            for (int last = 1; last <= 254 && !scanCancelled; last++) {
                 String host = base + "." + last;
-                if (isAlive(host, 6466)) {
-                    acceptFound(host, 6466, host, "scan");
+                if (!isActiveEndpoint(host, 6466) && isAlive(host, 6466)) {
+                    scanQueue.enqueue(host, 6466, host, "scan");
                 }
-                done[0] = last;
+                final int done = last;
                 ui.post(() -> {
-                    progress.setProgress(done[0]);
-                    status.setText(getString(R.string.scan_progress, done[0], 254,
+                    setFill(fill, bar, done);
+                    status.setText(getString(R.string.scan_progress, done, 254,
                             repository.forNetwork(networkHash).size()));
                 });
             }
             ui.post(() -> {
-                if (dialog.isShowing()) {
-                    dialog.dismiss();
-                }
+                scanning = false;
+                scanButton.setText(R.string.scan_network);
+                box.setVisibility(View.GONE);
                 refresh();
             });
         });
+    }
+
+    /** Белая заливка тонкой полосы прогресса: ширина = доля от ширины полосы. */
+    private void setFill(View fill, View bar, int done) {
+        int full = bar.getWidth() - bar.getPaddingLeft() - bar.getPaddingRight();
+        fill.getLayoutParams().width = Math.max(0, full * done / 254);
+        fill.requestLayout();
     }
 
     private static boolean isAlive(String host, int port) {
@@ -361,7 +368,11 @@ public final class MainActivity extends ListActivity {
                 .show();
     }
 
+    /** mDNS-обнаружение живёт, только пока список ТВ на экране. */
     private void startDiscovery() {
+        if (!discoveries.isEmpty()) {
+            return;
+        }
         nsdManager = (NsdManager) getSystemService(Context.NSD_SERVICE);
         if (nsdManager == null) {
             return;
@@ -369,6 +380,21 @@ public final class MainActivity extends ListActivity {
         // Старый (v1) и новый (v2) протоколы анонсируются разными service type.
         discover("_androidtvremote._tcp");
         discover("_androidtvremote2._tcp");
+    }
+
+    private void stopDiscovery() {
+        for (NsdManager.DiscoveryListener listener : discoveries) {
+            try {
+                if (nsdManager != null) {
+                    nsdManager.stopServiceDiscovery(listener);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        discoveries.clear();
+        synchronized (resolveQueue) {
+            resolveQueue.clear();
+        }
     }
 
     /** NSD разрешает один resolve одновременно — найденные сервисы встают в очередь. */
@@ -455,16 +481,32 @@ public final class MainActivity extends ListActivity {
 
     @Override
     protected void onDestroy() {
-        if (nsdManager != null) {
-            for (NsdManager.DiscoveryListener listener : discoveries) {
-                try {
-                    nsdManager.stopServiceDiscovery(listener);
-                } catch (Exception ignored) {
-                }
+        stopDiscovery();
+        workers.shutdownNow();
+        if (bound) {
+            try {
+                unbindService(serviceConnection);
+            } catch (Exception ignored) {
             }
         }
-        workers.shutdownNow();
         super.onDestroy();
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // Обнаружение и проверка адресов — только пока список ТВ на экране.
+        scanQueue.setActive(true);
+        startDiscovery();
+        probeRememberedAddresses();
+        refresh(); // вернулись с пульта — метка «текущий» должна быть актуальной
+    }
+
+    @Override
+    protected void onPause() {
+        scanQueue.setActive(false);
+        scanCancelled = true; // подсеть в фоне не сканируем
+        stopDiscovery();
+        super.onPause();
+    }
 }

@@ -5,6 +5,7 @@ package dev.atvremote;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -16,12 +17,10 @@ import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.KeyEvent;
 import android.view.View;
-import android.widget.ArrayAdapter;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
-import android.widget.Spinner;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import dev.atvremote.core.ImeInfo;
@@ -34,6 +33,7 @@ public final class RemoteActivity extends Activity {
     private Device current;
     private DeviceRepository repository;
     private TextView statusView;
+    private TextView titleView;
     private TextView imeCaption;
     private View panelDpad;
     private View panelMedia;
@@ -44,6 +44,10 @@ public final class RemoteActivity extends Activity {
     private ImageButton voiceButton;
     private EditText textField;
     private boolean resumed;
+    /** Экран сопряжения уже показан (чтобы не дёргать клавиатуру на каждом тике состояния). */
+    private boolean pairVisible;
+    /** Идёт сессия сопряжения (PAIRING) — код с ТВ можно отправлять. */
+    private boolean pairSession;
     /** ТВ сам просит ввод (SHOWIME): текст поля зеркалится на ТВ живьём. */
     private boolean imeSession;
     /** Оригинал чередует MEDIA_PLAY / MEDIA_PAUSE. */
@@ -58,8 +62,30 @@ public final class RemoteActivity extends Activity {
         @Override
         public void onState(RemoteTV.State state, String text) {
             statusView.setText(text);
-            pairingPanel.setVisibility(state == RemoteTV.State.PAIRING_REQUIRED
-                    || state == RemoteTV.State.PAIRING ? View.VISIBLE : View.GONE);
+            boolean pairing = state == RemoteTV.State.PAIRING_REQUIRED
+                    || state == RemoteTV.State.PAIRING;
+            pairingPanel.setVisibility(pairing ? View.VISIBLE : View.GONE);
+            if (pairing && !pairVisible) {
+                showDrawer(false);
+                pinField.requestFocus();
+                pinField.post(() -> {
+                    android.view.inputmethod.InputMethodManager imm =
+                            (android.view.inputmethod.InputMethodManager)
+                                    getSystemService(INPUT_METHOD_SERVICE);
+                    if (imm != null) {
+                        imm.showSoftInput(pinField, 0);
+                    }
+                });
+                // Как в оригинале: сессия стартует сама, ТВ сразу показывает код.
+                if (service != null && !service.isPairingActive()) {
+                    service.pair("");
+                }
+            }
+            if (state == RemoteTV.State.PAIRING && !pairSession) {
+                pinField.setText(""); // новый код на ТВ — чистое поле
+            }
+            pairSession = state == RemoteTV.State.PAIRING;
+            pairVisible = pairing;
             if (state == RemoteTV.State.CONNECTED) {
                 clearPin(); // код больше не нужен: поле чистим, клавиатуру прячем
             }
@@ -135,15 +161,26 @@ public final class RemoteActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_remote);
+        Insets.apply(this);
         repository = new DeviceRepository(this);
         String host = getIntent().getStringExtra("host");
         int port = getIntent().getIntExtra("port", 6466);
         String name = getIntent().getStringExtra("name");
+        String protocol = getIntent().getStringExtra("protocol");
         if (host != null) {
             current = new Device(name == null ? host : name, host, port);
+            if (protocol != null) {
+                current.protocol = protocol; // ugoos/v2: протокол приходит из строки списка
+            }
+            String fingerprint = getIntent().getStringExtra("fingerprint");
+            if (fingerprint != null) {
+                current.fingerprint = fingerprint;
+            }
         } else if (!repository.forNetwork(NetworkKey.current(RemoteActivity.this)).isEmpty()) {
             current = repository.forNetwork(NetworkKey.current(RemoteActivity.this)).get(0);
         }
+        titleView = findViewById(R.id.title);
+        titleView.setText(current == null ? getString(R.string.connection) : current.name);
 
         statusView = findViewById(R.id.status);
         imeCaption = findViewById(R.id.ime_caption);
@@ -153,6 +190,15 @@ public final class RemoteActivity extends Activity {
         panelKeyboard = findViewById(R.id.panel_keyboard);
         pairingPanel = findViewById(R.id.panel_pairing);
         pinField = findViewById(R.id.pin);
+        // Клавиатура закрывает кнопки карточки: ОК доступен и как IME-действие.
+        pinField.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        pinField.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                findViewById(R.id.pair).performClick();
+                return true;
+            }
+            return false;
+        });
         voiceButton = findViewById(R.id.btn_voice);
         textField = findViewById(R.id.text);
         // Живой ввод: каждое изменение поля (набор, backspace телефона) уходит на ТВ composing-текстом.
@@ -183,44 +229,35 @@ public final class RemoteActivity extends Activity {
             }
         });
 
-        Spinner spinner = findViewById(R.id.devices);
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_item, deviceNames());
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        spinner.setAdapter(adapter);
-        // Выбираем текущий ТВ до подписки onItemSelected, иначе его первый вызов переключил бы нас на первый в списке.
-        if (current != null) {
-            java.util.List<Device> devices = repository.forNetwork(NetworkKey.current(RemoteActivity.this));
-            for (int i = 0; i < devices.size(); i++) {
-                if (devices.get(i).key().equals(current.key())) {
-                    spinner.setSelection(i, false);
-                    break;
-                }
+        // Гамбургер-меню как в оригинале: Подключение / О программе / Лицензия.
+        findViewById(R.id.menu).setOnClickListener(v -> showDrawer(true));
+        findViewById(R.id.drawer_scrim).setOnClickListener(v -> showDrawer(false));
+        findViewById(R.id.nav_connection).setOnClickListener(v -> {
+            showDrawer(false);
+            Intent chooser = new Intent(this, MainActivity.class);
+            chooser.putExtra("chooser", true);
+            startActivity(chooser);
+        });
+        findViewById(R.id.nav_about).setOnClickListener(v -> {
+            showDrawer(false);
+            showAbout();
+        });
+        findViewById(R.id.nav_license).setOnClickListener(v -> {
+            showDrawer(false);
+            showLicense();
+        });
+        findViewById(R.id.pairing_cancel).setOnClickListener(v -> {
+            if (service != null) {
+                service.cancelPairing();
             }
-        }
-        spinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
-                Device device = repository.forNetwork(NetworkKey.current(RemoteActivity.this)).get(position);
-                if (current != null && device.key().equals(current.key())) {
-                    return;
-                }
-                current = device;
-                if (service != null) {
-                    service.connect(current);
-                }
-            }
-
-            @Override
-            public void onNothingSelected(android.widget.AdapterView<?> parent) {
-            }
+            finish(); // отмена сопряжения: возвращаемся к списку, ничего не переключив
         });
 
         bindService(new Intent(this, ConnectionService.class), connection, Context.BIND_AUTO_CREATE);
-
-        findViewById(R.id.back_to_list).setOnClickListener(v -> finish());
         keyButton(R.id.btn_home, KeyEvent.KEYCODE_HOME);
         keyButton(R.id.btn_back, KeyEvent.KEYCODE_BACK);
+        keyButton(R.id.btn_menu, KeyEvent.KEYCODE_MENU);
+        keyButton(R.id.btn_mute_quick, KeyEvent.KEYCODE_MUTE);
         // Как в оригинале: кнопка чередует MEDIA_PLAY (126) и MEDIA_PAUSE (127).
         findViewById(R.id.btn_play).setOnClickListener(v -> togglePlayPause());
         // D-pad как в оригинале: четыре сектора круга и круглая кнопка OK.
@@ -239,10 +276,13 @@ public final class RemoteActivity extends Activity {
         showPanel(0);
 
         // Медиакнопки: коды из белого списка Google (сервер KEYEVENT не фильтрует, кроме 177).
+        // Mute — в круглой кнопке справа от микрофона, чтобы не дублировать его в рокерах.
         int[][] keys = {
                 {R.id.m_prev, 88}, {R.id.m_rewind, 89}, {R.id.m_stop, 86},
                 {R.id.m_ff, 90}, {R.id.m_next, 87},
-                {R.id.m_mute, 91}, {R.id.m_ch_up, 166}, {R.id.m_ch_down, 167}
+                {R.id.m_vol_up, KeyEvent.KEYCODE_VOLUME_UP},
+                {R.id.m_vol_down, KeyEvent.KEYCODE_VOLUME_DOWN},
+                {R.id.m_ch_up, 166}, {R.id.m_ch_down, 167}
         };
         for (int[] key : keys) {
             View button = findViewById(key[0]);
@@ -274,9 +314,91 @@ public final class RemoteActivity extends Activity {
             if (service.isPairingActive()) {
                 service.submitPin(pin); // сессия уже ждёт код с ТВ
             } else {
-                service.pair(pin); // стартуем сессию; код можно ввести чуть позже
+                // Сессия стартует с пустым кодом: ТВ покажет НОВЫЙ код, его и вводим.
+                service.pair("");
             }
         });
+    }
+
+    /** Выдвижное меню слева и затемнение под ним. */
+    private void showDrawer(boolean show) {
+        findViewById(R.id.drawer).setVisibility(show ? View.VISIBLE : View.GONE);
+        findViewById(R.id.drawer_scrim).setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    /** Выбор другого ТВ из «Подключения» (singleTask: сюда приходит новый intent). */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String host = intent.getStringExtra("host");
+        if (host == null) {
+            return;
+        }
+        int port = intent.getIntExtra("port", 6466);
+        String name = intent.getStringExtra("name");
+        Device device = new Device(name == null ? host : name, host, port);
+        String protocol = intent.getStringExtra("protocol");
+        if (protocol != null) {
+            device.protocol = protocol;
+        }
+        String fingerprint = intent.getStringExtra("fingerprint");
+        if (fingerprint != null) {
+            device.fingerprint = fingerprint;
+        }
+        titleView.setText(device.name);
+        if (current != null && current.key().equals(device.key())) {
+            return;
+        }
+        current = device;
+        if (service != null) {
+            service.connect(current);
+        }
+    }
+
+    private void showAbout() {
+        String version = "";
+        try {
+            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception ignored) {
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.about)
+                .setMessage(getString(R.string.about_text) + "\n\n"
+                        + getString(R.string.about_version, version))
+                .setNeutralButton(R.string.check_version,
+                        (d, w) -> Toast.makeText(this, R.string.update_stub, Toast.LENGTH_SHORT).show())
+                .setNegativeButton(R.string.update,
+                        (d, w) -> Toast.makeText(this, R.string.update_stub, Toast.LENGTH_SHORT).show())
+                .setPositiveButton(android.R.string.ok, null)
+                .show();
+    }
+
+    private void showLicense() {
+        String text;
+        try (java.io.InputStream in = getResources().openRawResource(R.raw.license)) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) > 0) {
+                out.write(buffer, 0, read);
+            }
+            text = out.toString("UTF-8");
+        } catch (Exception e) {
+            text = e.toString();
+        }
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(10);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        view.setPadding(pad, pad, pad, pad);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(view);
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.license)
+                .setView(scroll)
+                .setPositiveButton(android.R.string.ok, null)
+                .show();
     }
 
     /** Очистить поле ввода, не запуская зеркалирование. */
@@ -368,6 +490,11 @@ public final class RemoteActivity extends Activity {
         panelTrackpad.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
         panelKeyboard.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
         panelMedia.setVisibility(index == 3 ? View.VISIBLE : View.GONE);
+        // Активный таб — светлее (state_selected в glass_outline_chip).
+        int[] tabs = {R.id.mode_dpad, R.id.mode_trackpad, R.id.mode_keyboard, R.id.mode_media};
+        for (int i = 0; i < tabs.length; i++) {
+            findViewById(tabs[i]).setSelected(i == index);
+        }
     }
 
     private void sendKey(int keyCode) {
