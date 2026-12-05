@@ -62,6 +62,11 @@ public final class RemoteActivity extends Activity {
         @Override
         public void onState(RemoteTV.State state, String text) {
             statusView.setText(text);
+            RemoteTV tv = tv();
+            if (tv != null) {
+                // У Cetus/Ugoos нет голосового канала — не предлагаем неработающую кнопку.
+                voiceButton.setVisibility(tv.supportsVoice() ? View.VISIBLE : View.GONE);
+            }
             boolean pairing = state == RemoteTV.State.PAIRING_REQUIRED
                     || state == RemoteTV.State.PAIRING;
             pairingPanel.setVisibility(pairing ? View.VISIBLE : View.GONE);

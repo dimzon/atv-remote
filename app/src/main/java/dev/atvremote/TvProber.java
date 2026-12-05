@@ -3,8 +3,10 @@
  */
 package dev.atvremote;
 
+import dev.atvremote.core.CetusClient;
 import dev.atvremote.core.IdentityStore;
 import dev.atvremote.core.LegacyTls;
+import dev.atvremote.core.RemoteTV;
 import dev.atvremote.core.PacketCodec;
 import dev.atvremote.core.Proto;
 import dev.atvremote.core.UgoosProbe;
@@ -47,6 +49,13 @@ public final class TvProber {
         if (host == null) {
             return results;
         }
+        // CetusPlay (четвёртый протокол) — UDP 12305; discovery тихий: без toast на ТВ
+        // и без регистрации клиента. На боксах без сервера просто таймаут.
+        Result cetus = new Result();
+        if (tryCetus(host, fallbackName, log, cetus)) {
+            cetus.port = CetusClient.PORT;
+            results.add(cetus);
+        }
         // Ugoos (третий протокол) — свой Kryonet-порт; на не-Ugoos боксах connect
         // мгновенно отказывает.
         Result ugoos = new Result();
@@ -78,6 +87,30 @@ public final class TvProber {
                                ProtocolLog log) {
         java.util.List<Result> all = probeAll(host, port, identity, fallbackName, log);
         return all.isEmpty() ? new Result() : all.get(0);
+    }
+
+    /** CetusPlay: UDP 12305; у протокола нет сертификата и сопряжения — имя из 2080. */
+    private static boolean tryCetus(String host, String name, ProtocolLog log, Result result) {
+        CetusClient client = null;
+        try {
+            client = new CetusClient(host);
+            String serverName = client.discover(900);
+            log.log("cetus: discovered " + serverName + " at " + host);
+            result.tv = true;
+            result.protocol = RemoteTV.CETUS;
+            result.paired = true; // CetusPlay не знает сопряжения
+            result.port = CetusClient.PORT;
+            result.fingerprint = "cetus:" + host; // синтетический ключ, сертификата нет
+            result.name = name == null || name.isEmpty()
+                    ? (serverName == null || serverName.isEmpty() ? host : serverName) : name;
+            return true;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (client != null) {
+                client.close();
+            }
+        }
     }
 
     /** Ugoos: TCP 54555; identity отдаёт модель и serial — serial и есть идентичность ТВ. */

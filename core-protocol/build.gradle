@@ -19,6 +19,15 @@ dependencies {
 
 // Живая проверка на настоящем ТВ (сеть, не для CI):
 //   gradlew :core-protocol:livePair --args="--host <ip> [--pin-file f] [--key keyCode]"
+// gradlew :core-protocol:cetusLive --args="--host <ip> [--key keyCode] [--tap]"
+tasks.register('cetusLive', JavaExec) {
+    group = 'verification'
+    description = 'Live CetusPlay UDP client: connect and send a key to a real server.'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.atvremote.core.CetusLive'
+    standardInput = System.in
+}
+
 tasks.register('livePair', JavaExec) {
     group = 'verification'
     description = 'Pairs with a real TV box and checks the control channel (JVM client, no Android).'

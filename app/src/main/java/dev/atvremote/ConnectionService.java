@@ -315,8 +315,8 @@ public final class ConnectionService extends Service {
         if (device == null || identity == null) {
             return;
         }
-        // У ugoos нет TLS-сертификата: fingerprint — "ugoos:<serial>" из пробы, не затираем.
-        if (!"ugoos".equals(device.protocol)
+        // У ugoos и Cetus нет TLS-сертификата: fingerprint из пробы, не затираем.
+        if ((!"ugoos".equals(device.protocol) && !"cetus".equals(device.protocol))
                 || device.fingerprint == null || device.fingerprint.isEmpty()) {
             device.fingerprint = identity.fingerprintFor(device.key());
         }

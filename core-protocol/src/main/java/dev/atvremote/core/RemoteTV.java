@@ -28,6 +28,9 @@ public abstract class RemoteTV implements AutoCloseable {
     /** Ugoos Remote (Kryonet: TCP 54555, UDP 54777, AES-128-CTR команды). */
     public static final String UGOOS = "ugoos";
 
+    /** CetusPlay / Wukong (локальный UDP 12305, без сопряжения). */
+    public static final String CETUS = "cetus";
+
     public enum State {
         /** Не подключены и не пытаемся. */
         DISCONNECTED,
@@ -148,6 +151,9 @@ public abstract class RemoteTV implements AutoCloseable {
         if (UGOOS.equals(protocol)) {
             return new RemoteTvUgoos(host, port, clientName, identity, log, listener);
         }
+        if (CETUS.equals(protocol)) {
+            return new RemoteTvCetus(host, port, clientName, identity, log, listener);
+        }
         throw new IllegalArgumentException("unknown protocol: " + protocol);
     }
 
@@ -170,6 +176,14 @@ public abstract class RemoteTV implements AutoCloseable {
     /** Голосовой поиск запрошен или идёт. */
     public final boolean isVoiceActive() {
         return voiceRequested || listening;
+    }
+
+    /**
+     * Умеет ли протокол голосовой поиск: ТВ открывает микрофон и принимает PCM через
+     * {@link #sendVoice}. UI скрывает кнопку микрофона у протоколов, где этого нет.
+     */
+    public boolean supportsVoice() {
+        return true;
     }
 
     // ------------------------------------------------------------------ соединение
@@ -361,7 +375,7 @@ public abstract class RemoteTV implements AutoCloseable {
     /** Попросить ТВ открыть наш микрофон; звук шлём после {@link Listener#onVoiceStarted}. */
     public final void startVoiceSearch() {
         onThread(() -> {
-            if (state != State.CONNECTED || isVoiceActive()) {
+            if (state != State.CONNECTED || isVoiceActive() || !supportsVoice()) {
                 return;
             }
             voiceRequested = true;

@@ -32,6 +32,7 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import dev.atvremote.core.CetusClient;
 import dev.atvremote.core.IdentityStore;
 import dev.atvremote.core.ProtocolLog;
 import java.net.InetAddress;
@@ -171,6 +172,16 @@ public final class MainActivity extends ListActivity {
         }
     }
 
+    private static String protocolLabel(String protocol) {
+        if ("ugoos".equals(protocol)) {
+            return "Ugoos";
+        }
+        if ("cetus".equals(protocol)) {
+            return "CetusPlay";
+        }
+        return protocol == null ? "" : protocol;
+    }
+
     private void refresh() {
         devices = repository.forNetwork(networkHash);
         adapter = new ArrayAdapter<Device>(this, R.layout.item_tv, devices) {
@@ -181,11 +192,16 @@ public final class MainActivity extends ListActivity {
                 Device d = devices.get(position);
                 ((TextView) view.findViewById(R.id.tv_name)).setText(d.name);
                 ((TextView) view.findViewById(R.id.tv_state)).setText(
-                        d.host + ":" + d.port + " · " + d.protocol
+                        d.host + ":" + d.port + " · " + protocolLabel(d.protocol)
                                 + (d.paired ? "" : " · не сопряжён"));
-                // Ugoos — ТВ-приставка, а не телевизор: своя иконка.
-                ((ImageView) view.findViewById(R.id.tv_icon)).setImageResource(
-                        "ugoos".equals(d.protocol) ? R.drawable.ic_tv_box : R.drawable.ic_tv);
+                // Ugoos и CetusPlay — приставки, у каждой своя иконка.
+                int icon = R.drawable.ic_tv;
+                if ("ugoos".equals(d.protocol)) {
+                    icon = R.drawable.ic_tv_box;
+                } else if ("cetus".equals(d.protocol)) {
+                    icon = R.drawable.ic_cetus;
+                }
+                ((ImageView) view.findViewById(R.id.tv_icon)).setImageResource(icon);
                 boolean current = service != null && d.key().equals(service.currentKey());
                 view.findViewById(R.id.tv_badge).setVisibility(
                         current ? View.VISIBLE : View.GONE);
@@ -315,6 +331,9 @@ public final class MainActivity extends ListActivity {
                 String host = base + "." + last;
                 if (!isActiveEndpoint(host, 6466) && isAlive(host, 6466)) {
                     scanQueue.enqueue(host, 6466, host, "scan");
+                } else if (!isActiveEndpoint(host, CetusClient.PORT) && isCetusAlive(host)) {
+                    // CetusPlay живёт только в UDP: TCP-порт 6466 у такого бокса закрыт.
+                    scanQueue.enqueue(host, CetusClient.PORT, host, "scan");
                 }
                 final int done = last;
                 ui.post(() -> {
@@ -337,6 +356,22 @@ public final class MainActivity extends ListActivity {
         int full = bar.getWidth() - bar.getPaddingLeft() - bar.getPaddingRight();
         fill.getLayoutParams().width = Math.max(0, full * done / 254);
         fill.requestLayout();
+    }
+
+    /** CetusPlay: тихий UDP-discovery; сервер отвечает 2080, если он установлен на боксе. */
+    private static boolean isCetusAlive(String host) {
+        CetusClient client = null;
+        try {
+            client = new CetusClient(host);
+            client.discover(250);
+            return true;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (client != null) {
+                client.close();
+            }
+        }
     }
 
     private static boolean isAlive(String host, int port) {

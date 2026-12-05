@@ -5,7 +5,7 @@
     <string name="device_name">Имя</string>
     <string name="device_ip">IP-адрес</string>
     <string name="device_port">Порт (6466)</string>
-    <string name="port_auto">Порт (пусто — авто: 6466/6467 Google, 54555 Ugoos)</string>
+    <string name="port_auto">Порт (пусто — авто: 6466/6467 Google, 54555 Ugoos, 12305 CetusPlay)</string>
     <string name="connect">Подключиться</string>
     <string name="disconnect">Отключиться</string>
     <string name="pairing_title">Сопряжение</string>
@@ -70,6 +70,6 @@
     <string name="check_version">Проверить версию</string>
     <string name="update">Обновить</string>
     <string name="about_version">Версия %1$s · GPL-3.0</string>
-    <string name="about_text">Пассатижи — собственный пульт для Android TV: старый v1, новый v2 и Ugoos-протокол.</string>
+    <string name="about_text">Пассатижи — собственный пульт для Android TV: старый v1, новый v2, Ugoos и CetusPlay.</string>
     <string name="update_stub">Пока не реализовано</string>
 </resources>

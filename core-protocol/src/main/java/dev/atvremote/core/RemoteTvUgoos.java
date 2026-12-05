@@ -516,6 +516,12 @@ public final class RemoteTvUgoos extends RemoteTV {
     protected void sendFinishComposingText() {
     }
 
+    /** У протокола Ugoos нет голосового канала. */
+    @Override
+    public boolean supportsVoice() {
+        return false;
+    }
+
     @Override
     protected void requestVoice() {
         log.log("ugoos: voice not implemented");
