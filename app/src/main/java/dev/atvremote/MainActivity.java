@@ -125,7 +125,9 @@ public final class MainActivity extends ListActivity {
                 View view = super.getView(position, convertView, parent);
                 Device d = devices.get(position);
                 ((TextView) view.findViewById(android.R.id.text1)).setText(d.name);
-                ((TextView) view.findViewById(android.R.id.text2)).setText(d.host + ":" + d.port);
+                ((TextView) view.findViewById(android.R.id.text2)).setText(
+                        d.host + ":" + d.port + " · " + d.protocol
+                                + (d.paired ? "" : " · не сопряжён"));
                 return view;
             }
         };
