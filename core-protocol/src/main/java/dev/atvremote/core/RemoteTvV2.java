@@ -85,7 +85,9 @@ public final class RemoteTvV2 extends RemoteTV {
 
     public RemoteTvV2(String host, int port, String clientName, IdentityStore identity,
                       ProtocolLog log, Listener listener) {
-        super(log, listener);
+        // Холодный старт ассистента на ТВ иногда занимает больше 5 с: ждём его
+        // положительный VoiceBegin, иначе обрываем сессию раньше, чем он попросит микрофон.
+        super(log, listener, 10000);
         this.host = host;
         this.port = port;
         this.deviceKey = host + ":" + port;
