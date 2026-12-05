@@ -102,6 +102,15 @@ public final class LivePair {
             Thread.sleep(2000); // дать ТВ применить set_active, как при живом нажатии кнопки
             tv.startVoiceSearch();
             System.out.println("VOICE requested after " + msSince(session.started) + " ms");
+            if (voiceWav != null) {
+                // Ждём START_VOICE от ТВ: без него микрофон ещё закрыт. Поток WAV
+                // сам остановит сессию после последнего чанка.
+                if (!session.voiceDone.await(30, TimeUnit.SECONDS)) {
+                    System.out.println("VOICE_WAV timeout waiting for TV microphone");
+                }
+            } else {
+                Thread.sleep(500);
+            }
         }
         String compose = args.get("--compose");
         if (compose != null) {
@@ -145,6 +154,7 @@ public final class LivePair {
     private static final class Session implements RemoteTV.Listener {
         final long started = System.nanoTime();
         final CountDownLatch connected = new CountDownLatch(1);
+        final CountDownLatch voiceDone = new CountDownLatch(1);
         final Path identityFile;
         final IdentityStore identity;
         volatile RemoteTV tv;
@@ -199,6 +209,8 @@ public final class LivePair {
                         streamWav(tv, wav);
                     } catch (Exception e) {
                         System.out.println("VOICE_WAV failed: " + e);
+                    } finally {
+                        voiceDone.countDown();
                     }
                 }, "atv-live-voice").start();
             }

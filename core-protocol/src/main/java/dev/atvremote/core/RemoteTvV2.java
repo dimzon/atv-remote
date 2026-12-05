@@ -41,6 +41,7 @@ public final class RemoteTvV2 extends RemoteTV {
     private static final int S_IME_KEY_INJECT = 20;
     private static final int S_IME_BATCH = 21;
     private static final int S_IME_SHOW = 22;
+    private static final int S_VOICE_BEGIN = 30;
     private static final int S_VOICE_END = 32;
 
     // Биты возможностей (bzn): PING_CONTROL=1, KEYBOARD=2, IME=4, VOICE=8, POWER=32, VOLUME=64…
@@ -64,6 +65,9 @@ public final class RemoteTvV2 extends RemoteTV {
     private String imePackage = "";
     private boolean imeKnown;
     // Voice: один сеанс за раз; payload — сырые PCM-сэмплы в поле 31.
+    // Отрицательные id — наши запросы (ассистент поднимает сервис), положительный
+    // приходит от сервиса, когда ассистент реально открыл микрофон.
+    private int clientVoiceSession;
     private int voiceSession;
     private boolean voiceActive;
     private int tvCapabilities = -1;
@@ -221,6 +225,8 @@ public final class RemoteTvV2 extends RemoteTV {
                 handleImeKeyInject(message.readMessage());
             } else if (field == S_IME_SHOW) {
                 handleImeShow(message.readMessage());
+            } else if (field == S_VOICE_BEGIN) {
+                handleTvVoiceBegin(message.readMessage());
             } else if (field == S_VOICE_END) {
                 message.skipValue();
                 if (voiceActive) {
@@ -248,6 +254,38 @@ public final class RemoteTvV2 extends RemoteTV {
                 message.skipValue();
             }
         }
+    }
+
+    /**
+     * ТВ (точнее, аудио-провайдер сервиса) сам открыл сессию и прислал положительный
+     * session id: так сервис сообщает, что ассистент запросил микрофон. Подтверждаем
+     * тот же id обычным VoiceBegin — после этого payload'ы сервис принимает только
+     * с этим id — и разрешаем UI отправлять звук.
+     */
+    private void handleTvVoiceBegin(Proto.Reader begin) {
+        int session = -1;
+        String app = "";
+        while (begin.hasNext()) {
+            int field = begin.nextField();
+            if (field == 1) {
+                session = (int) begin.readVarint();
+            } else if (field == 2) {
+                app = begin.readText();
+            } else {
+                begin.skipValue();
+            }
+        }
+        if (session <= 0) {
+            log.log("v2: TV voice begin with invalid session " + session);
+            return;
+        }
+        voiceSession = session;
+        voiceActive = true;
+        // ACK: эхо положительного VoiceBegin, как автоматический ответ в рабочем клиенте.
+        send(C_VOICE_BEGIN, encodeVoiceBegin(session));
+        log.log("v2: TV voice session " + session
+                + (app.isEmpty() ? "" : " (" + app + ")") + ", ack sent");
+        voiceOpened();
     }
 
     /** ТВ переслал свои счётчики IME: ими должны отвечать наши batch-edit. */
@@ -353,8 +391,9 @@ public final class RemoteTvV2 extends RemoteTV {
     }
 
     /**
-     * RemoteMessage{30: RemoteVoiceBegin{1:session(<0), 10:8000, 11:16, 12:2}}.
-     * Сервис ТВ стартует сессию только для отрицательного session id; поля 10/11/12 —
+     * RemoteMessage{30: RemoteVoiceBegin{1:session, 10:8000, 11:16, 12:2}}.
+     * Отрицательный session — запрос клиента поднять ассистента; положительный —
+     * ACK/эхо сессии, которую сервис открыл для ассистента. Поля 10/11/12 —
      * частота, битность и число каналов (на X3 v7: 8000/16/2).
      */
     static byte[] encodeVoiceBegin(int session) {
@@ -692,14 +731,12 @@ public final class RemoteTvV2 extends RemoteTV {
             voiceClosed();
             return;
         }
-        // Сначала поднимаем ассистента/поиск: сама voice-сессия лишь даёт ему микрофон.
-        sendKey(ACTION_DOWN, 231); // KEYCODE_VOICE_ASSIST
-        sendKey(ACTION_UP, 231);
-        voiceSession--; // сервис ТВ ждёт отрицательный id для старта новой сессии
+        voiceSession = --clientVoiceSession; // отрицательный id = просьба поднять ассистента
         voiceActive = true;
         send(C_VOICE_BEGIN, encodeVoiceBegin(voiceSession));
-        voiceOpened();
-        log.log("v2: voice session " + voiceSession + " opened");
+        // Микрофон откроется, когда сервис пришлёт свой VoiceBegin с положительным id:
+        // это значит, что ассистент реально запросил аудио. До этого звук не шлём.
+        log.log("v2: voice launch session " + voiceSession + " sent");
     }
 
     @Override

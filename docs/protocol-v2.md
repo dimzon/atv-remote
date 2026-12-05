@@ -89,18 +89,32 @@
 Схема из официального сервиса v7 (`VoiceFeature`, классы `can`/`cpt`/`cap`) отличается от
 публичного proto: поля аудиоформата и raw-payload.
 
-- `RemoteMessage{30: RemoteVoiceBegin{1: session_id, 10: 8000, 11: 16, 12: 2}}`.
-  **session_id должен быть отрицательным** — только тогда сервис ТВ стартует новую сессию;
-  положительный id он считает ответом на уже запрошенную сессию (0) и отклоняет.
-- `RemoteMessage{31: bytes}` — **сырые PCM-байты без вложенного сообщения**: 8000 Гц, 16 бит,
-  2 (стерео/размер сэмпла — как в конфиге ТВ). НЕ `{session_id, samples}`.
-- `RemoteMessage{32: RemoteVoiceEnd{1: session_id}}` — тот же отрицательный id.
+Рабочая последовательность (проверена вживую на `.21`, распознано «Hello телевизион»):
 
-Перед сессией клиент шлёт KEY_INJECT **KEYCODE_VOICE_ASSIST (231)**, чтобы поднять ассистента/
-поиск; затем begin/payload/end. В configure нужны биты VOICE (8) и PTT_ASSISTANT (16).
-На `.21` проверено: сервис принял сессию (`Voice config for -1 is 8000 16 2 0`, NOOP decoder —
-PCM проходит как есть), соединение не рвётся; для реального распознавания на ТВ должен быть
-выбран ассистент (на стенде открывается системный chooser «ATV Поиск / Firefox / Google»).
+1. Клиент → ТВ: `RemoteMessage{30: RemoteVoiceBegin{1: session<0, 10: 8000, 11: 16, 12: 2}}`.
+   Отрицательный id — просьба поднять ассистента. KEYCODE_VOICE_ASSIST не нужен.
+2. ТВ → клиент: `RemoteMessage{30: RemoteVoiceBegin{1: session>0, 2: package}}`. Это значит,
+   что ассистент реально запросил микрофон; `package` — имя приложения ассистента.
+3. Клиент → ТВ: **эхо** `VoiceBegin{session>0, 10: 8000, 11: 16, 12: 2}` (ACK). Без него
+   `VoiceFeature` держит `j = -1`, а `EmoteDevice` уже переключился на положительный id,
+   и payload'ы отбрасываются.
+4. Клиент → ТВ: `RemoteMessage{31: bytes}` — **сырые PCM-байты без вложенного сообщения**:
+   8000 Гц, 16 бит, 2. НЕ `{session_id, samples}`.
+5. Клиент → ТВ: `RemoteMessage{32: RemoteVoiceEnd{1: session}}` — уже положительный id из
+   шага 2/3.
+
+В configure нужны биты VOICE (8) и PTT_ASSISTANT (16). Сервис логирует
+`Voice config for <id> is 8000 16 2 0`, decoder NOOP — PCM проходит как есть.
+
+### Особенность Android 9 (SDK < 29)
+
+Сервис 7.00 в `AssistantServiceLauncher` инициализирует `SearchManager` только при
+`SDK_INT >= 29`, а на более старых идёт через `ACTION_ASSIST` + `SHOW_SESSION_ARGS`.
+Katniss 3.13 в этой прошивке читает `AUDIO_STREAM_KEY` с верхнего уровня intent и падает
+с `Null audioStream`. Стоковый сервис 4.1 всегда использует `SearchManager.launchAssist`
+и работает. Поэтому на `.21` стоит пропатченный сервис 7.00 (versionName **111**):
+убран SDK-гейт, всегда `SearchManager`; после этого v2-голос распознаётся. Откат —
+`pm uninstall com.google.android.tv.remote.service` (вернётся системный 4.1).
 
 ## Не реализовано / отсутствует (v2)
 

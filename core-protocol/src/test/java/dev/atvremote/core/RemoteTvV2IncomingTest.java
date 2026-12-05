@@ -93,10 +93,15 @@ public class RemoteTvV2IncomingTest {
             requested.setAccessible(true);
             requested.setBoolean(tv, true);
             tv.requestVoice(); // защищённый метод; тот же пакет
+            // Сервис поднял ассистента и прислал положительный session id — только
+            // теперь микрофон считается открытым (до этого payload'ы не шлются).
+            byte[] tvBegin = new Proto.Writer().bytes(30, new Proto.Writer()
+                    .varint(1, 7).text(2, "com.google.android.katniss").toByteArray()).toByteArray();
+            tv.handle(new Proto.Reader(tvBegin));
             assertTrue("voice started", events.voiceStarted.await(2, TimeUnit.SECONDS));
             assertTrue("voice session active", tv.voiceActiveForTest());
             byte[] end = new Proto.Writer().bytes(32,
-                    new Proto.Writer().varint(1, 1).toByteArray()).toByteArray();
+                    new Proto.Writer().varint(1, 7).toByteArray()).toByteArray();
             tv.handle(new Proto.Reader(end));
             assertTrue("voice stopped", events.voiceStopped.await(2, TimeUnit.SECONDS));
             assertTrue("voice session closed", !tv.voiceActiveForTest());
