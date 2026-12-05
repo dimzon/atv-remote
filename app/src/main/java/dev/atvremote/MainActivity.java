@@ -192,6 +192,7 @@ public final class MainActivity extends ListActivity {
                     } else {
                         device.lastSeen = System.currentTimeMillis();
                         device.fingerprint = result.fingerprint;
+                        device.protocol = result.protocol;
                         device.paired = result.paired || device.paired;
                         repository.upsert(device);
                     }

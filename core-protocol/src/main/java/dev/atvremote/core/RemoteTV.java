@@ -25,6 +25,9 @@ public abstract class RemoteTV implements AutoCloseable {
     /** Второй протокол (protobuf) — предварительная реализация, see docs. */
     public static final String V2 = "v2";
 
+    /** Ugoos Remote (Kryonet: TCP 54555, UDP 54777, AES-128-CTR команды). */
+    public static final String UGOOS = "ugoos";
+
     public enum State {
         /** Не подключены и не пытаемся. */
         DISCONNECTED,
@@ -141,6 +144,9 @@ public abstract class RemoteTV implements AutoCloseable {
         }
         if (V2.equals(protocol)) {
             return new RemoteTvV2(host, port, clientName, identity, log, listener);
+        }
+        if (UGOOS.equals(protocol)) {
+            return new RemoteTvUgoos(host, port, clientName, identity, log, listener);
         }
         throw new IllegalArgumentException("unknown protocol: " + protocol);
     }

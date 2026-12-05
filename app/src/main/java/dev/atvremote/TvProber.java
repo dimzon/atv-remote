@@ -7,6 +7,7 @@ import dev.atvremote.core.IdentityStore;
 import dev.atvremote.core.LegacyTls;
 import dev.atvremote.core.PacketCodec;
 import dev.atvremote.core.Proto;
+import dev.atvremote.core.UgoosProbe;
 import dev.atvremote.core.ProtocolLog;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -39,6 +40,11 @@ public final class TvProber {
         if (host == null) {
             return result;
         }
+        // Ugoos (третий протокол) — свой Kryonet-порт; на не-Ugoos боксах connect
+        // мгновенно отказывает, поэтому пробуем первым.
+        if (tryUgoos(host, identity, fallbackName, log, result)) {
+            return result;
+        }
         // Контрольный порт: v2 определяется «читаем первым», иначе пробуем v1-CONFIGURE.
         if (tryControl(host, port, identity, fallbackName, log, result)) {
             return result;
@@ -52,6 +58,22 @@ public final class TvProber {
         }
         result.paired = false;
         return result;
+    }
+
+    /** Ugoos: TCP 54555; identity отдаёт модель и serial — serial и есть идентичность ТВ. */
+    private static boolean tryUgoos(String host, IdentityStore identity, String name,
+                                    ProtocolLog log, Result result) {
+        UgoosProbe.Info info = UgoosProbe.identify(host, 54555, 900, log);
+        if (!info.tv) {
+            return false;
+        }
+        result.tv = true;
+        result.protocol = "ugoos";
+        result.fingerprint = "ugoos:" + info.serial;
+        result.name = name == null || name.isEmpty()
+                ? (info.model.isEmpty() ? host : info.model) : name;
+        result.paired = identity.authKeyFor("ugoos:" + info.serial) != null;
+        return true;
     }
 
     private static boolean tryControl(String host, int port, IdentityStore identity, String name,

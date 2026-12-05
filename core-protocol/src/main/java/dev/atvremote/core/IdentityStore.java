@@ -42,6 +42,8 @@ public final class IdentityStore {
     private PrivateKey privateKey;
     private X509Certificate certificate;
     private final Map<String, List<X509Certificate>> trusted = new LinkedHashMap<>();
+    /** Общие ключи протоколов без сертификатов (Ugoos authKey по serial сервера). */
+    private final Map<String, String> authKeys = new LinkedHashMap<>();
 
     private IdentityStore() {
     }
@@ -80,6 +82,16 @@ public final class IdentityStore {
 
     public void forgetServer(String deviceKey) {
         trusted.remove(deviceKey);
+    }
+
+    /** Сохранить авторизационный ключ устройства (Ugoos): 16 символов, AES-128-CTR. */
+    public void rememberAuthKey(String deviceKey, String key) {
+        authKeys.put(deviceKey, key);
+    }
+
+    /** Авторизационный ключ устройства или null. */
+    public String authKeyFor(String deviceKey) {
+        return authKeys.get(deviceKey);
     }
 
     /** Все когда-либо сохранённые сертификаты ТВ — доверие не привязано к адресу. */
@@ -214,6 +226,12 @@ public final class IdentityStore {
                 out.write(encoded);
             }
         }
+        // Секция появилась позже: старые файлы на ней заканчиваются.
+        out.writeInt(authKeys.size());
+        for (Map.Entry<String, String> entry : authKeys.entrySet()) {
+            out.writeUTF(entry.getKey());
+            out.writeUTF(entry.getValue());
+        }
         out.flush();
         return bytes.toByteArray();
     }
@@ -243,6 +261,12 @@ public final class IdentityStore {
                         .generateCertificate(new ByteArrayInputStream(encoded)));
             }
             store.trusted.put(key, list);
+        }
+        if (in.available() > 0) {
+            int authCount = in.readInt();
+            for (int i = 0; i < authCount; i++) {
+                store.authKeys.put(in.readUTF(), in.readUTF());
+            }
         }
         return store;
     }
