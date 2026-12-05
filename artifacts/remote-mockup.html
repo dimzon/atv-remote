@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ATV Remote — макет пульта</title>
+<title>Пассатижи — макет пульта</title>
 <style>
   :root { color-scheme: dark; --screen:#212121; --chip:#4a4a4a; --ink:#e8eaf2; --muted:#b0bec5; --accent:#03a9f4; }
   * { box-sizing:border-box; }
@@ -148,7 +148,7 @@
 </style>
 </head>
 <body>
-  <h1>ATV Remote — макет пульта</h1>
+  <h1>Пассатижи — макет пульта</h1>
   <p class="hint">Как приложение выглядит на редроиде 5556 в портретной ориентации</p>
   <div class="toolbar">
     <button id="stateBtn" onclick="toggleState()">Состояние: Подключено</button>
@@ -168,7 +168,7 @@
       <div class="tab" onclick="tab('media',this)">МЕДИА</div>
     </div>
     <div class="content">
-      <div class="panel active" id="dpad"><svg viewBox="0 0 300 300" width="300" height="300"><circle cx="150.0" cy="150.0" r="150.0" fill="rgba(30,42,52,0.62)"/><path d="M150.0 150.0 L256.1 43.9 A150.0 150.0 0 0 1 256.1 256.1 Z" fill="rgba(84,110,122,0.45)"/><path d="M150.0 150.0 L256.1 256.1 A150.0 150.0 0 0 1 43.9 256.1 Z" fill="rgba(84,110,122,0.45)"/><path d="M150.0 150.0 L43.9 256.1 A150.0 150.0 0 0 1 43.9 43.9 Z" fill="rgba(84,110,122,0.45)"/><path d="M150.0 150.0 L43.9 43.9 A150.0 150.0 0 0 1 256.1 43.9 Z" fill="rgba(84,110,122,0.45)"/><line x1="150.0" y1="150.0" x2="256.1" y2="43.9" stroke="rgba(30,42,52,0.65)" stroke-width="3"/><line x1="150.0" y1="150.0" x2="256.1" y2="256.1" stroke="rgba(30,42,52,0.65)" stroke-width="3"/><line x1="150.0" y1="150.0" x2="43.9" y2="256.1" stroke="rgba(30,42,52,0.65)" stroke-width="3"/><line x1="150.0" y1="150.0" x2="43.9" y2="43.9" stroke="rgba(30,42,52,0.65)" stroke-width="3"/><path d="M251.5 139.0 L262.5 150.0 M251.5 161.0 L262.5 150.0" stroke="#fff" stroke-width="4" fill="none"/><path d="M139.0 251.5 L150.0 262.5 M161.0 251.5 L150.0 262.5" stroke="#fff" stroke-width="4" fill="none"/><path d="M48.5 139.0 L37.5 150.0 M48.5 161.0 L37.5 150.0" stroke="#fff" stroke-width="4" fill="none"/><path d="M139.0 48.5 L150.0 37.5 M161.0 48.5 L150.0 37.5" stroke="#fff" stroke-width="4" fill="none"/><circle cx="150.0" cy="150.0" r="60.0" fill="rgba(30,42,52,0.62)"/><circle cx="150.0" cy="150.0" r="56.0" fill="rgba(144,164,174,0.55)"/></svg></div>
+      <div class="panel active" id="dpad"><svg viewBox="0 0 300 300" width="300" height="300"><defs><g id="dpadPiece"><path d="M 199.4 107.7 L 258.1 48.9 A 148.0 148.0 0 0 1 258.1 251.1 L 199.4 192.3 A 65.0 65.0 0 0 0 199.4 107.7 Z" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.5)" stroke-width="1" stroke-linejoin="round"/></g></defs><use href="#dpadPiece" transform="rotate(0 150 150)"/><use href="#dpadPiece" transform="rotate(90 150 150)"/><use href="#dpadPiece" transform="rotate(180 150 150)"/><use href="#dpadPiece" transform="rotate(270 150 150)"/><path d="M251.5 139.0 L262.5 150.0 M251.5 161.0 L262.5 150.0" stroke="#fff" stroke-width="4" fill="none"/><path d="M139.0 251.5 L150.0 262.5 M161.0 251.5 L150.0 262.5" stroke="#fff" stroke-width="4" fill="none"/><path d="M48.5 139.0 L37.5 150.0 M48.5 161.0 L37.5 150.0" stroke="#fff" stroke-width="4" fill="none"/><path d="M139.0 48.5 L150.0 37.5 M161.0 48.5 L150.0 37.5" stroke="#fff" stroke-width="4" fill="none"/><circle cx="150.0" cy="150.0" r="60.0" fill="#2A3842"/><circle cx="150.0" cy="150.0" r="56.0" fill="#8FA2AC" stroke="rgba(255,255,255,0.5)" stroke-width="2"/></svg></div>
       <div class="panel" id="trackpad"><div class="trackpad"></div></div>
       <div class="panel" id="media"><div class="media-wrap">
         <div class="capsule">
@@ -257,7 +257,7 @@
   <!-- Гамбургер-меню в стиле оригинала: Подключение / О программе / Лицензия. -->
   <div class="drawer-scrim" id="drawerScrim" onclick="closeDrawer()"></div>
   <div class="drawer" id="drawer">
-    <h3>ATV Remote</h3>
+    <h3>Пассатижи</h3>
     <div class="item" id="navConnections" onclick="goConnections()">Подключение</div>
     <div class="item" onclick="showInfo('about')">О программе</div>
     <div class="item" onclick="showInfo('license')">Лицензия</div>
@@ -367,7 +367,7 @@
     const about = kind === 'about';
     document.getElementById('infoTitle').textContent = about ? 'О программе' : 'Лицензия';
     document.getElementById('infoText').innerHTML = about
-      ? 'ATV Remote — собственный пульт для Android TV: старый v1, новый v2 и Ugoos-протокол.<br>Версия 0.1 · GPL-3.0'
+      ? 'Пассатижи — собственный пульт для Android TV: старый v1, новый v2 и Ugoos-протокол.<br>Версия 0.1 · GPL-3.0'
       : 'GNU General Public License v3.0. Полный текст — в файле LICENSE репозитория.';
     document.getElementById('infoExtra').style.display = about ? 'flex' : 'none';
     document.getElementById('infoDlg').classList.add('show');

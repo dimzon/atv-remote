@@ -154,7 +154,7 @@ public final class ConnectionService extends Service {
             NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (manager != null) {
                 manager.createNotificationChannel(new NotificationChannel(
-                        CHANNEL, "ATV Remote", NotificationManager.IMPORTANCE_LOW));
+                        CHANNEL, getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW));
             }
         }
     }
@@ -170,7 +170,7 @@ public final class ConnectionService extends Service {
             builder = new Notification.Builder(this);
         }
         return builder.setSmallIcon(android.R.drawable.stat_sys_warning)
-                .setContentTitle("ATV Remote")
+                .setContentTitle(getString(R.string.app_name))
                 .setContentText(stateText)
                 .setContentIntent(pi)
                 .setOngoing(true)

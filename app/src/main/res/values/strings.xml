@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">ATV Remote</string>
+    <string name="app_name">Пассатижи</string>
     <string name="add_tv">Добавить ТВ</string>
     <string name="device_name">Имя</string>
     <string name="device_ip">IP-адрес</string>
@@ -70,6 +70,6 @@
     <string name="check_version">Проверить версию</string>
     <string name="update">Обновить</string>
     <string name="about_version">Версия %1$s · GPL-3.0</string>
-    <string name="about_text">ATV Remote — собственный пульт для Android TV: старый v1, новый v2 и Ugoos-протокол.</string>
+    <string name="about_text">Пассатижи — собственный пульт для Android TV: старый v1, новый v2 и Ugoos-протокол.</string>
     <string name="update_stub">Пока не реализовано</string>
 </resources>

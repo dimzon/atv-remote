@@ -157,14 +157,14 @@ public final class MainActivity extends ListActivity {
             if (saved != null) {
                 return IdentityStore.restore(Base64.decode(saved, Base64.DEFAULT));
             }
-            IdentityStore created = IdentityStore.generate("ATV Remote");
+            IdentityStore created = IdentityStore.generate(getString(R.string.app_name));
             prefs.edit().putString("identity",
                     Base64.encodeToString(created.serialize(), Base64.DEFAULT)).apply();
             return created;
         } catch (Exception e) {
             log.log("Identity error: " + e);
             try {
-                return IdentityStore.generate("ATV Remote");
+                return IdentityStore.generate(getString(R.string.app_name));
             } catch (Exception impossible) {
                 throw new IllegalStateException(impossible);
             }

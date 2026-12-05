@@ -3,6 +3,7 @@
 from pathlib import Path
 import importlib.util
 import sys
+import math
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("gen", ROOT / "artifacts/tv_remote_icons.py")
@@ -20,6 +21,45 @@ icons = {n: svg(n) for n in ("dpad_up", "dpad_down", "dpad_left", "dpad_right", 
 # микрофон «закрытый»: тот же mic + перечёркивание
 gen.ICONS["mic_off"] = list(gen.ICONS["mic"]) + [gen.s("M16.4 6.8 7.6 16.2", 1.8)]
 icons["mic_off"] = gen.ui_svg("mic_off").replace('stroke="#FFFFFF"', 'stroke="currentColor"').strip()
+
+def _dpad_svg():
+    """D-pad «как знак радиации»: 4 лепестка-стекла (заливка как у круглой кнопки микрофона)
+    с рамкой по всему контуру, включая внешнюю дугу. Один лепесток × поворот на 90°."""
+    gap = 10.0
+    border = 2.0
+    r1 = 65.0                 # внутренний радиус (центр 60 + кольцевой зазор 5)
+    r2 = 150.0 - border       # внешняя дуга с рамкой внутри круга
+    c = gap / 2 * math.sqrt(2)
+    ix = (c + math.sqrt(2 * r1 * r1 - c * c)) / 2
+    iy = c - ix
+    ox = (c + math.sqrt(2 * r2 * r2 - c * c)) / 2
+    oy = c - ox
+    piece = ('M %.1f %.1f L %.1f %.1f A %.1f %.1f 0 0 1 %.1f %.1f '
+             'L %.1f %.1f A %.1f %.1f 0 0 0 %.1f %.1f Z'
+             % (150 + ix, 150 + iy, 150 + ox, 150 + oy, r2, r2, 150 + ox, 150 - oy,
+                150 + ix, 150 - iy, r1, r1, 150 + ix, 150 + iy))
+    parts = ['<svg viewBox="0 0 300 300" width="300" height="300">']
+    parts.append('<defs>')
+    parts.append('<g id="dpadPiece"><path d="%s" fill="rgba(255,255,255,0.05)" '
+                 'stroke="rgba(255,255,255,0.5)" stroke-width="1" '
+                 'stroke-linejoin="round"/></g>' % piece)
+    parts.append('</defs>')
+    for angle in (0, 90, 180, 270):
+        parts.append('<use href="#dpadPiece" transform="rotate(%d 150 150)"/>' % angle)
+    parts.append('<path d="M251.5 139.0 L262.5 150.0 M251.5 161.0 L262.5 150.0" '
+                 'stroke="#fff" stroke-width="4" fill="none"/>')
+    parts.append('<path d="M139.0 251.5 L150.0 262.5 M161.0 251.5 L150.0 262.5" '
+                 'stroke="#fff" stroke-width="4" fill="none"/>')
+    parts.append('<path d="M48.5 139.0 L37.5 150.0 M48.5 161.0 L37.5 150.0" '
+                 'stroke="#fff" stroke-width="4" fill="none"/>')
+    parts.append('<path d="M139.0 48.5 L150.0 37.5 M161.0 48.5 L150.0 37.5" '
+                 'stroke="#fff" stroke-width="4" fill="none"/>')
+    parts.append('<circle cx="150.0" cy="150.0" r="60.0" fill="#2A3842"/>')
+    parts.append('<circle cx="150.0" cy="150.0" r="56.0" fill="#8FA2AC" '
+                 'stroke="rgba(255,255,255,0.5)" stroke-width="2"/>')
+    parts.append('</svg>')
+    return ''.join(parts)
+
 icons["play_pause"] = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
                        'fill="none" stroke="currentColor" stroke-width="1.8" '
                        'stroke-linecap="round" stroke-linejoin="round">'
@@ -31,7 +71,7 @@ TEMPLATE = r'''<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ATV Remote — макет пульта</title>
+<title>Пассатижи — макет пульта</title>
 <style>
   :root { color-scheme: dark; --screen:#212121; --chip:#4a4a4a; --ink:#e8eaf2; --muted:#b0bec5; --accent:#03a9f4; }
   * { box-sizing:border-box; }
@@ -176,7 +216,7 @@ TEMPLATE = r'''<!DOCTYPE html>
 </style>
 </head>
 <body>
-  <h1>ATV Remote — макет пульта</h1>
+  <h1>Пассатижи — макет пульта</h1>
   <p class="hint">Как приложение выглядит на редроиде 5556 в портретной ориентации</p>
   <div class="toolbar">
     <button id="stateBtn" onclick="toggleState()">Состояние: Подключено</button>
@@ -196,7 +236,7 @@ TEMPLATE = r'''<!DOCTYPE html>
       <div class="tab" onclick="tab('media',this)">МЕДИА</div>
     </div>
     <div class="content">
-      <div class="panel active" id="dpad"><svg viewBox="0 0 300 300" width="300" height="300"><circle cx="150.0" cy="150.0" r="150.0" fill="#37474f"/><path d="M150.0 150.0 L256.1 43.9 A150.0 150.0 0 0 1 256.1 256.1 Z" fill="#546e7a"/><path d="M150.0 150.0 L256.1 256.1 A150.0 150.0 0 0 1 43.9 256.1 Z" fill="#546e7a"/><path d="M150.0 150.0 L43.9 256.1 A150.0 150.0 0 0 1 43.9 43.9 Z" fill="#546e7a"/><path d="M150.0 150.0 L43.9 43.9 A150.0 150.0 0 0 1 256.1 43.9 Z" fill="#546e7a"/><line x1="150.0" y1="150.0" x2="256.1" y2="43.9" stroke="#37474f" stroke-width="3"/><line x1="150.0" y1="150.0" x2="256.1" y2="256.1" stroke="#37474f" stroke-width="3"/><line x1="150.0" y1="150.0" x2="43.9" y2="256.1" stroke="#37474f" stroke-width="3"/><line x1="150.0" y1="150.0" x2="43.9" y2="43.9" stroke="#37474f" stroke-width="3"/><path d="M251.5 139.0 L262.5 150.0 M251.5 161.0 L262.5 150.0" stroke="#fff" stroke-width="4" fill="none"/><path d="M139.0 251.5 L150.0 262.5 M161.0 251.5 L150.0 262.5" stroke="#fff" stroke-width="4" fill="none"/><path d="M48.5 139.0 L37.5 150.0 M48.5 161.0 L37.5 150.0" stroke="#fff" stroke-width="4" fill="none"/><path d="M139.0 48.5 L150.0 37.5 M161.0 48.5 L150.0 37.5" stroke="#fff" stroke-width="4" fill="none"/><circle cx="150.0" cy="150.0" r="60.0" fill="#37474f"/><circle cx="150.0" cy="150.0" r="56.0" fill="#90a4ae"/></svg></div>
+      <div class="panel active" id="dpad">__DPAD_SVG__</div>
       <div class="panel" id="trackpad"><div class="trackpad"></div></div>
       <div class="panel" id="media"><div class="media-wrap">
         <div class="capsule">
@@ -285,7 +325,7 @@ TEMPLATE = r'''<!DOCTYPE html>
   <!-- Гамбургер-меню в стиле оригинала: Подключение / О программе / Лицензия. -->
   <div class="drawer-scrim" id="drawerScrim" onclick="closeDrawer()"></div>
   <div class="drawer" id="drawer">
-    <h3>ATV Remote</h3>
+    <h3>Пассатижи</h3>
     <div class="item" id="navConnections" onclick="goConnections()">Подключение</div>
     <div class="item" onclick="showInfo('about')">О программе</div>
     <div class="item" onclick="showInfo('license')">Лицензия</div>
@@ -395,7 +435,7 @@ TEMPLATE = r'''<!DOCTYPE html>
     const about = kind === 'about';
     document.getElementById('infoTitle').textContent = about ? 'О программе' : 'Лицензия';
     document.getElementById('infoText').innerHTML = about
-      ? 'ATV Remote — собственный пульт для Android TV: старый v1, новый v2 и Ugoos-протокол.<br>Версия 0.1 · GPL-3.0'
+      ? 'Пассатижи — собственный пульт для Android TV: старый v1, новый v2 и Ugoos-протокол.<br>Версия 0.1 · GPL-3.0'
       : 'GNU General Public License v3.0. Полный текст — в файле LICENSE репозитория.';
     document.getElementById('infoExtra').style.display = about ? 'flex' : 'none';
     document.getElementById('infoDlg').classList.add('show');
@@ -428,12 +468,13 @@ TEMPLATE = r'''<!DOCTYPE html>
 for key, value in icons.items():
     TEMPLATE = TEMPLATE.replace("__ICON_" + key.upper() + "__", value)
 assert "__ICON_" not in TEMPLATE, "не все плейсхолдеры заменены"
+TEMPLATE = TEMPLATE.replace("__DPAD_SVG__", _dpad_svg())
 
 # Стеклянный D-pad: полупрозрачные заливки, чтобы сквозь него просвечивал градиент экрана.
 # (SVG не умеет backdrop-filter — прозрачность даёт «стекло» по краям градиента.)
 TEMPLATE = TEMPLATE.replace('fill="#37474f"', 'fill="rgba(30,42,52,0.62)"')
 TEMPLATE = TEMPLATE.replace('fill="#546e7a"', 'fill="rgba(84,110,122,0.45)"')
-TEMPLATE = TEMPLATE.replace('fill="#90a4ae"', 'fill="rgba(144,164,174,0.55)"')
+TEMPLATE = TEMPLATE.replace('fill="#90a4ae"', 'fill="rgba(144,164,174,0.55)" stroke="rgba(255,255,255,0.5)" stroke-width="2"')
 TEMPLATE = TEMPLATE.replace('stroke="#37474f"', 'stroke="rgba(30,42,52,0.65)"')
 out = ROOT / "artifacts/remote-mockup.html"
 out.write_text(TEMPLATE, encoding="utf-8", newline="\n")

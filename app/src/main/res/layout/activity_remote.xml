@@ -47,7 +47,8 @@
         </LinearLayout>
 
         <FrameLayout android:id="@+id/content" android:layout_width="match_parent"
-            android:layout_height="0dp" android:layout_weight="1" android:paddingTop="10dp">
+            android:layout_height="0dp" android:layout_weight="1"
+            android:paddingTop="10dp" android:paddingBottom="12dp">
 
             <!-- Резерв сверху под тройку кружков (8dp + 80dp + 12dp), чтобы ничего не налезало. -->
             <dev.atvremote.DpadView android:id="@+id/dpad"

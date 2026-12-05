@@ -6,6 +6,7 @@ package dev.atvremote;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
@@ -39,6 +40,11 @@ public final class DpadView extends View {
     private final Paint centerPaint = paint(0xFF90A4AE);
     private final Paint centerHitPaint = paint(0xFFCFD8DC);
     private final Paint chevronPaint;
+    /** Светлая рамка каждого сектора — как обводка у стеклянных кнопок. */
+    private final Paint borderPaint;
+    /** Лепесток-стекло: заливка как у круглой кнопки микрофона. */
+    private final Paint petalPaint = paint(0x0DFFFFFF);
+    private final Paint petalHitPaint = paint(0x29FFFFFF);
 
     private final float chevronLength;
     private final float maxDiameter;
@@ -57,6 +63,8 @@ public final class DpadView extends View {
         density = context.getResources().getDisplayMetrics().density;
         cutoutPaint = paint(0xFF37474F, 4f * density);
         chevronPaint = paint(0xFFFFFFFF, 6f * density);
+        borderPaint = paint(0x80FFFFFF, 1f * density);
+        borderPaint.setStyle(Paint.Style.STROKE);
         // Круглые стыки: две линии шеврона сходятся в одной точке без «дырки» на острие.
         chevronPaint.setStrokeCap(Paint.Cap.ROUND);
         chevronPaint.setStrokeJoin(Paint.Join.ROUND);
@@ -107,31 +115,50 @@ public final class DpadView extends View {
         float arm = outer * 3f / 4f;
         RectF rect = new RectF(0f, 0f, width, height);
 
-        canvas.drawCircle(cx, cy, outer, backgroundPaint);
-        // right (-45..45), bottom (45..135), left (135..225), top (225..315)
-        drawSector(canvas, rect, -45f, BUTTON_RIGHT);
+        float centerRadius = outer / 2.4f;
+
+        // «Как знак радиации»: один лепесток-стекло, размноженный поворотом на 90°.
+        // Кольцевой зазор вокруг центра, параллельные зазоры между лепестками,
+        // рамка по всему контуру (включая внешнюю дугу).
+        float gap = 8f * density;
+        float r1 = centerRadius + gap / 2f;
+        float r2 = outer - borderPaint.getStrokeWidth();
+        float c = gap / 2f * 1.41421356f;
+        float ix = (c + (float) Math.sqrt(2f * r1 * r1 - c * c)) / 2f;
+        float iy = c - ix;
+        float ox = (c + (float) Math.sqrt(2f * r2 * r2 - c * c)) / 2f;
+        float oy = c - ox;
+        Path piece = new Path();
+        piece.moveTo(ix, iy);
+        piece.lineTo(ox, oy);
+        RectF outerArc = new RectF(-r2, -r2, r2, r2);
+        float outerStart = (float) Math.toDegrees(Math.atan2(oy, ox));
+        piece.arcTo(outerArc, outerStart, -2f * outerStart, false);
+        piece.lineTo(ix, -iy);
+        RectF innerArc = new RectF(-r1, -r1, r1, r1);
+        float innerStart = (float) Math.toDegrees(Math.atan2(-iy, ix));
+        piece.arcTo(innerArc, innerStart, -2f * innerStart, false);
+        piece.close();
+
+        int[] order = {BUTTON_RIGHT, BUTTON_DOWN, BUTTON_LEFT, BUTTON_UP};
+        for (int i = 0; i < 4; i++) {
+            canvas.save();
+            canvas.rotate(90f * i, cx, cy);
+            canvas.translate(cx, cy);
+            canvas.drawPath(piece, currentButton == order[i] ? petalHitPaint : petalPaint);
+            canvas.drawPath(piece, borderPaint);
+            canvas.restore();
+        }
+
         chevronRight(canvas, cx, cy, arm);
-        drawSector(canvas, rect, 45f, BUTTON_DOWN);
         chevronDown(canvas, cx, cy, arm);
-        drawSector(canvas, rect, 135f, BUTTON_LEFT);
         chevronLeft(canvas, cx, cy, arm);
-        drawSector(canvas, rect, 225f, BUTTON_UP);
         chevronUp(canvas, cx, cy, arm);
 
-        // разделители секторов — строго внутри круга
-        float d = outer / 1.4142f;
-        canvas.drawLine(cx - d, cy - d, cx + d, cy + d, cutoutPaint);
-        canvas.drawLine(cx + d, cy - d, cx - d, cy + d, cutoutPaint);
-
-        float centerRadius = outer / 2.4f;
         canvas.drawCircle(cx, cy, centerRadius, backgroundPaint);
         canvas.drawCircle(cx, cy, centerRadius - cutoutPaint.getStrokeWidth(),
                 currentButton == BUTTON_CENTER ? centerHitPaint : centerPaint);
-    }
-
-    private void drawSector(Canvas canvas, RectF rect, float startAngle, int button) {
-        canvas.drawArc(rect, startAngle, 90f, true,
-                currentButton == button ? buttonHitPaint : buttonPaint);
+        canvas.drawCircle(cx, cy, centerRadius - cutoutPaint.getStrokeWidth(), borderPaint);
     }
 
     private void chevronRight(Canvas c, float cx, float cy, float arm) {
