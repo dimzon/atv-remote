@@ -32,6 +32,7 @@ import dev.atvremote.core.IdentityStore;
 import dev.atvremote.core.ProtocolLog;
 import java.net.InetAddress;
 import java.net.Socket;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -45,7 +46,9 @@ public final class MainActivity extends ListActivity {
     private ArrayAdapter<Device> adapter;
     private List<Device> devices = new ArrayList<>();
     private NsdManager nsdManager;
-    private NsdManager.DiscoveryListener discovery;
+    private final List<NsdManager.DiscoveryListener> discoveries = new ArrayList<>();
+    private final ArrayDeque<NsdServiceInfo> resolveQueue = new ArrayDeque<>();
+    private boolean resolving;
     private final ExecutorService workers = Executors.newFixedThreadPool(32);
     private final Handler ui = new Handler(Looper.getMainLooper());
     private String networkHash;
@@ -154,7 +157,7 @@ public final class MainActivity extends ListActivity {
                 found.fingerprint = result.fingerprint;
                 found.networkHash = networkHash;
                 found.paired = result.paired;
-                found.protocol = "v1";
+                found.protocol = result.protocol;
                 found.source = source;
                 found.lastSeen = System.currentTimeMillis();
                 repository.upsert(found);
@@ -182,7 +185,7 @@ public final class MainActivity extends ListActivity {
                         other.fingerprint = result.fingerprint;
                         other.networkHash = networkHash;
                         other.paired = result.paired;
-                        other.protocol = "v1";
+                        other.protocol = result.protocol;
                         other.source = "probe";
                         other.lastSeen = System.currentTimeMillis();
                         repository.upsert(other);
@@ -258,14 +261,16 @@ public final class MainActivity extends ListActivity {
                     }
                     dialog.dismiss();
                     if (!result.paired) {
-                        open(new Device(n.isEmpty() ? h : n, h, number)); // сопряжение в пульте
+                        Device candidate = new Device(n.isEmpty() ? h : n, h, number);
+                        candidate.protocol = result.protocol;
+                        open(candidate); // сопряжение в пульте
                         return;
                     }
                     Device found = new Device(n.isEmpty() ? h : n, h, number);
                     found.fingerprint = result.fingerprint;
                     found.networkHash = networkHash;
                     found.paired = true;
-                    found.protocol = "v1";
+                    found.protocol = result.protocol;
                     found.source = "manual";
                     found.lastSeen = System.currentTimeMillis();
                     repository.upsert(found);
@@ -358,29 +363,68 @@ public final class MainActivity extends ListActivity {
         if (nsdManager == null) {
             return;
         }
-        discovery = new NsdManager.DiscoveryListener() {
+        // Старый (v1) и новый (v2) протоколы анонсируются разными service type.
+        discover("_androidtvremote._tcp");
+        discover("_androidtvremote2._tcp");
+    }
+
+    /** NSD разрешает один resolve одновременно — найденные сервисы встают в очередь. */
+    private void enqueueResolve(NsdServiceInfo info) {
+        synchronized (resolveQueue) {
+            resolveQueue.addLast(info);
+        }
+        drainResolveQueue();
+    }
+
+    private void drainResolveQueue() {
+        NsdServiceInfo info;
+        synchronized (resolveQueue) {
+            if (resolving || (info = resolveQueue.pollFirst()) == null) {
+                return;
+            }
+            resolving = true;
+        }
+        nsdManager.resolveService(info, new NsdManager.ResolveListener() {
+            @Override
+            public void onServiceResolved(NsdServiceInfo resolved) {
+                done(resolved);
+            }
+
+            @Override
+            public void onResolveFailed(NsdServiceInfo failed, int errorCode) {
+                log.log("mdns resolve failed: " + failed.getServiceName() + " code=" + errorCode);
+                done(null);
+            }
+
+            private void done(NsdServiceInfo resolved) {
+                if (resolved != null) {
+                    InetAddress address = resolved.getHost();
+                    log.log("mdns resolved " + resolved.getServiceName() + " -> "
+                            + (address == null ? "no address" : address.getHostAddress())
+                            + ":" + resolved.getPort());
+                    if (address != null) {
+                        // getHostAddress() сохраняет зону IPv6 link-local — она нужна для подключения.
+                        acceptFound(address.getHostAddress(), resolved.getPort(),
+                                resolved.getServiceName(), "mdns");
+                    }
+                }
+                synchronized (resolveQueue) {
+                    resolving = false;
+                }
+                drainResolveQueue();
+            }
+        });
+    }
+
+    private void discover(String serviceType) {
+        NsdManager.DiscoveryListener listener = new NsdManager.DiscoveryListener() {
             @Override
             public void onDiscoveryStarted(String serviceType) {
             }
 
             @Override
             public void onServiceFound(NsdServiceInfo info) {
-                nsdManager.resolveService(info, new NsdManager.ResolveListener() {
-                    @Override
-                    public void onServiceResolved(NsdServiceInfo resolved) {
-                        InetAddress address = resolved.getHost();
-                        if (address == null) {
-                            return;
-                        }
-                        // getHostAddress() сохраняет зону IPv6 link-local — она нужна для подключения.
-                        acceptFound(address.getHostAddress(), resolved.getPort(),
-                                resolved.getServiceName(), "mdns");
-                    }
-
-                    @Override
-                    public void onResolveFailed(NsdServiceInfo info, int errorCode) {
-                    }
-                });
+                enqueueResolve(info);
             }
 
             @Override
@@ -399,18 +443,21 @@ public final class MainActivity extends ListActivity {
             public void onStopDiscoveryFailed(String serviceType, int errorCode) {
             }
         };
+        discoveries.add(listener);
         try {
-            nsdManager.discoverServices("_androidtvremote._tcp", NsdManager.PROTOCOL_DNS_SD, discovery);
+            nsdManager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener);
         } catch (Exception ignored) {
         }
     }
 
     @Override
     protected void onDestroy() {
-        if (nsdManager != null && discovery != null) {
-            try {
-                nsdManager.stopServiceDiscovery(discovery);
-            } catch (Exception ignored) {
+        if (nsdManager != null) {
+            for (NsdManager.DiscoveryListener listener : discoveries) {
+                try {
+                    nsdManager.stopServiceDiscovery(listener);
+                } catch (Exception ignored) {
+                }
             }
         }
         workers.shutdownNow();

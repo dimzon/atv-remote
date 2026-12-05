@@ -1,0 +1,502 @@
+/*
+ * ATV Remote — собственный пульт для ТВ-боксов Android TV.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package dev.atvremote.core;
+
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.EOFException;
+import java.net.InetAddress;
+import java.security.cert.X509Certificate;
+import javax.net.ssl.SSLSocket;
+
+/**
+ * Второй протокол Android TV Remote (protobuf). Формат восстановлен из декомпила официального
+ * TV Remote Service 7.00 (analysis/v2/official_service_v7, вне git) и проверен живым боксом
+ * 192.168.1.21: сопряжение (SecretAck), рукопожатие configure→ready→set_active, KEY_INJECT.
+ * Подробности кадра и полей — docs/protocol-v2.md.
+ *
+ * <p>Оба порта — TLS; кадр = varint-длина + protobuf-сообщение. Направления РАЗНЫЕ:
+ * клиент шлёт bzm (configure 1, set_active 2, ping 8, pong 9, key 10), ТВ отвечает cam
+ * (configure 1, ready 2, error 3, ping 8, pong 9, app-уведомления 20/50).
+ */
+public final class RemoteTvV2 extends RemoteTV {
+    // Сообщения клиента → ТВ (bzm): configure 1, set_active 2, ping 8, pong 9, key 10.
+    private static final int C_CONFIGURE = 1;
+    private static final int C_SET_ACTIVE = 2;
+    private static final int C_PING = 8;
+    private static final int C_PONG = 9;
+    private static final int C_KEY = 10;
+    // Сообщения ТВ → клиенту (cam): configure 1, ready 2, error 3, ping 8, pong 9.
+    private static final int S_CONFIGURE = 1;
+    private static final int S_READY = 2;
+    private static final int S_ERROR = 3;
+    private static final int S_PING = 8;
+
+    // Биты возможностей (bzn): PING_CONTROL=1, KEYBOARD=2, IME=4, VOICE=8, POWER=32, VOLUME=64…
+    private static final int CAP_PING = 1;
+    private static final int CAP_KEYBOARD = 2;
+    private static final int CAP_IME = 4;
+    private static final int CAP_VOLUME = 64;
+
+    // direction из key-сообщения (по наблюдению за zank.remote):
+    private static final int DIRECTION_START_LONG = 1;
+    private static final int DIRECTION_END_LONG = 2;
+
+    private volatile boolean setSent;
+
+    private final String host;
+    private final int port;
+    private final String deviceKey;
+    private final String clientName;
+    private final IdentityStore identity;
+    private final ProtocolLog log;
+
+    private volatile SSLSocket socket;
+    private volatile DataOutputStream out;
+    private volatile boolean running;
+
+    public RemoteTvV2(String host, int port, String clientName, IdentityStore identity,
+                      ProtocolLog log, Listener listener) {
+        super(log, listener);
+        this.host = host;
+        this.port = port;
+        this.deviceKey = host + ":" + port;
+        this.clientName = clientName;
+        this.identity = identity;
+        this.log = log;
+    }
+
+    @Override
+    protected void openLink() {
+        closeLink();
+        InetAddress address;
+        try {
+            address = InetAddress.getByName(host);
+        } catch (Exception e) {
+            linkLost(e.getMessage());
+            return;
+        }
+        final SSLSocket[] me = new SSLSocket[1];
+        try {
+            // В v2 сервер не требует проверенного сертификата ТВ на этом этапе
+            // (observed: trust-all у клиента), инициатива доверия — в сопряжении.
+            SSLSocket created = LegacyTls.connect(address, port, identity, true,
+                    deviceKey, 15000, log);
+            created.setSoTimeout(0);
+            socket = created;
+            me[0] = created;
+            out = new DataOutputStream(created.getOutputStream());
+            running = true;
+            setSent = false;
+            Thread reader = new Thread(() -> readLoop(created, me), "atv-remote-v2");
+            reader.setDaemon(true);
+            reader.start();
+            // Шаг 1: configure = {1: маска возможностей, 2: информация о клиенте}.
+            // set_active шлём только после «ready» ТВ (cam поле 2).
+            send(C_CONFIGURE, configureMessage().toByteArray());
+        } catch (Exception e) {
+            linkLost(e.getMessage());
+        }
+    }
+
+    private void readLoop(SSLSocket created, SSLSocket[] me) {
+        try {
+            DataInputStream in = new DataInputStream(created.getInputStream());
+            while (running) {
+                int length = readLength(in);
+                byte[] payload = new byte[length];
+                in.readFully(payload);
+                StringBuilder hex = new StringBuilder();
+                for (byte b : payload) {
+                    if (hex.length() >= 160) {
+                        hex.append("…");
+                        break;
+                    }
+                    hex.append(String.format("%02x", b & 0xFF));
+                }
+                log.log("RX v2 " + length + "B: " + hex);
+                whenCurrent(me, () -> handle(new Proto.Reader(payload)));
+            }
+        } catch (EOFException e) {
+            whenCurrent(me, () -> linkLost("connection lost"));
+        } catch (Exception e) {
+            whenCurrent(me, () -> linkLost(e.getMessage()));
+        }
+    }
+
+    /** Оба порта (6466/6467) используют protobuf-delimited кадр: длина — varint. */
+    private static int readLength(DataInputStream in) throws Exception {
+        int result = 0;
+        int shift = 0;
+        while (true) {
+            int b = in.readUnsignedByte();
+            result |= (b & 0x7F) << shift;
+            if ((b & 0x80) == 0) {
+                return result;
+            }
+            shift += 7;
+        }
+    }
+
+    /** configure клиента: маска возможностей + bzi (модель/ОС/приложение). */
+    private Proto.Writer configureMessage() {
+        int mask = CAP_PING | CAP_KEYBOARD | CAP_IME | CAP_VOLUME;
+        return new Proto.Writer().message(C_CONFIGURE, new Proto.Writer()
+                .varint(1, mask)
+                .message(2, new Proto.Writer()
+                        .text(1, "desktop")
+                        .text(2, "atvremote")
+                        .varint(3, 2)                       // OS_ANDROID
+                        .text(4, System.getProperty("os.version", ""))
+                        .text(5, clientName)
+                        .text(6, "1.0")));
+    }
+
+    private void handle(Proto.Reader message) {
+        while (message.hasNext()) {
+            int field = message.nextField();
+            if (field == S_READY) {
+                // ТВ разобрал configure и поднял все фичи (cal — пустое сообщение).
+                if (setSent) {
+                    continue;
+                }
+                setSent = true;
+                int mask = CAP_PING | CAP_KEYBOARD | CAP_IME | CAP_VOLUME;
+                send(C_SET_ACTIVE, new Proto.Writer()
+                        .message(C_SET_ACTIVE, new Proto.Writer().varint(1, mask)).toByteArray());
+                ready();
+            } else if (field == S_PING) {
+                Proto.Reader ping = message.readMessage();
+                long value = 25;
+                if (ping.hasNext()) {
+                    ping.nextField();
+                    if (ping.hasNext()) {
+                        value = ping.readVarint();
+                    }
+                }
+                send(C_PONG, new Proto.Writer().varint(1, value).toByteArray());
+            } else if (field == S_CONFIGURE) {
+                Proto.Reader cak = message.readMessage();
+                log.log("v2: TV capabilities=" + readFirstVarint(cak));
+            } else if (field == S_ERROR) {
+                // caj = {c: код (перечисление с нуля), d: исходное сообщение}.
+                Proto.Reader caj = message.readMessage();
+                int code = -1;
+                while (caj.hasNext()) {
+                    int f = caj.nextField();
+                    if (f == 1) {
+                        code = (int) caj.readVarint() + 1;
+                    } else {
+                        caj.skipValue();
+                    }
+                }
+                log.log("v2 error #" + code + " (" + errorName(code) + ")");
+            } else if (field == C_PONG || field == C_KEY) {
+                message.skipValue();
+            } else {
+                // Неизвестные поля пропускаем по wire type — не рвём разбор остальных полей.
+                log.log("v2: field " + field + " (wire " + message.wireType() + ") skipped");
+                message.skipValue();
+            }
+        }
+    }
+
+    private static long readFirstVarint(Proto.Reader in) {
+        while (in.hasNext()) {
+            int field = in.nextField();
+            if (field == 1) {
+                return in.readVarint();
+            }
+            in.skipValue();
+        }
+        return -1;
+    }
+
+    private static String errorName(int code) {
+        switch (code) {
+            case 2: return "ALREADY_CONFIGURED";
+            case 3: return "NOT_READY";
+            case 4: return "FEATURE_NOT_AVAILABLE";
+            case 5: return "FEATURE_NOT_REQUESTED";
+            case 6: return "UNKNOWN_CLIENT_MESSAGE";
+            case 7: return "GENERIC_FAILURE";
+            case 8: return "INVALID_ARGUMENT";
+            default: return code < 0 ? "UNSPECIFIED" : "?" + code;
+        }
+    }
+
+    private void whenCurrent(SSLSocket[] me, Runnable event) {
+        onThread(() -> {
+            if (me[0] == socket) {
+                event.run();
+            }
+        });
+    }
+
+    private void send(int field, byte[] payload) {
+        DataOutputStream stream = out;
+        if (stream == null || socket == null) {
+            return;
+        }
+        synchronized (stream) {
+            try {
+                // Кадр = varint-длина + payload (protobuf delimited).
+                long rest = payload.length;
+                while ((rest & ~0x7FL) != 0) {
+                    stream.write((int) ((rest & 0x7F) | 0x80));
+                    rest >>>= 7;
+                }
+                stream.write((int) rest);
+                stream.write(payload);
+                stream.flush();
+                log.log("TX v2 field=" + field + " bytes=" + payload.length);
+            } catch (Exception e) {
+                log.log("v2 send failed: " + e);
+                closeLink();
+            }
+        }
+    }
+
+    @Override
+    protected void closeLink() {
+        running = false;
+        SSLSocket old = socket;
+        socket = null;
+        out = null;
+        if (old != null) {
+            try {
+                old.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /**
+     * Код на экране ТВ — 6 hex-символов [alpha[0]][nonce[0]][nonce[1]]:
+     * nonce — hex-декод последних 4 символов (буквы A–F легитимны, «не цифры» вырезать нельзя).
+     */
+    static byte[] nonceFromCode(String code) {
+        String hex = code.replaceAll("[^0-9A-Fa-f]", "");
+        if (hex.length() < 4) {
+            throw new IllegalStateException("pairing code too short: " + code);
+        }
+        String tail = hex.substring(hex.length() - 4);
+        byte[] nonce = new byte[2];
+        nonce[0] = (byte) Integer.parseInt(tail.substring(0, 2), 16);
+        nonce[1] = (byte) Integer.parseInt(tail.substring(2, 4), 16);
+        return nonce;
+    }
+
+    /** alpha = SHA256(client mod|exp|server mod|exp|nonce). */
+    private static byte[] deriveAlpha(X509Certificate clientCert, X509Certificate serverCert, String pin)
+            throws Exception {
+        java.security.interfaces.RSAPublicKey client =
+                (java.security.interfaces.RSAPublicKey) clientCert.getPublicKey();
+        java.security.interfaces.RSAPublicKey server =
+                (java.security.interfaces.RSAPublicKey) serverCert.getPublicKey();
+        byte[] nonce = nonceFromCode(pin);
+        java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");
+        sha.update(minimal(client.getModulus().toByteArray()));
+        sha.update(minimal(client.getPublicExponent().toByteArray()));
+        sha.update(minimal(server.getModulus().toByteArray()));
+        sha.update(minimal(server.getPublicExponent().toByteArray()));
+        sha.update(nonce);
+        return sha.digest();
+    }
+
+    private static byte[] minimal(byte[] value) {
+        int i = 0;
+        while (i < value.length - 1 && value[i] == 0) {
+            i++;
+        }
+        return java.util.Arrays.copyOfRange(value, i, value.length);
+    }
+
+    @Override
+    protected void runPairing(PinSupplier code) throws Exception {
+        InetAddress address = InetAddress.getByName(host);
+        SSLSocket pairingSocket = LegacyTls.connect(address, port + 1, identity, true,
+                deviceKey + "-pair", 15000, log);
+        pairingSocket.setSoTimeout(5000);
+        try {
+            DataOutputStream pairOut = new DataOutputStream(pairingSocket.getOutputStream());
+            DataInputStream pairIn = new DataInputStream(pairingSocket.getInputStream());
+            // Все сообщения сопряжения несут version=2 и status=OK(200) в поле 2.
+            Proto.Writer request = pairPrefix()
+                    .message(10, new Proto.Writer()
+                            .text(1, clientName).text(2, clientName));
+            sendPair(pairOut, pairIn, request.toByteArray(), log);
+
+            // option: encoding {type=HEXADECIMAL(3), symbol_length=6}, role=INPUT(1)
+            Proto.Writer option = pairPrefix().message(20, new Proto.Writer()
+                    .message(1, new Proto.Writer().varint(1, 3).varint(2, 6))
+                    .varint(3, 1));
+            sendPair(pairOut, pairIn, option.toByteArray(), log);
+
+            Proto.Writer configuration = pairPrefix().message(30, new Proto.Writer()
+                    .message(1, new Proto.Writer().varint(1, 3).varint(2, 6))
+                    .varint(2, 1));
+            sendPair(pairOut, pairIn, configuration.toByteArray(), log);
+
+            String pin = code.get();
+            if (pin == null) {
+                throw new IllegalStateException("pairing cancelled");
+            }
+            X509Certificate[] chain = (X509Certificate[]) pairingSocket.getSession().getPeerCertificates();
+            if (chain == null || chain.length == 0) {
+                throw new IllegalStateException("TV certificate not received");
+            }
+            byte[] alpha = deriveAlpha(identity.certificate(), chain[0], pin);
+            StringBuilder ah = new StringBuilder();
+            for (int i = 0; i < Math.min(8, alpha.length); i++) {
+                ah.append(String.format("%02x", alpha[i] & 0xFF));
+            }
+            log.log("v2 alpha(" + pin + "): " + ah + "... len=" + alpha.length);
+            // Самопроверка: ТВ показывает hex(alpha[0]) как первые два символа кода.
+            try {
+                int expected = Integer.parseInt(pin.trim().substring(0, 2), 16);
+                if ((alpha[0] & 0xFF) != expected) {
+                    log.log("v2 WARNING: alpha[0]=" + String.format("%02x", alpha[0] & 0xFF)
+                            + " != code prefix " + pin.trim().substring(0, 2));
+                }
+            } catch (Exception ignored) {
+                // некрасивый PIN — проверка неприменима
+            }
+            // secret — вложенное сообщение с raw 32 байтами alpha (не hex, не gamma).
+            Proto.Writer secret = pairPrefix().message(40, new Proto.Writer().bytes(1, alpha));
+            byte[] response = sendPair(pairOut, pairIn, secret.toByteArray(), log);
+            if (!pairStatusOk(response)) {
+                throw new IllegalStateException("TV rejected the pairing secret");
+            }
+            identity.rememberServer(deviceKey, chain[0]);
+            log.log("v2: pairing OK, TV certificate trusted");
+        } finally {
+            pairingSocket.close();
+        }
+    }
+
+    private static Proto.Writer pairPrefix() {
+        return new Proto.Writer().varint(1, 2).varint(2, 200);
+    }
+
+    /** Ответ ТВ сопряжения читаем по полям: version=2 (поле 1), status=200 (поле 2). */
+    private static boolean pairStatusOk(byte[] response) {
+        if (response == null) {
+            return false;
+        }
+        try {
+            Proto.Reader in = new Proto.Reader(response);
+            while (in.hasNext()) {
+                int field = in.nextField();
+                if (field == 2) {
+                    return in.readVarint() == 200;
+                }
+                in.skipValue();
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    /** Один кадр сопряжения: varint-длина + payload, ответ ТВ читаем и возвращаем. */
+    private static byte[] sendPair(DataOutputStream out, DataInputStream in, byte[] payload,
+                                   ProtocolLog log) throws Exception {
+        long rest = payload.length;
+        while ((rest & ~0x7FL) != 0) {
+            out.write((int) ((rest & 0x7F) | 0x80));
+            rest >>>= 7;
+        }
+        out.write((int) rest);
+        out.write(payload);
+        out.flush();
+        try {
+            int shift = 0;
+            int length = 0;
+            while (true) {
+                int b = in.readUnsignedByte();
+                length |= (b & 0x7F) << shift;
+                if ((b & 0x80) == 0) {
+                    break;
+                }
+                shift += 7;
+            }
+            byte[] response = new byte[length];
+            in.readFully(response);
+            StringBuilder hex = new StringBuilder();
+            for (byte b : response) {
+                hex.append(String.format("%02x", b & 0xFF));
+            }
+            log.log("v2 pairing response: " + hex);
+            return response;
+        } catch (java.net.SocketTimeoutException e) {
+            return null; // ТВ отвечает не на каждый шаг
+        }
+    }
+
+    @Override
+    protected void sendKey(int action, int keyCode) {
+        int direction;
+        if (action == ACTION_DOWN) {
+            direction = DIRECTION_START_LONG;
+        } else if (action == ACTION_UP) {
+            direction = DIRECTION_END_LONG;
+        } else {
+            return; // ACTION_MOVE в v2 не определён
+        }
+        send(C_KEY, new Proto.Writer().message(C_KEY, new Proto.Writer()
+                .varint(1, keyCode).varint(2, direction)).toByteArray());
+    }
+
+    @Override
+    protected void sendMotion(int action, int[] pointerIds, Touch... touches) {
+        log.log("v2: motion is not part of the protocol");
+    }
+
+    @Override
+    protected void sendCommitText(String text, int newCursorPosition) {
+        log.log("v2: commitText payload not decoded yet");
+    }
+
+    @Override
+    protected void sendSetComposingText(String text, int newCursorPosition) {
+        log.log("v2: setComposingText payload not decoded yet");
+    }
+
+    @Override
+    protected void sendEditorAction(int action) {
+        log.log("v2: editorAction payload not decoded yet");
+    }
+
+    @Override
+    protected void sendDeleteSurroundingText(int beforeLength, int afterLength) {
+        log.log("v2: deleteSurroundingText payload not decoded yet");
+    }
+
+    @Override
+    protected void sendFinishComposingText() {
+        log.log("v2: finishComposingText payload not decoded yet");
+    }
+
+    @Override
+    protected void requestVoice() {
+        log.log("v2: voice payload not decoded yet");
+    }
+
+    @Override
+    protected void sendVoiceOnLink(byte[] pcm) {
+        log.log("v2: voice payload not decoded yet");
+    }
+
+    @Override
+    protected void endVoice() {
+        log.log("v2: voice payload not decoded yet");
+    }
+
+    @Override
+    protected void linkActive(boolean active) {
+        // Семантика повторного set_active в v7 не выяснена — не шлём, чтобы не рвать сессию.
+        log.log("v2: linkActive(" + active + ") ignored");
+    }
+}

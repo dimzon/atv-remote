@@ -2,6 +2,10 @@
 /reference/
 /analysis/
 **/analysis/
+/scripts/
+/TOOLS.md
+/tools.json
+/AGENT-REVERSE-APK.md
 *.apk
 !gradle/wrapper/gradle-wrapper.jar
 

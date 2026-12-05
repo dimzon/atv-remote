@@ -6,6 +6,7 @@ package dev.atvremote;
 import dev.atvremote.core.IdentityStore;
 import dev.atvremote.core.LegacyTls;
 import dev.atvremote.core.PacketCodec;
+import dev.atvremote.core.Proto;
 import dev.atvremote.core.ProtocolLog;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -14,15 +15,19 @@ import java.security.cert.X509Certificate;
 import javax.net.ssl.SSLSocket;
 
 /**
- * Активная проверка адреса: «это ТВ старого протокола или нет». Не сопрягает — только
- * определяет устройство и сертификат. Работает и для IPv4, и для IPv6 (включая зону).
+ * Активная проверка адреса: «это ТВ и какого он протокола — v1 или v2». Не сопрягает —
+ * только определяет устройство, сертификат и протокол. Порты у протоколов одинаковые
+ * (6466/6467), TLS проходят оба, поэтому различаем по поведению:
+ * v2-ТВ сам присылает configure (cam поле 1) сразу после TLS на порту управления,
+ * v1 молчит и ждёт INTERACTIVE от клиента. Работает и для IPv4, и для IPv6 (включая зону).
  */
 public final class TvProber {
     public static final class Result {
         public boolean tv;
         public boolean paired;
-        public String fingerprint;
+        public String fingerprint = "";
         public String name;
+        public String protocol = "v1";
     }
 
     private TvProber() {
@@ -34,70 +39,265 @@ public final class TvProber {
         if (host == null) {
             return result;
         }
-        // Сначала порт управления: если наш identity уже сопряжён — handshake пройдёт.
-        if (tryPort(host, port, identity, fallbackName, log, result, false)) {
+        // Контрольный порт: v2 определяется «читаем первым», иначе пробуем v1-CONFIGURE.
+        if (tryControl(host, port, identity, fallbackName, log, result)) {
             return result;
         }
-        // Иначе пробуем порт сопряжения: там сервер принимает любые клиентские сертификаты,
-        // и одного успешного handshake достаточно, чтобы считать устройство ТВ.
+        // Контрольный порт не подтвердил ТВ (handshake fail у неспаренного, или не ТВ):
+        // порт сопряжения принимает любые клиентские сертификаты — там различаем протоколы
+        // ответом ТВ на v2 pairing_request (v1 ждёт Polo JSON и молчит).
         result = new Result();
-        if (tryPort(host, port + 1, identity, fallbackName, log, result, true)) {
+        if (tryPairing(host, port + 1, identity, fallbackName, log, result)) {
             result.tv = true;
         }
         result.paired = false;
         return result;
     }
 
-    private static boolean tryPort(String host, int port, IdentityStore identity, String name,
-                                   ProtocolLog log, Result result, boolean pairingPort) {
+    private static boolean tryControl(String host, int port, IdentityStore identity, String name,
+                                      ProtocolLog log, Result result) {
         SSLSocket socket = null;
         try {
             socket = LegacyTls.connect(InetAddress.getByName(host), port, identity, true,
                     host + ":" + port, 900, log);
-            socket.setSoTimeout(900);
-            X509Certificate[] chain = (X509Certificate[]) socket.getSession().getPeerCertificates();
-            if (chain == null || chain.length == 0) {
+            X509Certificate cert = leaf(socket);
+            if (cert == null) {
                 return false;
             }
-            X509Certificate cert = chain[0];
-            result.fingerprint = IdentityStore.fingerprint(cert);
-            result.paired = identity.isTrusted(cert);
-            result.name = name == null || name.isEmpty() ? cert.getSubjectX500Principal().getName() : name;
-
-            if (pairingPort) {
-                return true; // Polo говорит JSON-ом, бинарный CONFIGURE тут не нужен
+            fill(result, identity, cert, name);
+            // Первый байт различает поведение: тишина = v1 (ждёт INTERACTIVE), 0x01 = v1
+            // присылает пакет (VER/PING) сразу после TLS, иначе — varint-кадр v2.
+            java.io.PushbackInputStream pushed =
+                    new java.io.PushbackInputStream(socket.getInputStream(), 1);
+            DataInputStream in = new DataInputStream(pushed);
+            socket.setSoTimeout(700);
+            int first;
+            try {
+                first = in.readUnsignedByte();
+            } catch (java.net.SocketTimeoutException e) {
+                first = -1;
             }
-            DataOutputStream out = new DataOutputStream(socket.getOutputStream());
-            out.write(new PacketCodec().interactive(true));
-            out.write(new PacketCodec().configureVirtualRemote("ATV Remote"));
-            out.flush();
-            DataInputStream in = new DataInputStream(socket.getInputStream());
-            for (int i = 0; i < 8; i++) {
-                byte[] header = new byte[4];
-                in.readFully(header);
-                byte[] payload = new byte[PacketCodec.payloadLength(header)];
-                in.readFully(payload);
-                PacketCodec.Packet packet = PacketCodec.decode(join(header, payload));
-                if (packet.type == PacketCodec.MT_CONFIGURE_SUCCESS) {
+            if (first >= 0 && first != 0x01) {
+                pushed.unread(first);
+                byte[] frame = readFrame(in);
+                if (frame != null && firstFieldIsMessage(frame, 1)) {
                     result.tv = true;
+                    result.protocol = "v2";
+                    String model = v2DeviceModel(frame);
+                    if (model != null && (name == null || name.isEmpty())) {
+                        result.name = model;
+                    }
+                    log.log("probe " + host + ":" + port + " -> v2");
                     return true;
                 }
-                if (packet.type == PacketCodec.MT_CONFIGURE_FAILURE) {
-                    return false;
-                }
-                // PING / HIDEIME / DEVELOPER_STATUS — пропускаем, ждём CONFIGURE_SUCCESS
+                // Похоже на v2, но не разобралось — v1-логика требует чистого потока.
+                closeQuietly(socket);
+                socket = LegacyTls.connect(InetAddress.getByName(host), port, identity, true,
+                        host + ":" + port + "-v1", 900, log);
+                in = new DataInputStream(socket.getInputStream());
+            } else if (first == 0x01) {
+                pushed.unread(first); // пакет v1 вернём в поток — цикл v1 разберёт его сам
             }
+
+            // v1: INTERACTIVE + CONFIGURE, ждём CONFIGURE_SUCCESS (PING/VER и пр. пропускаем).
+            if (!v1Handshake(socket, in, result)) {
+                return false;
+            }
+            log.log("probe " + host + ":" + port + " -> v1");
+            return true;
         } catch (Exception e) {
             log.log("probe " + host + ":" + port + " failed: " + e);
         } finally {
-            if (socket != null) {
-                try {
-                    socket.close();
-                } catch (Exception ignored) {
-                }
+            closeQuietly(socket);
+        }
+        return false;
+    }
+
+    /** v1: INTERACTIVE + CONFIGURE, ждём CONFIGURE_SUCCESS. true = подтвердился v1. */
+    private static boolean v1Handshake(SSLSocket socket, DataInputStream in, Result result)
+            throws Exception {
+        socket.setSoTimeout(900);
+        DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+        out.write(new PacketCodec().interactive(true));
+        out.write(new PacketCodec().configureVirtualRemote(result.name));
+        out.flush();
+        for (int i = 0; i < 8; i++) {
+            byte[] header = new byte[4];
+            in.readFully(header);
+            byte[] payload = new byte[PacketCodec.payloadLength(header)];
+            in.readFully(payload);
+            PacketCodec.Packet packet = PacketCodec.decode(join(header, payload));
+            if (packet.type == PacketCodec.MT_CONFIGURE_SUCCESS) {
+                result.tv = true;
+                result.protocol = "v1";
+                return true;
+            }
+            if (packet.type == PacketCodec.MT_CONFIGURE_FAILURE) {
+                return false;
             }
         }
         return false;
+    }
+
+    private static boolean tryPairing(String host, int port, IdentityStore identity, String name,
+                                      ProtocolLog log, Result result) {
+        SSLSocket socket = null;
+        try {
+            socket = LegacyTls.connect(InetAddress.getByName(host), port, identity, true,
+                    host + ":" + port, 900, log);
+            X509Certificate cert = leaf(socket);
+            if (cert == null) {
+                return false;
+            }
+            fill(result, identity, cert, name);
+            // pairing_request одно только код на ТВ не показывает — диалог появляется позже
+            // (после option/configuration), сессия умирает при закрытии сокета.
+            boolean v2Confirmed = false;
+            try {
+                DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+                writeFrame(out, new Proto.Writer()
+                        .varint(1, 2).varint(2, 200)
+                        .message(10, new Proto.Writer()
+                                .text(1, "ATV Remote").text(2, "ATV Remote")).toByteArray());
+                socket.setSoTimeout(900);
+                byte[] response;
+                try {
+                    response = readFrame(new DataInputStream(socket.getInputStream()));
+                } catch (java.net.SocketTimeoutException e) {
+                    response = null;
+                }
+                // Ответ v2 — PairMessage: version=2 в поле 1 (v1 protobuf не шлёт вовсе).
+                v2Confirmed = response != null && isPairingMessageV2(response);
+            } catch (Exception e) {
+                // v1-сервер на чужой протокол рвёт соединение — но handshake прошёл: это ТВ.
+            }
+            result.protocol = v2Confirmed ? "v2" : "v1";
+            log.log("probe " + host + ":" + port + " -> " + result.protocol + " (unpaired)");
+            return true;
+        } catch (Exception e) {
+            log.log("probe " + host + ":" + port + " failed: " + e);
+        } finally {
+            closeQuietly(socket);
+        }
+        return false;
+    }
+
+    private static X509Certificate leaf(SSLSocket socket) {
+        try {
+            X509Certificate[] chain = (X509Certificate[]) socket.getSession().getPeerCertificates();
+            return chain == null || chain.length == 0 ? null : chain[0];
+        } catch (javax.net.ssl.SSLPeerUnverifiedException e) {
+            return null;
+        }
+    }
+
+    private static void fill(Result result, IdentityStore identity, X509Certificate cert, String name) {
+        result.fingerprint = IdentityStore.fingerprint(cert);
+        result.paired = identity.isTrusted(cert);
+        result.name = name == null || name.isEmpty()
+                ? cert.getSubjectX500Principal().getName() : name;
+    }
+
+    /** Кадр v2 = varint-длина + payload. Возвращает null при явном не-v2 (мусор/обрыв). */
+    private static byte[] readFrame(DataInputStream in) throws Exception {
+        int length = 0;
+        int shift = 0;
+        while (true) {
+            int b = in.readUnsignedByte();
+            length |= (b & 0x7F) << shift;
+            if ((b & 0x80) == 0) {
+                break;
+            }
+            shift += 7;
+            if (shift > 21) {
+                return null; // длина больше 2 МБ — не наш протокол
+            }
+        }
+        if (length <= 0 || length > 4096) {
+            return null;
+        }
+        byte[] payload = new byte[length];
+        in.readFully(payload);
+        return payload;
+    }
+
+    /** Первый тег сообщения — поле field, wire type 2 (length-delimited). */
+    private static boolean firstFieldIsMessage(byte[] frame, int field) {
+        try {
+            Proto.Reader in = new Proto.Reader(frame);
+            return in.hasNext() && in.nextField() == field && in.wireType() == 2;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** PairMessage v2: поле 1 (version) = 2. */
+    private static boolean isPairingMessageV2(byte[] frame) {
+        try {
+            Proto.Reader in = new Proto.Reader(frame);
+            boolean version2 = false;
+            while (in.hasNext()) {
+                int field = in.nextField();
+                if (field == 1 && in.wireType() == 0) {
+                    version2 = in.readVarint() == 2;
+                } else {
+                    in.skipValue();
+                }
+            }
+            return version2;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** cam поле 2 = bzi: 1 — модель устройства (используем как имя, если пользователь не задал). */
+    private static String v2DeviceModel(byte[] frame) {
+        try {
+            Proto.Reader message = new Proto.Reader(frame);
+            while (message.hasNext()) {
+                int field = message.nextField();
+                if (field == 1 && message.wireType() == 2) {
+                    Proto.Reader cak = message.readMessage();
+                    while (cak.hasNext()) {
+                        int f = cak.nextField();
+                        if (f == 2 && cak.wireType() == 2) {
+                            Proto.Reader bzi = cak.readMessage();
+                            while (bzi.hasNext()) {
+                                int m = bzi.nextField();
+                                if (m == 1 && bzi.wireType() == 2) {
+                                    return bzi.readText();
+                                }
+                                bzi.skipValue();
+                            }
+                        }
+                        cak.skipValue();
+                    }
+                }
+                message.skipValue();
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static void writeFrame(DataOutputStream out, byte[] payload) throws Exception {
+        long rest = payload.length;
+        while ((rest & ~0x7FL) != 0) {
+            out.write((int) ((rest & 0x7F) | 0x80));
+            rest >>>= 7;
+        }
+        out.write((int) rest);
+        out.write(payload);
+        out.flush();
+    }
+
+    private static void closeQuietly(SSLSocket socket) {
+        if (socket != null) {
+            try {
+                socket.close();
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     private static byte[] join(byte[] header, byte[] payload) {

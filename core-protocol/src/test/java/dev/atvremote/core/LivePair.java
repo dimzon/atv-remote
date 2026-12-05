@@ -44,7 +44,7 @@ public final class LivePair {
             "Usage: livePair --host <ip> [--port 6466] [--identity file] [--pin-file file]\n"
             + "                [--pin-timeout 120] [--name name] [--no-pair] [--key keyCode]\n"
             + "                [--swipe dx,dy] [--interactive] [--hold seconds]\n"
-            + "                [--voice [--voice-wav file.wav]] [--compose text]";
+            + "                [--voice [--voice-wav file.wav]] [--compose text] [--protocol v1|v2]";
 
     /** Флаги без значения; остальные опции — «--ключ значение». */
     private static final Set<String> FLAGS = Set.of("--no-pair", "--interactive", "--voice");
@@ -62,13 +62,14 @@ public final class LivePair {
         int port = Integer.parseInt(args.getOrDefault("--port", "6466"));
         Path identityFile = Paths.get(args.getOrDefault("--identity", "build/live/identity.bin"));
         String name = args.getOrDefault("--name", "ATV Remote (JVM)");
+        String protocol = args.getOrDefault("--protocol", RemoteTV.LEGACY);
         String voiceWav = args.get("--voice-wav");
         boolean voice = args.containsKey("--voice") || voiceWav != null;
 
         IdentityStore identity = loadOrCreate(identityFile, name);
         Session session = new Session(identityFile, identity);
         session.voiceWav = voiceWav;
-        RemoteTV tv = RemoteTV.create(RemoteTV.LEGACY, host, port, name, identity,
+        RemoteTV tv = RemoteTV.create(protocol, host, port, name, identity,
                 System.out::println, session);
         session.tv = tv;
 

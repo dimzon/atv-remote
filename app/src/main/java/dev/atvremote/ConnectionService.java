@@ -230,7 +230,9 @@ public final class ConnectionService extends Service {
             return;
         }
         final RemoteTV[] me = new RemoteTV[1];
-        RemoteTV created = RemoteTV.create(RemoteTV.LEGACY, device.host, device.port, clientName(),
+        String protocol = device.protocol == null || device.protocol.isEmpty()
+                ? RemoteTV.LEGACY : device.protocol;
+        RemoteTV created = RemoteTV.create(protocol, device.host, device.port, clientName(),
                 identity, log, new RemoteTV.Listener() {
                     /** Колбэки ТВ идут с его потока; от заменённого телевизора — пропускаем. */
                     private void ui(Runnable action) {
@@ -315,7 +317,8 @@ public final class ConnectionService extends Service {
         }
         device.fingerprint = identity.fingerprintFor(device.key());
         device.networkHash = NetworkKey.current(this);
-        device.protocol = "v1";
+        device.protocol = current.protocol == null || current.protocol.isEmpty()
+                ? "v1" : current.protocol;
         device.paired = true;
         device.lastSeen = System.currentTimeMillis();
         device.source = "pair";

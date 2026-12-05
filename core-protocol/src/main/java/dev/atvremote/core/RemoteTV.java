@@ -22,6 +22,8 @@ import java.util.concurrent.TimeUnit;
 public abstract class RemoteTV implements AutoCloseable {
     /** Старый протокол (двоичные пакеты Polo/TCP) — идентификатор для {@link #create}. */
     public static final String LEGACY = "v1";
+    /** Второй протокол (protobuf) — предварительная реализация, see docs. */
+    public static final String V2 = "v2";
 
     public enum State {
         /** Не подключены и не пытаемся. */
@@ -136,6 +138,9 @@ public abstract class RemoteTV implements AutoCloseable {
                                   IdentityStore identity, ProtocolLog log, Listener listener) {
         if (LEGACY.equals(protocol)) {
             return new RemoteTvV1(host, port, clientName, identity, log, listener);
+        }
+        if (V2.equals(protocol)) {
+            return new RemoteTvV2(host, port, clientName, identity, log, listener);
         }
         throw new IllegalArgumentException("unknown protocol: " + protocol);
     }

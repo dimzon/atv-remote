@@ -13,6 +13,8 @@ dependencies {
     api 'com.google.code.gson:gson:2.11.0'
     compileOnly 'androidx.annotation:annotation-jvm:1.9.1'
     testImplementation 'junit:junit:4.13.2'
+    // Эталонная protobuf-библиотека только в тестах: сверяем наш мини-кодек с well-known реализацией.
+    testImplementation 'com.google.protobuf:protobuf-java:4.28.2'
 }
 
 // Живая проверка на настоящем ТВ (сеть, не для CI):
