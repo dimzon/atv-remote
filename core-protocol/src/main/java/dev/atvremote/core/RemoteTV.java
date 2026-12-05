@@ -31,6 +31,9 @@ public abstract class RemoteTV implements AutoCloseable {
     /** CetusPlay / Wukong (локальный UDP 12305, без сопряжения). */
     public static final String CETUS = "cetus";
 
+    /** Zank Remote (UDP 1028, текстовые команды, без сопряжения). */
+    public static final String ZANK = "zank";
+
     public enum State {
         /** Не подключены и не пытаемся. */
         DISCONNECTED,
@@ -154,6 +157,9 @@ public abstract class RemoteTV implements AutoCloseable {
         if (CETUS.equals(protocol)) {
             return new RemoteTvCetus(host, port, clientName, identity, log, listener);
         }
+        if (ZANK.equals(protocol)) {
+            return new RemoteTvZank(host, port, clientName, identity, log, listener);
+        }
         throw new IllegalArgumentException("unknown protocol: " + protocol);
     }
 
@@ -183,6 +189,13 @@ public abstract class RemoteTV implements AutoCloseable {
      * {@link #sendVoice}. UI скрывает кнопку микрофона у протоколов, где этого нет.
      */
     public boolean supportsVoice() {
+        return true;
+    }
+
+    /**
+     * Умеет ли протокол трекпад/указатель (motion). UI скрывает вкладку трекпада, если нет.
+     */
+    public boolean supportsTouchpad() {
         return true;
     }
 

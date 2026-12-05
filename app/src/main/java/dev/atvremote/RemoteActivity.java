@@ -64,8 +64,13 @@ public final class RemoteActivity extends Activity {
             statusView.setText(text);
             RemoteTV tv = tv();
             if (tv != null) {
-                // У Cetus/Ugoos нет голосового канала — не предлагаем неработающую кнопку.
+                // У Cetus/Ugoos/Zank нет голосового канала, у v2 — трекпада.
                 voiceButton.setVisibility(tv.supportsVoice() ? View.VISIBLE : View.GONE);
+                View trackpadTab = findViewById(R.id.mode_trackpad);
+                trackpadTab.setVisibility(tv.supportsTouchpad() ? View.VISIBLE : View.GONE);
+                if (!tv.supportsTouchpad() && panelTrackpad.getVisibility() == View.VISIBLE) {
+                    showPanel(0); // нельзя оставаться на скрытой вкладке
+                }
             }
             boolean pairing = state == RemoteTV.State.PAIRING_REQUIRED
                     || state == RemoteTV.State.PAIRING;

@@ -69,7 +69,40 @@
 - cam 20 (`cad`): текущее приложение — пакет лаунчера (виден при смене фокуса/запуска).
 - cam 50 (`cat`): `{1, 2, 3: имя модели, 4}` — служебное состояние.
 
-## Не реализовано (v2)
+## IME (текст)
 
-IME (текст), голос, громкость (отдельные поля 50/60 клиента), движение — поля известны из
-схем, поведение не проверено. В v2 НЕТ touch/трекпада (MOTION_INJECT — только для мыши/геймпада).
+Схема `remotemessage.proto` (сверена с OpenTV-Remote и upstream androidtvremote2):
+
+- `RemoteMessage{20: RemoteImeKeyInject{1: RemoteAppInfo, 2: RemoteTextFieldStatus}}` — ТВ
+  сообщает приложение и статус поля; `RemoteAppInfo{12: app_package, 10: label}`.
+- `RemoteMessage{21: RemoteImeBatchEdit{1: ime_counter, 2: field_counter,
+  3: RemoteEditInfo}}`; `RemoteEditInfo{1: insert, 2: RemoteImeObject{1:start,2:end,3:value}}`.
+- `RemoteMessage{22: RemoteImeShowRequest{2: RemoteTextFieldStatus}}` — ТВ просит показать IME;
+  `RemoteTextFieldStatus{1: counter_field, 2: value, 3: start, 4: end, 6: label}`.
+
+Наш клиент запрашивает KEYBOARD|IME, хранит счётчики из входящих 20/21/22 и шлёт замену
+диапазона `[0, текущая_длина)` новым текстом (insert=1). Enter/Delete — обычные KEY_INJECT.
+Это проверено JVM-тестами структуры сообщений; живой прогон ввода на боксе ещё впереди.
+
+## Голос
+
+Схема из официального сервиса v7 (`VoiceFeature`, классы `can`/`cpt`/`cap`) отличается от
+публичного proto: поля аудиоформата и raw-payload.
+
+- `RemoteMessage{30: RemoteVoiceBegin{1: session_id, 10: 8000, 11: 16, 12: 2}}`.
+  **session_id должен быть отрицательным** — только тогда сервис ТВ стартует новую сессию;
+  положительный id он считает ответом на уже запрошенную сессию (0) и отклоняет.
+- `RemoteMessage{31: bytes}` — **сырые PCM-байты без вложенного сообщения**: 8000 Гц, 16 бит,
+  2 (стерео/размер сэмпла — как в конфиге ТВ). НЕ `{session_id, samples}`.
+- `RemoteMessage{32: RemoteVoiceEnd{1: session_id}}` — тот же отрицательный id.
+
+Перед сессией клиент шлёт KEY_INJECT **KEYCODE_VOICE_ASSIST (231)**, чтобы поднять ассистента/
+поиск; затем begin/payload/end. В configure нужны биты VOICE (8) и PTT_ASSISTANT (16).
+На `.21` проверено: сервис принял сессию (`Voice config for -1 is 8000 16 2 0`, NOOP decoder —
+PCM проходит как есть), соединение не рвётся; для реального распознавания на ТВ должен быть
+выбран ассистент (на стенде открывается системный chooser «ATV Поиск / Firefox / Google»).
+
+## Не реализовано / отсутствует (v2)
+
+Громкость отдельными полями 50/60 клиента — не разобрана. В v2-схеме **нет touch/motion
+сообщения**: трекпад в v2 не поддерживается (в отличие от клавиш, IME и голоса).

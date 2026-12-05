@@ -28,16 +28,27 @@ public final class RemoteTvV2 extends RemoteTV {
     private static final int C_PING = 8;
     private static final int C_PONG = 9;
     private static final int C_KEY = 10;
-    // Сообщения ТВ → клиенту (cam): configure 1, ready 2, error 3, ping 8, pong 9.
+    private static final int C_IME_BATCH = 21;
+    private static final int C_VOICE_BEGIN = 30;
+    private static final int C_VOICE_PAYLOAD = 31;
+    private static final int C_VOICE_END = 32;
+    // Сообщения ТВ → клиенту (cam): configure 1, ready 2, error 3, ping 8, pong 9,
+    // IME 20/21/22, voice_end 32.
     private static final int S_CONFIGURE = 1;
     private static final int S_READY = 2;
     private static final int S_ERROR = 3;
     private static final int S_PING = 8;
+    private static final int S_IME_KEY_INJECT = 20;
+    private static final int S_IME_BATCH = 21;
+    private static final int S_IME_SHOW = 22;
+    private static final int S_VOICE_END = 32;
 
     // Биты возможностей (bzn): PING_CONTROL=1, KEYBOARD=2, IME=4, VOICE=8, POWER=32, VOLUME=64…
     private static final int CAP_PING = 1;
     private static final int CAP_KEYBOARD = 2;
     private static final int CAP_IME = 4;
+    private static final int CAP_VOICE = 8;
+    private static final int CAP_PTT_ASSISTANT = 16;
     private static final int CAP_VOLUME = 64;
 
     // direction из key-сообщения (по наблюдению за zank.remote):
@@ -45,6 +56,17 @@ public final class RemoteTvV2 extends RemoteTV {
     private static final int DIRECTION_END_LONG = 2;
 
     private volatile boolean setSent;
+
+    // IME: счётчики и последнее известное значение поля приходят от ТВ (RemoteMessage 20/21/22).
+    private int imeCounter;
+    private int fieldCounter;
+    private String imeValue = "";
+    private String imePackage = "";
+    private boolean imeKnown;
+    // Voice: один сеанс за раз; payload — сырые PCM-сэмплы в поле 31.
+    private int voiceSession;
+    private boolean voiceActive;
+    private int tvCapabilities = -1;
 
     private final String host;
     private final int port;
@@ -115,7 +137,7 @@ public final class RemoteTvV2 extends RemoteTV {
                 in.readFully(payload);
                 StringBuilder hex = new StringBuilder();
                 for (byte b : payload) {
-                    if (hex.length() >= 160) {
+                    if (hex.length() >= 400) {
                         hex.append("…");
                         break;
                     }
@@ -146,8 +168,13 @@ public final class RemoteTvV2 extends RemoteTV {
     }
 
     /** configure клиента: маска возможностей + bzi (модель/ОС/приложение). */
+    static int capabilityMask() {
+        return CAP_PING | CAP_KEYBOARD | CAP_IME | CAP_VOICE | CAP_PTT_ASSISTANT | CAP_VOLUME;
+    }
+
     private Proto.Writer configureMessage() {
-        int mask = CAP_PING | CAP_KEYBOARD | CAP_IME | CAP_VOLUME;
+        int mask = capabilityMask();
+        log.log("v2: requested features=" + mask);
         return new Proto.Writer().message(C_CONFIGURE, new Proto.Writer()
                 .varint(1, mask)
                 .message(2, new Proto.Writer()
@@ -159,16 +186,17 @@ public final class RemoteTvV2 extends RemoteTV {
                         .text(6, "1.0")));
     }
 
-    private void handle(Proto.Reader message) {
+    void handle(Proto.Reader message) {
         while (message.hasNext()) {
             int field = message.nextField();
             if (field == S_READY) {
                 // ТВ разобрал configure и поднял все фичи (cal — пустое сообщение).
+                message.readMessage(); // съесть length-delimited значение (пустое)
                 if (setSent) {
                     continue;
                 }
                 setSent = true;
-                int mask = CAP_PING | CAP_KEYBOARD | CAP_IME | CAP_VOLUME;
+                int mask = capabilityMask();
                 send(C_SET_ACTIVE, new Proto.Writer()
                         .message(C_SET_ACTIVE, new Proto.Writer().varint(1, mask)).toByteArray());
                 ready();
@@ -181,10 +209,24 @@ public final class RemoteTvV2 extends RemoteTV {
                         value = ping.readVarint();
                     }
                 }
-                send(C_PONG, new Proto.Writer().varint(1, value).toByteArray());
+                send(C_PONG, new Proto.Writer().message(C_PONG,
+                        new Proto.Writer().varint(1, value)).toByteArray());
             } else if (field == S_CONFIGURE) {
                 Proto.Reader cak = message.readMessage();
-                log.log("v2: TV capabilities=" + readFirstVarint(cak));
+                tvCapabilities = (int) readFirstVarint(cak);
+                log.log("v2: TV capabilities=" + tvCapabilities);
+            } else if (field == S_IME_BATCH) {
+                handleImeBatch(message.readMessage());
+            } else if (field == S_IME_KEY_INJECT) {
+                handleImeKeyInject(message.readMessage());
+            } else if (field == S_IME_SHOW) {
+                handleImeShow(message.readMessage());
+            } else if (field == S_VOICE_END) {
+                message.skipValue();
+                if (voiceActive) {
+                    voiceActive = false;
+                    voiceClosed();
+                }
             } else if (field == S_ERROR) {
                 // caj = {c: код (перечисление с нуля), d: исходное сообщение}.
                 Proto.Reader caj = message.readMessage();
@@ -206,6 +248,135 @@ public final class RemoteTvV2 extends RemoteTV {
                 message.skipValue();
             }
         }
+    }
+
+    /** ТВ переслал свои счётчики IME: ими должны отвечать наши batch-edit. */
+    private void handleImeBatch(Proto.Reader batch) {
+        while (batch.hasNext()) {
+            int field = batch.nextField();
+            if (field == 1) {
+                imeCounter = (int) batch.readVarint();
+                imeKnown = true;
+            } else if (field == 2) {
+                fieldCounter = Math.max(fieldCounter, (int) batch.readVarint());
+                imeKnown = true;
+            } else {
+                batch.skipValue();
+            }
+        }
+    }
+
+    /** app_info + text_field_status: обновляем пакет/счётчики, клавиатуру не открываем. */
+    private void handleImeKeyInject(Proto.Reader message) {
+        while (message.hasNext()) {
+            int field = message.nextField();
+            if (field == 1) {
+                parseAppInfo(message.readMessage());
+            } else if (field == 2) {
+                // 20 тоже несёт статус активного поля: для пульта это повод показать клавиатуру.
+                parseTextFieldStatus(message.readMessage(), true);
+            } else {
+                message.skipValue();
+            }
+        }
+    }
+
+    /** ТВ просит показать IME: отдаём поля статуса в UI и открываем клавиатуру. */
+    private void handleImeShow(Proto.Reader message) {
+        while (message.hasNext()) {
+            int field = message.nextField();
+            if (field == 2) {
+                parseTextFieldStatus(message.readMessage(), true);
+            } else {
+                message.skipValue();
+            }
+        }
+    }
+
+    private void parseAppInfo(Proto.Reader app) {
+        while (app.hasNext()) {
+            int field = app.nextField();
+            if (field == 12) {
+                imePackage = app.readText();
+            } else {
+                app.skipValue();
+            }
+        }
+    }
+
+    private void parseTextFieldStatus(Proto.Reader status, boolean show) {
+        int counter = -1;
+        int start = -1;
+        int end = -1;
+        String value = null;
+        String label = null;
+        while (status.hasNext()) {
+            int field = status.nextField();
+            if (field == 1) {
+                counter = (int) status.readVarint();
+            } else if (field == 2) {
+                value = status.readText();
+            } else if (field == 3) {
+                start = (int) status.readVarint();
+            } else if (field == 4) {
+                end = (int) status.readVarint();
+            } else if (field == 6) {
+                label = status.readText();
+            } else {
+                status.skipValue();
+            }
+        }
+        if (counter >= 0) {
+            fieldCounter = Math.max(fieldCounter, counter);
+            imeKnown = true;
+        }
+        if (value != null) {
+            imeValue = value;
+        }
+        if (show) {
+            int selStart = start < 0 ? 0 : start;
+            int selEnd = end < 0 ? selStart : end;
+            imeShown(new ImeInfo(0, 0, 0, selStart, selEnd, 0, 0, false,
+                    null, label, null, label, imePackage, null));
+        }
+    }
+
+    // ---------------------------------------------------------------- wire-энкодеры (тесты)
+
+    /** RemoteMessage{21: RemoteImeBatchEdit{1:imeCounter,2:fieldCounter,3:RemoteEditInfo}}. */
+    static byte[] encodeImeBatch(int imeCounter, int fieldCounter, int start, int end, String value) {
+        Proto.Writer obj = new Proto.Writer().varint(1, start).varint(2, end).text(3, value);
+        Proto.Writer edit = new Proto.Writer().varint(1, 1).bytes(2, obj.toByteArray());
+        Proto.Writer batch = new Proto.Writer().varint(1, imeCounter).varint(2, fieldCounter)
+                .bytes(3, edit.toByteArray());
+        return new Proto.Writer().bytes(C_IME_BATCH, batch.toByteArray()).toByteArray();
+    }
+
+    /**
+     * RemoteMessage{30: RemoteVoiceBegin{1:session(<0), 10:8000, 11:16, 12:2}}.
+     * Сервис ТВ стартует сессию только для отрицательного session id; поля 10/11/12 —
+     * частота, битность и число каналов (на X3 v7: 8000/16/2).
+     */
+    static byte[] encodeVoiceBegin(int session) {
+        Proto.Writer begin = new Proto.Writer().varint(1, session)
+                .varint(10, 8000).varint(11, 16).varint(12, 2);
+        return new Proto.Writer().bytes(C_VOICE_BEGIN, begin.toByteArray()).toByteArray();
+    }
+
+    /** RemoteMessage{31: raw PCM bytes} — без вложенного сообщения и session id. */
+    static byte[] encodeVoicePayload(byte[] pcm) {
+        return new Proto.Writer().bytes(C_VOICE_PAYLOAD, pcm).toByteArray();
+    }
+
+    /** RemoteMessage{32: RemoteVoiceEnd{1:session}}. */
+    static byte[] encodeVoiceEnd(int session) {
+        Proto.Writer end = new Proto.Writer().varint(1, session);
+        return new Proto.Writer().bytes(C_VOICE_END, end.toByteArray()).toByteArray();
+    }
+
+    /** Состояние голосового сеанса — для JVM-тестов входящего voice_end. */
+    boolean voiceActiveForTest() {
+        return voiceActive;
     }
 
     private static long readFirstVarint(Proto.Reader in) {
@@ -270,6 +441,12 @@ public final class RemoteTvV2 extends RemoteTV {
         SSLSocket old = socket;
         socket = null;
         out = null;
+        imeCounter = 0;
+        fieldCounter = 0;
+        imeValue = "";
+        imeKnown = false;
+        voiceActive = false;
+        tvCapabilities = -1;
         if (old != null) {
             try {
                 old.close();
@@ -454,6 +631,12 @@ public final class RemoteTvV2 extends RemoteTV {
                 .varint(1, keyCode).varint(2, direction)).toByteArray());
     }
 
+    /** В схеме v2 нет touch/motion-сообщения. */
+    @Override
+    public boolean supportsTouchpad() {
+        return false;
+    }
+
     @Override
     protected void sendMotion(int action, int[] pointerIds, Touch... touches) {
         log.log("v2: motion is not part of the protocol");
@@ -461,42 +644,79 @@ public final class RemoteTvV2 extends RemoteTV {
 
     @Override
     protected void sendCommitText(String text, int newCursorPosition) {
-        log.log("v2: commitText payload not decoded yet");
+        sendImeReplace(text);
     }
 
     @Override
     protected void sendSetComposingText(String text, int newCursorPosition) {
-        log.log("v2: setComposingText payload not decoded yet");
+        sendImeReplace(text);
+    }
+
+    /**
+     * Наше поле ввода — весь текст целиком, поэтому шлём замену диапазона [0, len) на новый
+     * текст: operation 1 по контракту RemoteImeBatchEdit заменяет полуинтервал.
+     */
+    private void sendImeReplace(String text) {
+        String current = imeValue == null ? "" : imeValue;
+        if (text.equals(current)) {
+            return;
+        }
+        send(C_IME_BATCH, encodeImeBatch(imeCounter, fieldCounter, 0, current.length(), text));
+        imeValue = text;
+        log.log("v2: ime replace [" + current.length() + "]->" + text.length()
+                + " counters=" + imeCounter + "/" + fieldCounter);
     }
 
     @Override
     protected void sendEditorAction(int action) {
-        log.log("v2: editorAction payload not decoded yet");
+        sendKey(ACTION_DOWN, 66); // KEYCODE_ENTER
+        sendKey(ACTION_UP, 66);
     }
 
     @Override
     protected void sendDeleteSurroundingText(int beforeLength, int afterLength) {
-        log.log("v2: deleteSurroundingText payload not decoded yet");
+        for (int i = 0; i < beforeLength; i++) {
+            sendKey(ACTION_DOWN, 67); // KEYCODE_DEL
+            sendKey(ACTION_UP, 67);
+        }
     }
 
     @Override
     protected void sendFinishComposingText() {
-        log.log("v2: finishComposingText payload not decoded yet");
     }
 
     @Override
     protected void requestVoice() {
-        log.log("v2: voice payload not decoded yet");
+        if (tvCapabilities >= 0 && (tvCapabilities & CAP_VOICE) == 0) {
+            log.log("v2: TV did not advertise voice");
+            voiceClosed();
+            return;
+        }
+        // Сначала поднимаем ассистента/поиск: сама voice-сессия лишь даёт ему микрофон.
+        sendKey(ACTION_DOWN, 231); // KEYCODE_VOICE_ASSIST
+        sendKey(ACTION_UP, 231);
+        voiceSession--; // сервис ТВ ждёт отрицательный id для старта новой сессии
+        voiceActive = true;
+        send(C_VOICE_BEGIN, encodeVoiceBegin(voiceSession));
+        voiceOpened();
+        log.log("v2: voice session " + voiceSession + " opened");
     }
 
     @Override
     protected void sendVoiceOnLink(byte[] pcm) {
-        log.log("v2: voice payload not decoded yet");
+        if (!voiceActive) {
+            return;
+        }
+        send(C_VOICE_PAYLOAD, encodeVoicePayload(pcm));
     }
 
     @Override
     protected void endVoice() {
-        log.log("v2: voice payload not decoded yet");
+        if (!voiceActive) {
+            return;
+        }
+        voiceActive = false;
+        send(C_VOICE_END, encodeVoiceEnd(voiceSession));
     }
 
     @Override

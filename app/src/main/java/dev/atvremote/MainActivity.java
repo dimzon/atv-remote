@@ -34,6 +34,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import dev.atvremote.core.CetusClient;
 import dev.atvremote.core.IdentityStore;
+import dev.atvremote.core.ZankClient;
 import dev.atvremote.core.ProtocolLog;
 import java.net.InetAddress;
 import java.net.Socket;
@@ -179,6 +180,9 @@ public final class MainActivity extends ListActivity {
         if ("cetus".equals(protocol)) {
             return "CetusPlay";
         }
+        if ("zank".equals(protocol)) {
+            return "Zank";
+        }
         return protocol == null ? "" : protocol;
     }
 
@@ -200,6 +204,8 @@ public final class MainActivity extends ListActivity {
                     icon = R.drawable.ic_tv_box;
                 } else if ("cetus".equals(d.protocol)) {
                     icon = R.drawable.ic_cetus;
+                } else if ("zank".equals(d.protocol)) {
+                    icon = R.drawable.ic_tv_box;
                 }
                 ((ImageView) view.findViewById(R.id.tv_icon)).setImageResource(icon);
                 boolean current = service != null && d.key().equals(service.currentKey());
@@ -334,6 +340,8 @@ public final class MainActivity extends ListActivity {
                 } else if (!isActiveEndpoint(host, CetusClient.PORT) && isCetusAlive(host)) {
                     // CetusPlay живёт только в UDP: TCP-порт 6466 у такого бокса закрыт.
                     scanQueue.enqueue(host, CetusClient.PORT, host, "scan");
+                } else if (!isActiveEndpoint(host, ZankClient.PORT) && isZankAlive(host)) {
+                    scanQueue.enqueue(host, ZankClient.PORT, host, "scan");
                 }
                 final int done = last;
                 ui.post(() -> {
@@ -356,6 +364,22 @@ public final class MainActivity extends ListActivity {
         int full = bar.getWidth() - bar.getPaddingLeft() - bar.getPaddingRight();
         fill.getLayoutParams().width = Math.max(0, full * done / 254);
         fill.requestLayout();
+    }
+
+    /** Zank: приёмник отвечает на `getName` именем `Brand Model`. */
+    private static boolean isZankAlive(String host) {
+        ZankClient client = null;
+        try {
+            client = new ZankClient(host);
+            client.discover(250);
+            return true;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (client != null) {
+                client.close();
+            }
+        }
     }
 
     /** CetusPlay: тихий UDP-discovery; сервер отвечает 2080, если он установлен на боксе. */

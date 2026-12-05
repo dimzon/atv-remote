@@ -99,6 +99,7 @@ public final class LivePair {
             System.out.println("SWIPE sent: " + swipe[0] + "," + swipe[1]);
         }
         if (voice) {
+            Thread.sleep(2000); // дать ТВ применить set_active, как при живом нажатии кнопки
             tv.startVoiceSearch();
             System.out.println("VOICE requested after " + msSince(session.started) + " ms");
         }

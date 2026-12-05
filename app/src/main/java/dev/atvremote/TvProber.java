@@ -5,6 +5,7 @@ package dev.atvremote;
 
 import dev.atvremote.core.CetusClient;
 import dev.atvremote.core.IdentityStore;
+import dev.atvremote.core.ZankClient;
 import dev.atvremote.core.LegacyTls;
 import dev.atvremote.core.RemoteTV;
 import dev.atvremote.core.PacketCodec;
@@ -56,6 +57,12 @@ public final class TvProber {
             cetus.port = CetusClient.PORT;
             results.add(cetus);
         }
+        // Zank Remote (пятый протокол) — UDP 1028, тоже без сопряжения.
+        Result zank = new Result();
+        if (tryZank(host, fallbackName, log, zank)) {
+            zank.port = ZankClient.PORT;
+            results.add(zank);
+        }
         // Ugoos (третий протокол) — свой Kryonet-порт; на не-Ugoos боксах connect
         // мгновенно отказывает.
         Result ugoos = new Result();
@@ -87,6 +94,30 @@ public final class TvProber {
                                ProtocolLog log) {
         java.util.List<Result> all = probeAll(host, port, identity, fallbackName, log);
         return all.isEmpty() ? new Result() : all.get(0);
+    }
+
+    /** Zank Remote: UDP 1028; `getName` возвращает `Brand Model`, сопряжения нет. */
+    private static boolean tryZank(String host, String name, ProtocolLog log, Result result) {
+        ZankClient client = null;
+        try {
+            client = new ZankClient(host);
+            String serverName = client.discover(900);
+            log.log("zank: discovered " + serverName + " at " + host);
+            result.tv = true;
+            result.protocol = RemoteTV.ZANK;
+            result.paired = true;
+            result.port = ZankClient.PORT;
+            result.fingerprint = "zank:" + host;
+            result.name = name == null || name.isEmpty()
+                    ? (serverName == null || serverName.isEmpty() ? host : serverName) : name;
+            return true;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (client != null) {
+                client.close();
+            }
+        }
     }
 
     /** CetusPlay: UDP 12305; у протокола нет сертификата и сопряжения — имя из 2080. */
