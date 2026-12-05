@@ -80,7 +80,7 @@ public final class MainActivity extends ListActivity {
         }
     };
     private final ProtocolLog log = message -> {
-        Log.d(TAG, message);
+        Log.i(TAG, message);
         ProtocolLogStore.get().log(message);
     };
 

@@ -96,6 +96,11 @@ public final class RemoteTvV2 extends RemoteTV {
             // Шаг 1: configure = {1: маска возможностей, 2: информация о клиенте}.
             // set_active шлём только после «ready» ТВ (cam поле 2).
             send(C_CONFIGURE, configureMessage().toByteArray());
+        } catch (javax.net.ssl.SSLException e) {
+            // ТВ не знает наш сертификат (CERTIFICATE_UNKNOWN): это не обрыв, а требование
+            // сопряжения — как onSslHandshakeFailed → PairingClient в оригинале.
+            closeLink();
+            pairingNeeded();
         } catch (Exception e) {
             linkLost(e.getMessage());
         }

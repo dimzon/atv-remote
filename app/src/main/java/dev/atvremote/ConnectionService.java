@@ -65,7 +65,7 @@ public final class ConnectionService extends Service {
     /** recorder трогается только на главном потоке. */
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ProtocolLog log = message -> {
-        Log.d(TAG, message);
+        Log.i(TAG, message);
         ProtocolLogStore.get().log(message);
     };
     // Колбэки записи идут с потока записи: звук уходит ТВ сразу, а UI — через главный поток.
