@@ -76,6 +76,7 @@ public final class LivePair {
         if (args.containsKey("--interactive")) {
             tv.setActive(true); // как экран пульта на переднем плане
         }
+        int staySeconds = Integer.parseInt(args.getOrDefault("--stay", "0"));
         if (args.containsKey("--no-pair")) {
             tv.connect();
         } else {
@@ -121,6 +122,11 @@ public final class LivePair {
         Thread.sleep(500);
         tv.stopVoiceSearch();
         Thread.sleep(500);
+        if (staySeconds > 0) {
+            // Держать сессию открытой (--stay N): живые эксперименты с uinput-мостом ТВ.
+            System.out.println("STAY " + staySeconds + "s");
+            Thread.sleep(staySeconds * 1000L);
+        }
         System.out.println("RESULT: " + tv.state() + " after " + msSince(session.started) + " ms");
         tv.close();
         System.exit(0);
