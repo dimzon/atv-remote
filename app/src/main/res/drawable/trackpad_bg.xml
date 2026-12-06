@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Тачпад: стекло в стиле кнопок — полупрозрачная заливка, фон просвечивает,
+     рамка той же толщины (1dp), что и у круглых кнопок/кружков. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <corners android:radius="16dp" />
+    <solid android:color="#0DFFFFFF" />
+    <stroke android:width="1dp" android:color="#80FFFFFF" />
+</shape>
