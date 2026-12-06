@@ -45,7 +45,7 @@
                 android:layout_marginStart="6dp"
                 android:background="@drawable/glass_outline_chip" />
             <Button android:id="@+id/mode_media" android:layout_width="0dp" android:layout_weight="1"
-                android:layout_height="wrap_content" android:text="@string/media"
+                android:layout_height="wrap_content" android:text="@string/hw"
                 android:textSize="11sp" android:maxLines="1" android:ellipsize="end" android:padding="2dp"
                 android:layout_marginStart="6dp"
                 android:background="@drawable/glass_outline_chip" />
@@ -69,88 +69,177 @@
                 android:layout_marginTop="100dp"
                 android:background="@drawable/trackpad_bg" android:visibility="gone" />
 
-            <!-- Медиа как на пульте: капсулы транспорта и высокие рокеры громкости/канала. -->
+            <!-- «ПУЛЬТ»: имитация аппаратного пульта (структура по мотивам Zank Remote:
+                 питание/настройки сверху, цифровой набор, громкость/каналы, транспорт).
+                 Стилистика наша — стекло, фон просвечивает. -->
             <LinearLayout android:id="@+id/panel_media" android:orientation="vertical"
                 android:layout_width="match_parent" android:layout_height="match_parent"
                 android:layout_marginTop="100dp"
                 android:visibility="gone">
 
                 <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
-                    android:layout_height="68dp" android:clipToOutline="true"
-                    android:background="@drawable/glass_outline_capsule">
+                    android:layout_height="48dp">
+                    <ImageButton android:id="@+id/btn_hw_power" android:layout_width="0dp"
+                        android:layout_weight="1" android:layout_height="match_parent"
+                        android:src="@drawable/ic_power" android:scaleType="fitCenter" android:padding="12dp"
+                        android:background="@drawable/glass_outline_round"
+                        android:contentDescription="@string/desc_power" />
+                    <ImageButton android:id="@+id/btn_hw_settings" android:layout_width="0dp"
+                        android:layout_weight="1" android:layout_height="match_parent"
+                        android:layout_marginStart="10dp"
+                        android:src="@drawable/ic_settings" android:scaleType="fitCenter" android:padding="12dp"
+                        android:background="@drawable/glass_outline_round"
+                        android:contentDescription="@string/desc_settings" />
+                    <ImageButton android:id="@+id/btn_hw_info" android:layout_width="0dp"
+                        android:layout_weight="1" android:layout_height="match_parent"
+                        android:layout_marginStart="10dp"
+                        android:src="@drawable/ic_info" android:scaleType="fitCenter" android:padding="12dp"
+                        android:background="@drawable/glass_outline_round"
+                        android:contentDescription="@string/desc_info" />
+                    <ImageButton android:id="@+id/btn_hw_input" android:layout_width="0dp"
+                        android:layout_weight="1" android:layout_height="match_parent"
+                        android:layout_marginStart="10dp"
+                        android:src="@drawable/ic_input" android:scaleType="fitCenter" android:padding="12dp"
+                        android:background="@drawable/glass_outline_round"
+                        android:contentDescription="@string/desc_input" />
+                </LinearLayout>
+
+                <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
+                    android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="10dp">
+
+                    <!-- Цифровой набор 0–9: каналы и ввод кодов. -->
+                    <LinearLayout android:orientation="vertical" android:layout_width="0dp"
+                        android:layout_weight="3" android:layout_height="match_parent">
+                        <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
+                            android:layout_height="0dp" android:layout_weight="1">
+                            <Button android:id="@+id/num_1" android:text="1" android:layout_width="0dp"
+                                android:layout_weight="1" android:layout_height="match_parent"
+                                android:layout_marginEnd="4dp" android:textSize="16sp" android:textStyle="bold"
+                                android:background="@drawable/glass_outline_chip" />
+                            <Button android:id="@+id/num_2" android:text="2" android:layout_width="0dp"
+                                android:layout_weight="1" android:layout_height="match_parent"
+                                android:layout_marginEnd="4dp" android:textSize="16sp" android:textStyle="bold"
+                                android:background="@drawable/glass_outline_chip" />
+                            <Button android:id="@+id/num_3" android:text="3" android:layout_width="0dp"
+                                android:layout_weight="1" android:layout_height="match_parent"
+                                android:textSize="16sp" android:textStyle="bold"
+                                android:background="@drawable/glass_outline_chip" />
+                        </LinearLayout>
+                        <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
+                            android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="4dp">
+                            <Button android:id="@+id/num_4" android:text="4" android:layout_width="0dp"
+                                android:layout_weight="1" android:layout_height="match_parent"
+                                android:layout_marginEnd="4dp" android:textSize="16sp" android:textStyle="bold"
+                                android:background="@drawable/glass_outline_chip" />
+                            <Button android:id="@+id/num_5" android:text="5" android:layout_width="0dp"
+                                android:layout_weight="1" android:layout_height="match_parent"
+                                android:layout_marginEnd="4dp" android:textSize="16sp" android:textStyle="bold"
+                                android:background="@drawable/glass_outline_chip" />
+                            <Button android:id="@+id/num_6" android:text="6" android:layout_width="0dp"
+                                android:layout_weight="1" android:layout_height="match_parent"
+                                android:textSize="16sp" android:textStyle="bold"
+                                android:background="@drawable/glass_outline_chip" />
+                        </LinearLayout>
+                        <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
+                            android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="4dp">
+                            <Button android:id="@+id/num_7" android:text="7" android:layout_width="0dp"
+                                android:layout_weight="1" android:layout_height="match_parent"
+                                android:layout_marginEnd="4dp" android:textSize="16sp" android:textStyle="bold"
+                                android:background="@drawable/glass_outline_chip" />
+                            <Button android:id="@+id/num_8" android:text="8" android:layout_width="0dp"
+                                android:layout_weight="1" android:layout_height="match_parent"
+                                android:layout_marginEnd="4dp" android:textSize="16sp" android:textStyle="bold"
+                                android:background="@drawable/glass_outline_chip" />
+                            <Button android:id="@+id/num_9" android:text="9" android:layout_width="0dp"
+                                android:layout_weight="1" android:layout_height="match_parent"
+                                android:textSize="16sp" android:textStyle="bold"
+                                android:background="@drawable/glass_outline_chip" />
+                        </LinearLayout>
+                        <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
+                            android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="4dp">
+                            <Button android:id="@+id/num_0" android:text="0" android:layout_width="match_parent"
+                                android:layout_height="match_parent" android:textSize="16sp" android:textStyle="bold"
+                                android:background="@drawable/glass_outline_chip" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- Громкость и каналы: две капсулы-рокера справа от цифр. -->
+                    <LinearLayout android:orientation="vertical" android:layout_width="0dp"
+                        android:layout_weight="2" android:layout_height="match_parent"
+                        android:layout_marginStart="10dp">
+                        <LinearLayout android:orientation="vertical" android:layout_width="match_parent"
+                            android:layout_height="0dp" android:layout_weight="1"
+                            android:clipToOutline="true" android:background="@drawable/glass_outline_capsule">
+                            <ImageButton android:id="@+id/m_vol_up" android:layout_width="match_parent"
+                                android:layout_height="0dp" android:layout_weight="1" android:src="@drawable/ic_volume_up"
+                                android:scaleType="fitCenter" android:padding="14dp"
+                                android:background="?android:attr/selectableItemBackground"
+                                android:contentDescription="@string/desc_volume_up" />
+                            <View android:layout_width="match_parent" android:layout_height="1dp"
+                                android:background="#33FFFFFF" />
+                            <ImageButton android:id="@+id/m_vol_down" android:layout_width="match_parent"
+                                android:layout_height="0dp" android:layout_weight="1" android:src="@drawable/ic_volume_down"
+                                android:scaleType="fitCenter" android:padding="14dp"
+                                android:background="?android:attr/selectableItemBackground"
+                                android:contentDescription="@string/desc_volume_down" />
+                        </LinearLayout>
+                        <LinearLayout android:orientation="vertical" android:layout_width="match_parent"
+                            android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="8dp"
+                            android:clipToOutline="true" android:background="@drawable/glass_outline_capsule">
+                            <ImageButton android:id="@+id/m_ch_up" android:layout_width="match_parent"
+                                android:layout_height="0dp" android:layout_weight="1" android:src="@drawable/ic_channel_up"
+                                android:scaleType="fitCenter" android:padding="14dp"
+                                android:background="?android:attr/selectableItemBackground"
+                                android:contentDescription="@string/desc_channel_up" />
+                            <View android:layout_width="match_parent" android:layout_height="1dp"
+                                android:background="#33FFFFFF" />
+                            <ImageButton android:id="@+id/m_ch_down" android:layout_width="match_parent"
+                                android:layout_height="0dp" android:layout_weight="1" android:src="@drawable/ic_channel_down"
+                                android:scaleType="fitCenter" android:padding="14dp"
+                                android:background="?android:attr/selectableItemBackground"
+                                android:contentDescription="@string/desc_channel_down" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- Транспорт: перемотка / prev / play / stop / next / FF — как на аппаратном. -->
+                <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
+                    android:layout_height="52dp" android:layout_marginTop="10dp"
+                    android:clipToOutline="true" android:background="@drawable/glass_outline_capsule">
+                    <ImageButton android:id="@+id/m_rewind" android:layout_width="0dp" android:layout_weight="1"
+                        android:layout_height="match_parent" android:src="@drawable/ic_rewind" android:scaleType="fitCenter"
+                        android:padding="12dp" android:background="?android:attr/selectableItemBackground"
+                        android:contentDescription="@string/desc_rewind" />
+                    <View android:layout_width="1dp" android:layout_height="match_parent"
+                        android:background="#33FFFFFF" />
                     <ImageButton android:id="@+id/m_prev" android:layout_width="0dp" android:layout_weight="1"
                         android:layout_height="match_parent" android:src="@drawable/ic_prev" android:scaleType="fitCenter"
-                        android:padding="16dp" android:background="?android:attr/selectableItemBackground"
+                        android:padding="12dp" android:background="?android:attr/selectableItemBackground"
                         android:contentDescription="@string/desc_prev" />
                     <View android:layout_width="1dp" android:layout_height="match_parent"
                         android:background="#33FFFFFF" />
                     <ImageButton android:id="@+id/m_play" android:layout_width="0dp" android:layout_weight="1"
                         android:layout_height="match_parent" android:src="@drawable/ic_play_pause" android:scaleType="fitCenter"
-                        android:padding="16dp" android:background="?android:attr/selectableItemBackground"
+                        android:padding="12dp" android:background="?android:attr/selectableItemBackground"
                         android:contentDescription="@string/desc_play_pause" />
-                    <View android:layout_width="1dp" android:layout_height="match_parent"
-                        android:background="#33FFFFFF" />
-                    <ImageButton android:id="@+id/m_next" android:layout_width="0dp" android:layout_weight="1"
-                        android:layout_height="match_parent" android:src="@drawable/ic_next" android:scaleType="fitCenter"
-                        android:padding="16dp" android:background="?android:attr/selectableItemBackground"
-                        android:contentDescription="@string/desc_next" />
-                </LinearLayout>
-
-                <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
-                    android:layout_height="68dp" android:layout_marginTop="8dp" android:clipToOutline="true"
-                    android:background="@drawable/glass_outline_capsule">
-                    <ImageButton android:id="@+id/m_rewind" android:layout_width="0dp" android:layout_weight="1"
-                        android:layout_height="match_parent" android:src="@drawable/ic_rewind" android:scaleType="fitCenter"
-                        android:padding="16dp" android:background="?android:attr/selectableItemBackground"
-                        android:contentDescription="@string/desc_rewind" />
                     <View android:layout_width="1dp" android:layout_height="match_parent"
                         android:background="#33FFFFFF" />
                     <ImageButton android:id="@+id/m_stop" android:layout_width="0dp" android:layout_weight="1"
                         android:layout_height="match_parent" android:src="@drawable/ic_stop" android:scaleType="fitCenter"
-                        android:padding="16dp" android:background="?android:attr/selectableItemBackground"
+                        android:padding="12dp" android:background="?android:attr/selectableItemBackground"
                         android:contentDescription="@string/desc_stop" />
+                    <View android:layout_width="1dp" android:layout_height="match_parent"
+                        android:background="#33FFFFFF" />
+                    <ImageButton android:id="@+id/m_next" android:layout_width="0dp" android:layout_weight="1"
+                        android:layout_height="match_parent" android:src="@drawable/ic_next" android:scaleType="fitCenter"
+                        android:padding="12dp" android:background="?android:attr/selectableItemBackground"
+                        android:contentDescription="@string/desc_next" />
                     <View android:layout_width="1dp" android:layout_height="match_parent"
                         android:background="#33FFFFFF" />
                     <ImageButton android:id="@+id/m_ff" android:layout_width="0dp" android:layout_weight="1"
                         android:layout_height="match_parent" android:src="@drawable/ic_fast_forward" android:scaleType="fitCenter"
-                        android:padding="16dp" android:background="?android:attr/selectableItemBackground"
+                        android:padding="12dp" android:background="?android:attr/selectableItemBackground"
                         android:contentDescription="@string/desc_ff" />
-                </LinearLayout>
-
-                <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
-                    android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="8dp">
-                    <LinearLayout android:orientation="vertical" android:layout_width="0dp"
-                        android:layout_weight="1" android:layout_height="match_parent"
-                        android:clipToOutline="true" android:background="@drawable/glass_outline_capsule">
-                        <ImageButton android:id="@+id/m_vol_up" android:layout_width="match_parent"
-                            android:layout_height="0dp" android:layout_weight="1" android:src="@drawable/ic_volume_up"
-                            android:scaleType="fitCenter" android:padding="16dp"
-                            android:background="?android:attr/selectableItemBackground"
-                            android:contentDescription="@string/desc_volume_up" />
-                        <View android:layout_width="match_parent" android:layout_height="1dp"
-                            android:background="#33FFFFFF" />
-                        <ImageButton android:id="@+id/m_vol_down" android:layout_width="match_parent"
-                            android:layout_height="0dp" android:layout_weight="1" android:src="@drawable/ic_volume_down"
-                            android:scaleType="fitCenter" android:padding="16dp"
-                            android:background="?android:attr/selectableItemBackground"
-                            android:contentDescription="@string/desc_volume_down" />
-                    </LinearLayout>
-                    <LinearLayout android:orientation="vertical" android:layout_width="0dp"
-                        android:layout_weight="1" android:layout_height="match_parent" android:layout_marginStart="10dp"
-                        android:clipToOutline="true" android:background="@drawable/glass_outline_capsule">
-                        <ImageButton android:id="@+id/m_ch_up" android:layout_width="match_parent"
-                            android:layout_height="0dp" android:layout_weight="1" android:src="@drawable/ic_channel_up"
-                            android:scaleType="fitCenter" android:padding="16dp"
-                            android:background="?android:attr/selectableItemBackground"
-                            android:contentDescription="@string/desc_channel_up" />
-                        <View android:layout_width="match_parent" android:layout_height="1dp"
-                            android:background="#33FFFFFF" />
-                        <ImageButton android:id="@+id/m_ch_down" android:layout_width="match_parent"
-                            android:layout_height="0dp" android:layout_weight="1" android:src="@drawable/ic_channel_down"
-                            android:scaleType="fitCenter" android:padding="16dp"
-                            android:background="?android:attr/selectableItemBackground"
-                            android:contentDescription="@string/desc_channel_down" />
-                    </LinearLayout>
                 </LinearLayout>
             </LinearLayout>
 

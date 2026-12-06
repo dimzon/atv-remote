@@ -43,10 +43,15 @@
     <string name="desc_right">Вправо</string>
     <string name="desc_ok">ОК</string>
     <string name="media">Медиа</string>
+    <string name="hw">ПУЛЬТ</string>
     <string name="desc_prev">Предыдущий трек</string>
     <string name="desc_rewind">Перемотка назад</string>
     <string name="desc_stop">Стоп</string>
     <string name="desc_ff">Перемотка вперёд</string>
+    <string name="desc_power">Питание</string>
+    <string name="desc_settings">Настройки</string>
+    <string name="desc_info">Информация</string>
+    <string name="desc_input">Вход ТВ</string>
     <string name="desc_next">Следующий трек</string>
     <string name="desc_mute">Без звука</string>
     <string name="desc_channel_up">Канал вверх</string>

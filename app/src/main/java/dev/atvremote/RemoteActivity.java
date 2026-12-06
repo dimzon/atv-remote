@@ -314,14 +314,20 @@ public final class RemoteActivity extends Activity {
         findViewById(R.id.mode_media).setOnClickListener(v -> showPanel(3));
         showPanel(0);
 
-        // Медиакнопки: коды из белого списка Google (сервер KEYEVENT не фильтрует, кроме 177).
-        // Mute — в круглой кнопке справа от микрофона, чтобы не дублировать его в рокерах.
+        // Медиакнопки и «аппаратные» клавиши: коды из белого списка Google (сервер KEYEVENT
+        // не фильтрует, кроме 177). Mute — в круглой кнопке справа от микрофона.
         int[][] keys = {
                 {R.id.m_prev, 88}, {R.id.m_rewind, 89}, {R.id.m_stop, 86},
                 {R.id.m_ff, 90}, {R.id.m_next, 87},
                 {R.id.m_vol_up, KeyEvent.KEYCODE_VOLUME_UP},
                 {R.id.m_vol_down, KeyEvent.KEYCODE_VOLUME_DOWN},
-                {R.id.m_ch_up, 166}, {R.id.m_ch_down, 167}
+                {R.id.m_ch_up, 166}, {R.id.m_ch_down, 167},
+                {R.id.btn_hw_power, 26}, {R.id.btn_hw_settings, 176},
+                {R.id.btn_hw_info, 165}, {R.id.btn_hw_input, 178},
+                {R.id.num_1, 8}, {R.id.num_2, 9}, {R.id.num_3, 10},
+                {R.id.num_4, 11}, {R.id.num_5, 12}, {R.id.num_6, 13},
+                {R.id.num_7, 14}, {R.id.num_8, 15}, {R.id.num_9, 16},
+                {R.id.num_0, 7}
         };
         for (int[] key : keys) {
             View button = findViewById(key[0]);
