@@ -87,12 +87,24 @@ public final class RemoteActivity extends Activity {
             statusView.setText(text);
             RemoteTV tv = tv();
             if (tv != null) {
-                // У Cetus/Ugoos/Zank нет голосового канала, у v2 — трекпада.
+                // У Cetus/Ugoos/Zank нет голосового канала.
                 voiceButton.setVisibility(tv.supportsVoice() ? View.VISIBLE : View.GONE);
-                View trackpadTab = findViewById(R.id.mode_trackpad);
-                trackpadTab.setVisibility(tv.supportsTouchpad() ? View.VISIBLE : View.GONE);
-                if (!tv.supportsTouchpad() && panelTrackpad.getVisibility() == View.VISIBLE) {
-                    showPanel(0); // нельзя оставаться на скрытой вкладке
+                // Трекпад виден всем: где ТВ разбирает жесты сам (supportsTouchpad) — шлём
+                // сырые motion, иначе (v2) — трекпад локальный: жест → клавиша.
+                if (tv.supportsTouchpad()) {
+                    trackpad().setSender((action, pointerIds, touches) -> {
+                        RemoteTV t = tv();
+                        if (t != null) {
+                            t.motion(action, pointerIds, touches);
+                        }
+                    });
+                } else {
+                    trackpad().setKeySender(keyCode -> {
+                        RemoteTV t = tv();
+                        if (t != null) {
+                            t.pressKey(keyCode);
+                        }
+                    });
                 }
             }
             boolean pairing = state == RemoteTV.State.PAIRING_REQUIRED
@@ -259,12 +271,6 @@ public final class RemoteActivity extends Activity {
                 if (tv != null && tv.state() == RemoteTV.State.CONNECTED) {
                     tv.setComposingText(s.toString(), 1);
                 }
-            }
-        });
-        trackpad().setSender((action, pointerIds, touches) -> {
-            RemoteTV tv = tv();
-            if (tv != null) {
-                tv.motion(action, pointerIds, touches);
             }
         });
 
