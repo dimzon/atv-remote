@@ -92,7 +92,9 @@ jobs:
           echo "Signing key verified: $FINGERPRINT"
 
       - name: Run core-protocol tests
-        run: ./gradlew :core-protocol:test
+        run: |
+          chmod +x gradlew
+          ./gradlew :core-protocol:test
 
       - name: AndroidLint (non-blocking)
         continue-on-error: true
