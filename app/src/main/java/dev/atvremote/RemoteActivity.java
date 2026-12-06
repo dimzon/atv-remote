@@ -20,6 +20,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -35,6 +36,7 @@ public final class RemoteActivity extends Activity {
     private DeviceRepository repository;
     private TextView statusView;
     private TextView titleView;
+    private ImageView protoIcon;
     private TextView imeCaption;
     private View panelDpad;
     private View panelMedia;
@@ -195,7 +197,8 @@ public final class RemoteActivity extends Activity {
             current = repository.forNetwork(NetworkKey.current(RemoteActivity.this)).get(0);
         }
         titleView = findViewById(R.id.title);
-        titleView.setText(current == null ? getString(R.string.connection) : current.name);
+        protoIcon = findViewById(R.id.proto_icon);
+        showHeader(current);
 
         statusView = findViewById(R.id.status);
         imeCaption = findViewById(R.id.ime_caption);
@@ -362,6 +365,20 @@ public final class RemoteActivity extends Activity {
         findViewById(R.id.drawer_scrim).setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
+    /**
+     * Шапка пульта: имя текущего ТВ и знак его протокола.
+     * Без устройства (current == null) остаётся только заголовок «Подключение».
+     */
+    private void showHeader(Device device) {
+        if (titleView != null) {
+            titleView.setText(device == null ? getString(R.string.connection) : device.name);
+        }
+        if (protoIcon != null) {
+            protoIcon.setImageResource(ProtocolIcon.of(device == null ? null : device.protocol));
+            protoIcon.setVisibility(device == null ? View.GONE : View.VISIBLE);
+        }
+    }
+
     /** Выбор другого ТВ из «Подключения» (singleTask: сюда приходит новый intent). */
     @Override
     protected void onNewIntent(Intent intent) {
@@ -382,7 +399,7 @@ public final class RemoteActivity extends Activity {
         if (fingerprint != null) {
             device.fingerprint = fingerprint;
         }
-        titleView.setText(device.name);
+        showHeader(device);
         if (current != null && current.uiKey().equals(device.uiKey())) {
             return;
         }

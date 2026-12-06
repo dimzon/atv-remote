@@ -198,15 +198,8 @@ public final class MainActivity extends ListActivity {
                 ((TextView) view.findViewById(R.id.tv_state)).setText(
                         d.host + ":" + d.port + " · " + protocolLabel(d.protocol)
                                 + (d.paired ? "" : " · не сопряжён"));
-                // Ugoos и CetusPlay — приставки, у каждой своя иконка.
-                int icon = R.drawable.ic_tv;
-                if ("ugoos".equals(d.protocol)) {
-                    icon = R.drawable.ic_tv_box;
-                } else if ("cetus".equals(d.protocol)) {
-                    icon = R.drawable.ic_cetus;
-                } else if ("zank".equals(d.protocol)) {
-                    icon = R.drawable.ic_tv_box;
-                }
+                // Иконка сразу показывает протокол (см. ProtocolIcon — общий с шапкой пульта).
+                int icon = ProtocolIcon.of(d.protocol);
                 ((ImageView) view.findViewById(R.id.tv_icon)).setImageResource(icon);
                 boolean current = service != null && d.uiKey().equals(service.currentUiKey());
                 view.findViewById(R.id.tv_badge).setVisibility(

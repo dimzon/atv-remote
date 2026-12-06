@@ -9,6 +9,9 @@
   `ic_launcher_monochrome.xml` и `mipmap-*/ic_launcher*.png`.
 - `generate_icons.py` — альтернативный набор; из него взята форма иконки
   `ic_play_pause.xml` (remaining варианты при желании можно сгенерировать отсюда же).
+- `protocol-icons/` — иконки протоколов для списка «Подключение»
+  (`ic_proto_v1/v2/ugoog/cetus/zank.xml`): генератор, SVG-исходники и превью.
+  Подробности — в `protocol-icons/README.md`.
 
 ```bash
 python artifacts/tv_remote_icons.py --out <папка> --app-name "ATV Remote" \

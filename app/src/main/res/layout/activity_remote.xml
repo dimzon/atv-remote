@@ -14,6 +14,11 @@
                 android:scaleType="fitCenter" android:padding="10dp"
                 android:background="@drawable/glass_outline_chip"
                 android:contentDescription="@string/menu_desc" />
+            <!-- Знак протокола текущего ТВ: видно, к чему подключены, не открывая список. -->
+            <ImageView android:id="@+id/proto_icon" android:layout_width="26dp"
+                android:layout_height="26dp" android:layout_marginStart="10dp"
+                android:scaleType="fitCenter" android:visibility="gone"
+                android:contentDescription="@null" />
             <TextView android:id="@+id/title" android:layout_width="0dp" android:layout_weight="1"
                 android:layout_height="wrap_content" android:textSize="18sp"
                 android:textStyle="bold" android:paddingStart="10dp" />
