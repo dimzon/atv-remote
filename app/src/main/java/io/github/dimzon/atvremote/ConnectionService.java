@@ -23,8 +23,6 @@ import io.github.dimzon.atvremote.core.ProtocolLog;
 import io.github.dimzon.atvremote.core.RemoteTV;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Держит {@link RemoteTV} выбранного телевизора. Логика протокола и соединения — в core-protocol;
@@ -116,8 +114,6 @@ public final class ConnectionService extends Service {
     private boolean active;
     private RemoteTV.State state = RemoteTV.State.DISCONNECTED;
     private String stateText;
-    private String pendingPin;
-    private CountDownLatch pinLatch;
 
     public final class LocalBinder extends android.os.Binder {
         public ConnectionService service() {
@@ -368,34 +364,28 @@ public final class ConnectionService extends Service {
 
     /**
      * Сопряжение. PIN вводится после того, как ТВ показал код: первый вызов стартует сессию
-     * и ждёт код, submitPin() его доставляет. Код на экране ТВ должен оставаться на экране до
-     * ввода: сервис ТВ отменяет сессию (generic 400), как только диалог уходит с переднего плана.
+     * и ждёт код, submitPin() его доставляет. Владеет кодом ядро ({@link RemoteTV#submitPairingPin}),
+     * так что доставка не зависит от того, сколько раз сессия перезапускалась. Код на экране ТВ
+     * должен оставаться на экране до ввода: сервис ТВ отменяет сессию (generic 400), как только
+     * диалог уходит с переднего плана.
      */
     public void pair(String initialPin) {
         RemoteTV tv = remote;
         if (tv == null) {
             return;
         }
-        pendingPin = initialPin;
-        CountDownLatch latch = new CountDownLatch(1);
-        pinLatch = latch;
         if (initialPin != null && !initialPin.isEmpty()) {
-            latch.countDown();
+            tv.startPairing(() -> initialPin);
+        } else {
+            tv.startPairing(() -> tv.awaitPairingPin(PIN_TIMEOUT_SECONDS * 1000));
         }
-        tv.startPairing(() -> {
-            try {
-                return latch.await(PIN_TIMEOUT_SECONDS, TimeUnit.SECONDS) ? pendingPin : null;
-            } catch (InterruptedException e) {
-                return null;
-            }
-        });
     }
 
     /** Доставить код с экрана ТВ в уже запущенную сессию сопряжения. */
     public void submitPin(String pin) {
-        pendingPin = pin;
-        if (pinLatch != null) {
-            pinLatch.countDown();
+        RemoteTV tv = remote;
+        if (tv != null) {
+            tv.submitPairingPin(pin);
         }
     }
 
@@ -413,10 +403,6 @@ public final class ConnectionService extends Service {
 
     /** Отмена сопряжения: прерываем сессию и закрываем связь с ТВ. */
     public void cancelPairing() {
-        pendingPin = null;
-        if (pinLatch != null) {
-            pinLatch.countDown();
-        }
         RemoteTV tv = remote;
         if (tv != null) {
             tv.disconnect();

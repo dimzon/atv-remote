@@ -129,6 +129,8 @@ public abstract class RemoteTV implements AutoCloseable {
     private boolean active;
     private int reconnectAttempt;
     private int pairingSession;
+    /** Код с экрана ТВ для текущей сессии сопряжения; доставляет {@link #submitPairingPin}. */
+    private volatile String pairingPin;
     private ScheduledFuture<?> reconnectTimer;
     private ScheduledFuture<?> voiceTimer;
 
@@ -347,6 +349,7 @@ public abstract class RemoteTV implements AutoCloseable {
             if (state == State.PAIRING) {
                 return;
             }
+            pairingPin = null; // новая сессия — ждём код нового диалога
             cancel(reconnectTimer);
             stopVoice();
             final int session = ++pairingSession;
@@ -376,6 +379,38 @@ public abstract class RemoteTV implements AutoCloseable {
             thread.setDaemon(true);
             thread.start();
         });
+    }
+
+    /**
+     * Доставить код с экрана ТВ в текущую сессию сопряжения. Ядро само владеет кодом:
+     * что бы ни происходило с сессиями (перезапуск, отмена), поставщик PIN всегда читает
+     * последнее значение отсюда — рассинхрон «латч не той сессии» невозможен.
+     */
+    public final void submitPairingPin(String pin) {
+        log.log("pairing pin submitted (" + (pin == null ? -1 : pin.length()) + " chars)");
+        pairingPin = pin;
+    }
+
+    /**
+     * Поставщику PIN из {@link #startPairing}: ждать код от {@link #submitPairingPin}.
+     * Опрос вместо блокировки — отмена сессии (закрытие сокета) не оставляет висящих ждущих.
+     */
+    public final String awaitPairingPin(long timeoutMs) {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline) {
+            String pin = pairingPin;
+            if (pin != null) {
+                pairingPin = null; // код одноразовый: потреблён живой сессией
+                log.log("pairing pin delivered to session");
+                return pin;
+            }
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                return null;
+            }
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------ голос
@@ -549,6 +584,7 @@ public abstract class RemoteTV implements AutoCloseable {
         if (value != State.RECONNECTING) {
             reconnectInSeconds = 0;
         }
+        log.log("state " + value + (detail.isEmpty() ? "" : " (" + detail + ")"));
         listener.onState(value, detail);
     }
 

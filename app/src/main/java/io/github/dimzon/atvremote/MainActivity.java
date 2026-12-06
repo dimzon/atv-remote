@@ -243,6 +243,13 @@ public final class MainActivity extends ListActivity {
 
     /** Проверка кандидата на потоке очереди: все протоколы, затем обновление репозитория. */
     private void probeAndStore(String host, int port, String name, String source) {
+        // Пока идёт сопряжение — пробы молчим: TLS-проба в бокс с живой Polo-сессией
+        // убивает её (сервер сопряжения не переживает второго клиента), и «код исчезает
+        // с экрана», а секрет уходит в мёртвую сессию.
+        ConnectionService svc = service;
+        if (svc != null && svc.isPairing()) {
+            return;
+        }
         List<TvProber.Result> results = TvProber.probeAll(host, port, identity, name, log);
         for (TvProber.Result result : results) {
             log.log("probe " + host + ":" + port + " tv=" + result.tv
