@@ -116,7 +116,8 @@ public final class MainActivity extends ListActivity {
             Device device = devices.get(position);
             repository.remove(device);
             refresh();
-            Toast.makeText(this, "Удалено: " + device.name, Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, getString(R.string.deleted_tv, device.name),
+                    Toast.LENGTH_SHORT).show();
             return true;
         });
 
@@ -197,7 +198,7 @@ public final class MainActivity extends ListActivity {
                 ((TextView) view.findViewById(R.id.tv_name)).setText(d.name);
                 ((TextView) view.findViewById(R.id.tv_state)).setText(
                         d.host + ":" + d.port + " · " + protocolLabel(d.protocol)
-                                + (d.paired ? "" : " · не сопряжён"));
+                                + (d.paired ? "" : getString(R.string.not_paired)));
                 // Иконка сразу показывает протокол (см. ProtocolIcon — общий с шапкой пульта).
                 int icon = ProtocolIcon.of(d.protocol);
                 ((ImageView) view.findViewById(R.id.tv_icon)).setImageResource(icon);
