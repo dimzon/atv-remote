@@ -6,11 +6,16 @@ package io.github.dimzon.atvremote;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.ProgressDialog;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.ServiceConnection;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.text.Editable;
@@ -26,6 +31,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import io.github.dimzon.atvremote.core.ImeInfo;
+import java.io.File;
 import io.github.dimzon.atvremote.core.RemoteTV;
 
 public final class RemoteActivity extends Activity {
@@ -67,6 +73,12 @@ public final class RemoteActivity extends Activity {
     private int currentTab;
     /** Вкладка, с которой пользователя выдернул SHOWIME; в неё возвращаем после HIDE_IME. */
     private int tabBeforeIme;
+    /** Обновлятор: защита от повторного нажатия, пока идёт проверка или скачивание. */
+    private boolean updateBusy;
+    /** Обновлятор: диалог прогресса скачивания; закрывается и в onDestroy. */
+    private ProgressDialog updateProgress;
+    /** Обновлятор: статусы сессии PackageInstaller (PENDING_USER_ACTION → системный диалог). */
+    private BroadcastReceiver updateReceiver;
 
     /** Все колбэки сервиса приходят на главном потоке. */
     private final ConnectionService.Callback serviceCallback = new ConnectionService.Callback() {
@@ -280,6 +292,34 @@ public final class RemoteActivity extends Activity {
             finish(); // отмена сопряжения: возвращаемся к списку, ничего не переключив
         });
 
+        // Обновлятор: сюда PackageInstaller присылает статус сессии установки.
+        updateReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -1);
+                if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                    Intent confirm = Build.VERSION.SDK_INT >= 33
+                            ? intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class)
+                            : intent.getParcelableExtra(Intent.EXTRA_INTENT);
+                    if (confirm != null) {
+                        confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(confirm);
+                    }
+                } else if (status != PackageInstaller.STATUS_SUCCESS) {
+                    String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+                    Toast.makeText(RemoteActivity.this,
+                            getString(R.string.update_failed, message == null ? "?" : message),
+                            Toast.LENGTH_SHORT).show();
+                }
+            }
+        };
+        IntentFilter updateFilter = new IntentFilter(UpdateChecker.statusAction(this));
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(updateReceiver, updateFilter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(updateReceiver, updateFilter);
+        }
+
         bindService(new Intent(this, ConnectionService.class), connection, Context.BIND_AUTO_CREATE);
         keyButton(R.id.btn_home, KeyEvent.KEYCODE_HOME);
         keyButton(R.id.btn_back, KeyEvent.KEYCODE_BACK);
@@ -434,10 +474,8 @@ public final class RemoteActivity extends Activity {
                 .setTitle(R.string.about)
                 .setMessage(getString(R.string.about_text) + "\n\n"
                         + getString(R.string.about_version, version))
-                .setNeutralButton(R.string.check_version,
-                        (d, w) -> Toast.makeText(this, R.string.update_stub, Toast.LENGTH_SHORT).show())
-                .setNegativeButton(R.string.update,
-                        (d, w) -> Toast.makeText(this, R.string.update_stub, Toast.LENGTH_SHORT).show())
+                .setNeutralButton(R.string.check_version, (d, w) -> checkForUpdates())
+                .setNegativeButton(R.string.update, (d, w) -> checkForUpdates())
                 .setPositiveButton(android.R.string.ok, null)
                 .show();
     }
@@ -661,10 +699,126 @@ public final class RemoteActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (updateReceiver != null) {
+            try {
+                unregisterReceiver(updateReceiver);
+            } catch (IllegalArgumentException ignored) {
+                // уже разрегистрирован
+            }
+        }
+        if (updateProgress != null) {
+            updateProgress.dismiss();
+            updateProgress = null;
+        }
         if (service != null) {
             service.unregister(serviceCallback);
         }
         unbindService(connection);
         super.onDestroy();
+    }
+
+    private String currentVersion() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
+     * Обновлятор: проверить GitHub Releases, предложить свежую версию, скачать и отдать
+     * в PackageInstaller. Обе кнопки «О программе» (проверить/обновить) идут этим путём.
+     */
+    private void checkForUpdates() {
+        if (updateBusy) {
+            return;
+        }
+        updateBusy = true;
+        String version = currentVersion();
+        new Thread(() -> {
+            UpdateChecker.UpdateInfo found = null;
+            String failure = null;
+            try {
+                found = UpdateChecker.check(version);
+            } catch (Exception e) {
+                failure = String.valueOf(e.getMessage());
+            }
+            final UpdateChecker.UpdateInfo info = found;
+            final String problem = failure;
+            runOnUiThread(() -> {
+                updateBusy = false;
+                if (isFinishing()) {
+                    return;
+                }
+                if (problem != null) {
+                    Toast.makeText(this, getString(R.string.update_failed, problem),
+                            Toast.LENGTH_SHORT).show();
+                } else if (info == null) {
+                    Toast.makeText(this, R.string.update_up_to_date, Toast.LENGTH_SHORT).show();
+                } else {
+                    long mb = (info.sizeBytes + 1048575) / 1048576;
+                    new AlertDialog.Builder(this)
+                            .setTitle(R.string.update)
+                            .setMessage(getString(R.string.update_available,
+                                    info.versionName, (int) mb))
+                            .setPositiveButton(R.string.update,
+                                    (d, w) -> downloadUpdate(info))
+                            .setNegativeButton(R.string.cancel, null)
+                            .show();
+                }
+            });
+        }, "atv-update").start();
+    }
+
+    private void downloadUpdate(final UpdateChecker.UpdateInfo info) {
+        if (updateBusy) {
+            return;
+        }
+        updateBusy = true;
+        @SuppressWarnings("deprecation")
+        ProgressDialog progress = new ProgressDialog(this);
+        updateProgress = progress;
+        progress.setTitle(R.string.update_downloading);
+        progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
+        progress.setMax(100);
+        progress.setCanceledOnTouchOutside(false);
+        progress.show();
+        new Thread(() -> {
+            File ready = null;
+            String failure = null;
+            try {
+                ready = UpdateChecker.download(this, info, percent -> runOnUiThread(() -> {
+                    ProgressDialog p = updateProgress;
+                    if (p != null) {
+                        p.setProgress(percent);
+                    }
+                }));
+            } catch (Exception e) {
+                failure = String.valueOf(e.getMessage());
+            }
+            final File apk = ready;
+            final String problem = failure;
+            runOnUiThread(() -> {
+                updateBusy = false;
+                if (updateProgress != null) {
+                    updateProgress.dismiss();
+                    updateProgress = null;
+                }
+                if (isFinishing()) {
+                    return;
+                }
+                if (problem != null || apk == null) {
+                    Toast.makeText(this, getString(R.string.update_failed,
+                            problem == null ? "?" : problem), Toast.LENGTH_SHORT).show();
+                } else {
+                    try {
+                        UpdateChecker.install(this, apk, UpdateChecker.statusAction(this));
+                    } catch (Exception e) {
+                        Toast.makeText(this, getString(R.string.update_failed,
+                                String.valueOf(e.getMessage())), Toast.LENGTH_SHORT).show();
+                    }
+                }
+            });
+        }, "atv-download").start();
     }
 }

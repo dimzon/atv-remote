@@ -76,7 +76,10 @@
     <string name="update">Обновить</string>
     <string name="about_version">Версия %1$s · GPL-3.0</string>
     <string name="about_text">Пассатижи — собственный пульт для Android TV: старый v1, новый v2, Ugoos, CetusPlay и Zank.</string>
-    <string name="update_stub">Пока не реализовано</string>
+    <string name="update_up_to_date">У вас последняя версия</string>
+    <string name="update_available">Доступна версия %1$s (%2$d МБ). Обновить?</string>
+    <string name="update_downloading">Скачивание обновления…</string>
+    <string name="update_failed">Не удалось обновить: %s</string>
     <string name="deleted_tv">Удалено: %s</string>
     <string name="not_paired"> · не сопряжён</string>
 </resources>

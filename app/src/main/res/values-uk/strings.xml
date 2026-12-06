@@ -76,7 +76,10 @@
     <string name="update">Оновити</string>
     <string name="about_version">Версія %1$s · GPL-3.0</string>
     <string name="about_text">Пасатижі — власний пульт для Android TV: старий v1, новий v2, Ugoos, CetusPlay і Zank.</string>
-    <string name="update_stub">Ще не реалізовано</string>
+    <string name="update_up_to_date">У вас остання версія</string>
+    <string name="update_available">Доступна версія %1$s (%2$d МБ). Оновити?</string>
+    <string name="update_downloading">Завантаження оновлення…</string>
+    <string name="update_failed">Не вдалося оновити: %s</string>
     <string name="deleted_tv">Видалено: %s</string>
     <string name="not_paired"> · не спарений</string>
 </resources>
