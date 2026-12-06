@@ -315,7 +315,11 @@ def app_full_svg(mask: str = "squircle") -> str:
         f'viewBox="0 0 108 108" fill="none">'
         f'<defs>{clip}</defs>'
         f'<g clip-path="url(#m)">{app_background_svg()}</g>'
+        # Тот же поворот/масштаб, что в ic_launcher_foreground.xml: без него
+        # legacy-иконка расходится с adaptive на Android 8+.
+        f'<g transform="translate(54,54) rotate(30) scale(1.2) translate(-54,-54)">'
         f'{app_foreground_shapes()}'
+        f'</g>'
         f'</svg>'
     )
 
