@@ -25,3 +25,5 @@ keystore.properties
 
 __pycache__/
 *.pyc
+keystore/
+*.jks
