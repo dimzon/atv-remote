@@ -63,6 +63,10 @@ public final class RemoteActivity extends Activity {
     private boolean voiceHolding;
     /** Разрешение на микрофон запрошено именно из push-to-talk. */
     private boolean voicePermissionFromHold;
+    /** Активная вкладка пульта: 0 dpad, 1 трекпад, 2 клавиатура, 3 «пульт». */
+    private int currentTab;
+    /** Вкладка, с которой пользователя выдернул SHOWIME; в неё возвращаем после HIDE_IME. */
+    private int tabBeforeIme;
 
     /** Все колбэки сервиса приходят на главном потоке. */
     private final ConnectionService.Callback serviceCallback = new ConnectionService.Callback() {
@@ -132,6 +136,11 @@ public final class RemoteActivity extends Activity {
         @Override
         public void onShowIme(ImeInfo info) {
             // ТВ открыл поле ввода: показываем клавиатуру и зеркалим её текст на ТВ.
+            // Запоминаем вкладку, чтобы при закрытии поля вернуть пользователя туда,
+            // откуда он был выдёрнут (иначе свайп по трекпаду «сам» переключал страницы).
+            if (!imeSession) {
+                tabBeforeIme = currentTab;
+            }
             imeSession = true;
             imeActionId = info != null && info.actionId != 0 ? info.actionId : 6;
             String field = info == null ? null
@@ -150,7 +159,7 @@ public final class RemoteActivity extends Activity {
             imeSession = false;
             imeCaption.setVisibility(View.GONE);
             clearTextField();
-            showPanel(0);
+            showPanel(tabBeforeIme); // вернуть на вкладку до IME, а не безусловно на D-pad
         }
     };
 
@@ -574,6 +583,7 @@ public final class RemoteActivity extends Activity {
     }
 
     private void showPanel(int index) {
+        currentTab = index;
         panelDpad.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
         panelTrackpad.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
         panelKeyboard.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
