@@ -336,6 +336,12 @@ public final class ConnectionService extends Service {
         return device == null ? null : device.key();
     }
 
+    /** Ключ с протоколом — для галочки «текущий ТВ»: v1 и v2 делят host:port. */
+    public String currentUiKey() {
+        Device device = current;
+        return device == null ? null : device.uiKey();
+    }
+
     public void disconnect() {
         current = null;
         handler.post(() -> {

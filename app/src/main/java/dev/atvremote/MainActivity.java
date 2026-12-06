@@ -208,7 +208,7 @@ public final class MainActivity extends ListActivity {
                     icon = R.drawable.ic_tv_box;
                 }
                 ((ImageView) view.findViewById(R.id.tv_icon)).setImageResource(icon);
-                boolean current = service != null && d.key().equals(service.currentKey());
+                boolean current = service != null && d.uiKey().equals(service.currentUiKey());
                 view.findViewById(R.id.tv_badge).setVisibility(
                         current ? View.VISIBLE : View.GONE);
                 return view;

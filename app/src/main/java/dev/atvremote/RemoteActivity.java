@@ -158,7 +158,7 @@ public final class RemoteActivity extends Activity {
             service = ((ConnectionService.LocalBinder) binder).service();
             service.register(serviceCallback);
             // Сервис переживает Activity (поворот экрана): переподключаемся только к другому ТВ.
-            if (current != null && !current.key().equals(service.currentKey())) {
+            if (current != null && !current.uiKey().equals(service.currentUiKey())) {
                 service.connect(current);
             }
             if (resumed) {
@@ -383,7 +383,7 @@ public final class RemoteActivity extends Activity {
             device.fingerprint = fingerprint;
         }
         titleView.setText(device.name);
-        if (current != null && current.key().equals(device.key())) {
+        if (current != null && current.uiKey().equals(device.uiKey())) {
             return;
         }
         current = device;

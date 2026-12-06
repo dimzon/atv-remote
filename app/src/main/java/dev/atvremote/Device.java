@@ -32,4 +32,12 @@ public final class Device {
     public String key() {
         return host + ":" + port;
     }
+
+    /**
+     * Ключ для UI/выбора: протокол важен, потому что v1 и v2 делят один host:port,
+     * и без него галочка «текущий ТВ» загоралась бы сразу у обеих строк.
+     */
+    public String uiKey() {
+        return host + ":" + port + ":" + (protocol == null ? "" : protocol);
+    }
 }
