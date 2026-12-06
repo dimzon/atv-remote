@@ -24,7 +24,7 @@ tasks.register('cetusLive', JavaExec) {
     group = 'verification'
     description = 'Live CetusPlay UDP client: connect and send a key to a real server.'
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.atvremote.core.CetusLive'
+    mainClass = 'io.github.dimzon.atvremote.core.CetusLive'
     standardInput = System.in
 }
 
@@ -32,6 +32,6 @@ tasks.register('livePair', JavaExec) {
     group = 'verification'
     description = 'Pairs with a real TV box and checks the control channel (JVM client, no Android).'
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'dev.atvremote.core.LivePair'
+    mainClass = 'io.github.dimzon.atvremote.core.LivePair'
     standardInput = System.in
 }

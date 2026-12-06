@@ -57,14 +57,14 @@
             android:clipChildren="false" android:clipToPadding="false">
 
             <!-- Резерв сверху под тройку кружков (8dp + 80dp + 12dp), чтобы ничего не налезало. -->
-            <dev.atvremote.DpadView android:id="@+id/dpad"
+            <io.github.dimzon.atvremote.DpadView android:id="@+id/dpad"
                 android:layout_width="match_parent" android:layout_height="match_parent"
                 android:layout_gravity="center"
                 android:layout_marginStart="40dp" android:layout_marginEnd="40dp"
                 android:layout_marginTop="100dp" />
 
             <!-- Тачпад ниже тройки кружков: стекло как у кнопок, фон просвечивает. -->
-            <dev.atvremote.TrackpadView android:id="@+id/panel_trackpad"
+            <io.github.dimzon.atvremote.TrackpadView android:id="@+id/panel_trackpad"
                 android:layout_width="match_parent" android:layout_height="match_parent"
                 android:layout_marginTop="100dp"
                 android:background="@drawable/trackpad_bg" android:visibility="gone" />

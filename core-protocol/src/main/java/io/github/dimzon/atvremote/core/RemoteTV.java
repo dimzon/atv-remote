@@ -1,0 +1,607 @@
+/*
+ * ATV Remote — собственный пульт для ТВ-боксов Android TV.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.dimzon.atvremote.core;
+
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Один телевизор, которым управляет пульт. UI знает только этот класс: вызывает его методы
+ * и слушает {@link Listener}. Формат сообщений — деталь подкласса: {@link RemoteTvV1} — старый
+ * протокол Android TV Remote, новый (protobuf) появится рядом с ним.
+ *
+ * <p>Здесь живёт общая для протоколов логика: автомат состояний, переподключение, сессии
+ * сопряжения и голосового поиска. Методы можно вызывать с любого потока; пока ТВ не подключён,
+ * команды ввода игнорируются. Колбэки приходят на собственственный поток объекта, строго по
+ * одному.
+ */
+public abstract class RemoteTV implements AutoCloseable {
+    /** Старый протокол (двоичные пакеты Polo/TCP) — идентификатор для {@link #create}. */
+    public static final String LEGACY = "v1";
+    /** Второй протокол (protobuf) — предварительная реализация, see docs. */
+    public static final String V2 = "v2";
+
+    /** Ugoos Remote (Kryonet: TCP 54555, UDP 54777, AES-128-CTR команды). */
+    public static final String UGOOS = "ugoos";
+
+    /** CetusPlay / Wukong (локальный UDP 12305, без сопряжения). */
+    public static final String CETUS = "cetus";
+
+    /** Zank Remote (UDP 1028, текстовые команды, без сопряжения). */
+    public static final String ZANK = "zank";
+
+    public enum State {
+        /** Не подключены и не пытаемся. */
+        DISCONNECTED,
+        /** Устанавливаем соединение (для v1 — включая CONFIGURE). */
+        CONNECTING,
+        /** Наш сертификат ТВ не знает: нужно сопряжение через {@link #startPairing}. */
+        PAIRING_REQUIRED,
+        /** Идёт сопряжение: ждём код с экрана ТВ. */
+        PAIRING,
+        /** Можно управлять. */
+        CONNECTED,
+        /** Связь оборвалась, переподключаемся: следующая попытка через {@link #reconnectInSeconds()}. */
+        RECONNECTING,
+        /** Связь оборвалась, пока пульт был неактивен; подключимся, когда он вернётся на экран. */
+        CONNECTION_LOST,
+        /** ТВ отклонил нашу конфигурацию — повторять попытки бессмысленно. */
+        FAILED
+    }
+
+    public interface Listener {
+        /** Состояние изменилось; detail — пояснение или причина (может быть пустым). */
+        void onState(State state, String detail);
+
+        /** Сопряжение удалось: в IdentityStore появился сертификат ТВ — его нужно сохранить. */
+        void onIdentityChanged();
+
+        /** ТВ открыл наш микрофон: посылайте звук через {@link #sendVoice}. */
+        void onVoiceStarted();
+
+        /** Микрофон закрыт: ТВ закончил слушать или поиск остановлен. */
+        void onVoiceStopped();
+
+        /** Голосовой поиск не удался (ТВ не открыл микрофон и т. п.). */
+        void onVoiceFailed(String reason);
+
+        /** ТВ просит ввод: на нём стало активно поле ввода (info может быть null). */
+        default void onShowIme(ImeInfo info) {
+        }
+
+        /** Поле ввода на ТВ закрылось: клавиатуру пульта можно спрятать. */
+        default void onHideIme() {
+        }
+    }
+
+    /** Поставщик кода сопряжения: блокирует, пока пользователь не введёт код с экрана ТВ; null — отмена. */
+    public interface PinSupplier {
+        String get();
+    }
+
+    /** Формат звука для {@link #sendVoice}: несжатые целые сэмплы (little-endian). */
+    public static final class VoiceFormat {
+        public static final VoiceFormat PCM_8000_MONO_16 = new VoiceFormat(8000, 1, 16);
+
+        public final int sampleRate;
+        public final int channels;
+        public final int bitsPerSample;
+
+        public VoiceFormat(int sampleRate, int channels, int bitsPerSample) {
+            this.sampleRate = sampleRate;
+            this.channels = channels;
+            this.bitsPerSample = bitsPerSample;
+        }
+
+        /** Размер порции звука длительностью {@code ms} миллисекунд. */
+        public int bytesPer(int ms) {
+            return sampleRate * channels * (bitsPerSample / 8) * ms / 1000;
+        }
+    }
+
+    /** Те же значения, что у android.view.MotionEvent / KeyEvent: DOWN=0, UP=1, MOVE=2. */
+    public static final int ACTION_DOWN = 0;
+    public static final int ACTION_UP = 1;
+    public static final int ACTION_MOVE = 2;
+
+    private static final long RECONNECT_MAX_MS = 10000;
+    private static final long VOICE_OPEN_TIMEOUT_MS = 5000;
+
+    private final ProtocolLog log;
+    private final Listener listener;
+    private final long voiceOpenTimeoutMs;
+    private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread thread = new Thread(r, "atv-remote");
+        thread.setDaemon(true);
+        return thread;
+    });
+    // Состояние, которое читают другие потоки.
+    private volatile State state = State.DISCONNECTED;
+    private volatile String detail = "";
+    private volatile int reconnectInSeconds;
+    private volatile boolean voiceRequested;
+    private volatile boolean listening;
+    // Остальное — только на потоке executor.
+    private boolean active;
+    private int reconnectAttempt;
+    private int pairingSession;
+    private ScheduledFuture<?> reconnectTimer;
+    private ScheduledFuture<?> voiceTimer;
+
+    protected RemoteTV(ProtocolLog log, Listener listener) {
+        this(log, listener, VOICE_OPEN_TIMEOUT_MS);
+    }
+
+    RemoteTV(ProtocolLog log, Listener listener, long voiceOpenTimeoutMs) {
+        this.log = log;
+        this.listener = listener;
+        this.voiceOpenTimeoutMs = voiceOpenTimeoutMs;
+    }
+
+    /** Телевизор на нужном протоколе. Пока один — старый ({@link #LEGACY}). */
+    public static RemoteTV create(String protocol, String host, int port, String clientName,
+                                  IdentityStore identity, ProtocolLog log, Listener listener) {
+        if (LEGACY.equals(protocol)) {
+            return new RemoteTvV1(host, port, clientName, identity, log, listener);
+        }
+        if (V2.equals(protocol)) {
+            return new RemoteTvV2(host, port, clientName, identity, log, listener);
+        }
+        if (UGOOS.equals(protocol)) {
+            return new RemoteTvUgoos(host, port, clientName, identity, log, listener);
+        }
+        if (CETUS.equals(protocol)) {
+            return new RemoteTvCetus(host, port, clientName, identity, log, listener);
+        }
+        if (ZANK.equals(protocol)) {
+            return new RemoteTvZank(host, port, clientName, identity, log, listener);
+        }
+        throw new IllegalArgumentException("unknown protocol: " + protocol);
+    }
+
+    // ------------------------------------------------------------------ состояние
+
+    public final State state() {
+        return state;
+    }
+
+    /** Пояснение состояния: причина ошибки или обрыва (пусто, если пояснять нечего). */
+    public final String detail() {
+        return detail;
+    }
+
+    /** Через сколько секунд очередная попытка переподключения (0 — не ждём). */
+    public final int reconnectInSeconds() {
+        return reconnectInSeconds;
+    }
+
+    /** Голосовой поиск запрошен или идёт. */
+    public final boolean isVoiceActive() {
+        return voiceRequested || listening;
+    }
+
+    /**
+     * Умеет ли протокол голосовой поиск: ТВ открывает микрофон и принимает PCM через
+     * {@link #sendVoice}. UI скрывает кнопку микрофона у протоколов, где этого нет.
+     */
+    public boolean supportsVoice() {
+        return true;
+    }
+
+    /**
+     * Умеет ли протокол трекпад/указатель (motion). UI скрывает вкладку трекпада, если нет.
+     */
+    public boolean supportsTouchpad() {
+        return true;
+    }
+
+    // ------------------------------------------------------------------ соединение
+
+    /** Подключиться (и переподключаться при обрывах, пока пульт активен). */
+    public final void connect() {
+        onThread(() -> {
+            if (state == State.CONNECTING || state == State.CONNECTED || state == State.PAIRING) {
+                return;
+            }
+            attempt();
+        });
+    }
+
+    /** Отключиться и не переподключаться, пока снова не вызовут {@link #connect}. */
+    public final void disconnect() {
+        onThread(() -> {
+            if (state == State.PAIRING) {
+                abortPairing();
+            }
+            pairingSession++; // идущее сопряжение больше не актуально
+            cancel(reconnectTimer);
+            stopVoice();
+            closeLink();
+            setState(State.DISCONNECTED, "");
+        });
+    }
+
+    /** Отключиться и освободить поток объекта; после этого телевизором пользоваться нельзя. */
+    @Override
+    public final void close() {
+        disconnect();
+        executor.shutdown();
+    }
+
+    /**
+     * Экран пульта на переднем плане. Активному пульту соединение нужно держать (обрыв →
+     * переподключение), неактивному — не будить сеть понапрасну: подключимся, когда пульт
+     * вернётся на экран. С уходом с экрана останавливается и голосовой поиск.
+     */
+    public final void setActive(boolean value) {
+        onThread(() -> {
+            if (active == value) {
+                return;
+            }
+            active = value;
+            if (state == State.CONNECTING || state == State.CONNECTED) {
+                linkActive(value);
+            }
+            if (!value) {
+                stopVoice();
+            } else if (state == State.CONNECTION_LOST) {
+                attempt();
+            }
+        });
+    }
+
+    private void attempt() {
+        cancel(reconnectTimer);
+        reconnectTimer = null;
+        setState(State.CONNECTING, reconnectAttempt == 0 ? "" : "attempt " + (reconnectAttempt + 1));
+        openLink();
+    }
+
+    // ------------------------------------------------------------------ ввод
+
+    /** Полное нажатие клавиши (keyCode — из android.view.KeyEvent): DOWN, затем UP. */
+    public final void pressKey(int keyCode) {
+        onThread(() -> {
+            if (state == State.CONNECTED) {
+                sendKey(ACTION_DOWN, keyCode);
+                sendKey(ACTION_UP, keyCode);
+            }
+        });
+    }
+
+    /** Отдельное событие клавиши: action — {@link #ACTION_DOWN} или {@link #ACTION_UP}. */
+    public final void sendKeyEvent(int action, int keyCode) {
+        onThread(() -> {
+            if (state == State.CONNECTED) {
+                sendKey(action, keyCode);
+            }
+        });
+    }
+
+    /** Жест по трекпаду: action — полный MotionEvent.getAction(), пиксели экрана телефона. */
+    public final void motion(int action, int[] pointerIds, Touch... touches) {
+        onThread(() -> {
+            if (state == State.CONNECTED) {
+                sendMotion(action, pointerIds, touches);
+            }
+        });
+    }
+
+    /** Ввод текста в поле на ТВ (как commitText у InputConnection). */
+    public final void commitText(String text, int newCursorPosition) {
+        onThread(() -> {
+            if (state == State.CONNECTED) {
+                sendCommitText(text, newCursorPosition);
+            }
+        });
+    }
+
+    /** Предварительный текст в поле на ТВ (как setComposingText у InputConnection). */
+    public final void setComposingText(String text, int newCursorPosition) {
+        onThread(() -> {
+            if (state == State.CONNECTED) {
+                sendSetComposingText(text, newCursorPosition);
+            }
+        });
+    }
+
+    /** Действие редактора: imeEditorAction из android.view.inputmethod.EditorInfo. */
+    public final void performEditorAction(int action) {
+        onThread(() -> {
+            if (state == State.CONNECTED) {
+                sendEditorAction(action);
+            }
+        });
+    }
+
+    /** Удалить символы вокруг курсора в поле на ТВ (как deleteSurroundingText у InputConnection). */
+    public final void deleteSurroundingText(int beforeLength, int afterLength) {
+        onThread(() -> {
+            if (state == State.CONNECTED) {
+                sendDeleteSurroundingText(beforeLength, afterLength);
+            }
+        });
+    }
+
+    /** Завершить composing-текст в поле на ТВ (как finishComposingText у InputConnection). */
+    public final void finishComposingText() {
+        onThread(() -> {
+            if (state == State.CONNECTED) {
+                sendFinishComposingText();
+            }
+        });
+    }
+
+    // ------------------------------------------------------------------ сопряжение
+
+    /**
+     * Сопряжение: ТВ покажет код, его вернёт {@code code}. По успехе сертификат ТВ уже
+     * в IdentityStore ({@link Listener#onIdentityChanged}) и начинается подключение.
+     */
+    public final void startPairing(PinSupplier code) {
+        onThread(() -> {
+            if (state == State.PAIRING) {
+                return;
+            }
+            cancel(reconnectTimer);
+            stopVoice();
+            final int session = ++pairingSession;
+            closeLink();
+            setState(State.PAIRING, "waiting for the code");
+            Thread thread = new Thread(() -> {
+                String failure = null;
+                try {
+                    runPairing(code);
+                } catch (Exception e) {
+                    failure = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                }
+                final String reason = failure;
+                onThread(() -> {
+                    if (session != pairingSession) {
+                        return; // отменено
+                    }
+                    if (reason == null) {
+                        listener.onIdentityChanged();
+                        reconnectAttempt = 0;
+                        attempt();
+                    } else {
+                        setState(State.PAIRING_REQUIRED, reason);
+                    }
+                });
+            }, "atv-remote-pairing");
+            thread.setDaemon(true);
+            thread.start();
+        });
+    }
+
+    // ------------------------------------------------------------------ голос
+
+    /** Формат, в котором {@link #sendVoice} ждёт звук. */
+    public VoiceFormat voiceFormat() {
+        return VoiceFormat.PCM_8000_MONO_16;
+    }
+
+    /** Попросить ТВ открыть наш микрофон; звук шлём после {@link Listener#onVoiceStarted}. */
+    public final void startVoiceSearch() {
+        onThread(() -> {
+            if (state != State.CONNECTED || listening || !supportsVoice()) {
+                return;
+            }
+            // Как в оригинале: повторное нажатие до открытия микрофона шлёт ещё один
+            // START_VOICE — ТВ переживает дубли, а молчаливый гард делал голос «через раз».
+            voiceRequested = true;
+            requestVoice();
+            voiceTimer = executor.schedule(() -> guarded(() -> {
+                if (!voiceRequested) {
+                    return;
+                }
+                voiceRequested = false;
+                endVoice(); // ТВ не ответил — отзываем запрос
+                listener.onVoiceFailed("TV did not open the microphone");
+            }), voiceOpenTimeoutMs, TimeUnit.MILLISECONDS);
+        });
+    }
+
+    /** Закончить голосовой поиск: пользователь передумал или микрофон недоступен. */
+    public final void stopVoiceSearch() {
+        onThread(this::stopVoice);
+    }
+
+    /** Порция звука в формате {@link #voiceFormat()} — уходит ТВ, пока микрофон открыт. */
+    public final void sendVoice(byte[] pcm) {
+        onThread(() -> {
+            if (listening) {
+                sendVoiceOnLink(pcm);
+            }
+        });
+    }
+
+    private void stopVoice() {
+        cancel(voiceTimer);
+        voiceTimer = null;
+        boolean was = voiceRequested || listening;
+        boolean wasListening = listening;
+        voiceRequested = false;
+        listening = false;
+        if (wasListening) {
+            endVoice();
+        }
+        if (was) {
+            listener.onVoiceStopped();
+        }
+    }
+
+    // ------------------------------------------------------------------ события подкласса
+
+    /** Канал готов: ТВ принял конфигурацию, можно управлять. */
+    protected final void ready() {
+        onThread(() -> {
+            reconnectAttempt = 0;
+            setState(State.CONNECTED, "");
+        });
+    }
+
+    /** ТВ отклонил конфигурацию; повторять попытки бессмысленно. */
+    protected final void rejected(String reason) {
+        onThread(() -> {
+            closeLink();
+            setState(State.FAILED, reason);
+        });
+    }
+
+    /** Канал оборвался или не открылся. */
+    protected final void linkLost(String reason) {
+        onThread(() -> {
+            stopVoice();
+            if (state != State.CONNECTING && state != State.CONNECTED
+                    && state != State.RECONNECTING) {
+                return; // канал уже закрыли сами
+            }
+            if (!active) {
+                setState(State.CONNECTION_LOST, reason);
+                return;
+            }
+            long delay = Math.min(1000L << Math.min(reconnectAttempt, 4), RECONNECT_MAX_MS);
+            reconnectAttempt++;
+            reconnectInSeconds = (int) (delay / 1000);
+            setState(State.RECONNECTING, reason);
+            reconnectTimer = executor.schedule(() -> guarded(this::attempt), delay,
+                    TimeUnit.MILLISECONDS);
+        });
+    }
+
+    /** Наш сертификат ТВ не знает: нужно сопряжение. */
+    protected final void pairingNeeded() {
+        onThread(() -> {
+            if (state == State.PAIRING) {
+                return;
+            }
+            closeLink();
+            cancel(reconnectTimer);
+            setState(State.PAIRING_REQUIRED, "");
+        });
+    }
+
+    /** ТВ открыл наш микрофон. Если поиск уже отменён, микрофон тут же закрывается. */
+    protected final void voiceOpened() {
+        onThread(() -> {
+            cancel(voiceTimer);
+            voiceTimer = null;
+            if (listening) {
+                return; // дубль-ответ ТВ на повторный START_VOICE — сессия уже открыта
+            }
+            if (!voiceRequested) {
+                endVoice(); // пользователь успел передумать
+                return;
+            }
+            voiceRequested = false;
+            listening = true;
+            listener.onVoiceStarted();
+        });
+    }
+
+    /** ТВ закрыл наш микрофон сам: распознал конец фразы или не дождался звука. */
+    protected final void voiceClosed() {
+        onThread(() -> {
+            cancel(voiceTimer);
+            voiceTimer = null;
+            boolean was = voiceRequested || listening;
+            voiceRequested = false;
+            listening = false;
+            if (was) {
+                listener.onVoiceStopped();
+            }
+        });
+    }
+
+    /** ТВ открыл поле ввода (payload SHOWIME; null — общий запрос без сведений о поле). */
+    protected final void imeShown(ImeInfo info) {
+        onThread(() -> listener.onShowIme(info));
+    }
+
+    /** ТВ закрыл поле ввода. */
+    protected final void imeHidden() {
+        onThread(listener::onHideIme);
+    }
+
+    /** Выполнить на потоке объекта, в порядке вызова. */
+    protected final void onThread(Runnable task) {
+        if (!executor.isShutdown()) {
+            executor.execute(() -> guarded(task));
+        }
+    }
+
+    private void guarded(Runnable task) {
+        try {
+            task.run();
+        } catch (RuntimeException e) {
+            log.log("Remote task failed: " + e);
+        }
+    }
+
+    private void setState(State value, String reason) {
+        state = value;
+        detail = reason == null ? "" : reason;
+        if (value != State.RECONNECTING) {
+            reconnectInSeconds = 0;
+        }
+        listener.onState(value, detail);
+    }
+
+    private static void cancel(ScheduledFuture<?> timer) {
+        if (timer != null) {
+            timer.cancel(false);
+        }
+    }
+
+    // ------------------------------------------------------------------ что реализует протокол
+
+    /** Экран пульта сейчас на переднем плане; протокол учитывает это при открытии канала. */
+    protected final boolean isActive() {
+        return active;
+    }
+
+    /** Открыть канал управления (одна попытка). Исход: ready / rejected / linkLost / pairingNeeded. */
+    protected abstract void openLink();
+
+    /** Разорвать канал управления; события прежнего канала больше не нужны. */
+    protected abstract void closeLink();
+
+    /** Сопряжение (у v1 — порт управления + 1); блокирует, пока {@code code} не вернёт код. */
+    protected abstract void runPairing(PinSupplier code) throws Exception;
+
+    /** Прервать идущее {@link #runPairing}. По умолчанию нечего прерывать. */
+    protected void abortPairing() {
+    }
+
+    /** KEYEVENT с action = {@link #ACTION_DOWN} / {@link #ACTION_UP}. */
+    protected abstract void sendKey(int action, int keyCode);
+
+    protected abstract void sendMotion(int action, int[] pointerIds, Touch... touches);
+
+    protected abstract void sendCommitText(String text, int newCursorPosition);
+
+    protected abstract void sendSetComposingText(String text, int newCursorPosition);
+
+    protected abstract void sendEditorAction(int action);
+
+    protected abstract void sendDeleteSurroundingText(int beforeLength, int afterLength);
+
+    protected abstract void sendFinishComposingText();
+
+    /** Попросить ТВ открыть наш микрофон; ответ придёт через voiceOpened / voiceClosed. */
+    protected abstract void requestVoice();
+
+    /** Звук в формате {@link #voiceFormat()}. */
+    protected abstract void sendVoiceOnLink(byte[] pcm);
+
+    /** Сообщить ТВ, что звук закончен. */
+    protected abstract void endVoice();
+
+    /** Применить активность пульта к открытому каналу (v1 шлёт INTERACTIVE). */
+    protected abstract void linkActive(boolean active);
+}

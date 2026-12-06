@@ -16,11 +16,11 @@ def ciVersionName = System.getenv('APP_VERSION_NAME')
 def ciVersionCode = System.getenv('APP_VERSION_CODE')
 
 android {
-    namespace 'dev.atvremote'
+    namespace 'io.github.dimzon.atvremote'
     compileSdk 36
 
     defaultConfig {
-        applicationId 'dev.atvremote'
+        applicationId 'io.github.dimzon.atvremote'
         minSdk 24
         targetSdk 35
         versionCode ciVersionCode ? ciVersionCode.toInteger() : 1
