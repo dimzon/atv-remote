@@ -388,9 +388,11 @@ public abstract class RemoteTV implements AutoCloseable {
     /** Попросить ТВ открыть наш микрофон; звук шлём после {@link Listener#onVoiceStarted}. */
     public final void startVoiceSearch() {
         onThread(() -> {
-            if (state != State.CONNECTED || isVoiceActive() || !supportsVoice()) {
+            if (state != State.CONNECTED || listening || !supportsVoice()) {
                 return;
             }
+            // Как в оригинале: повторное нажатие до открытия микрофона шлёт ещё один
+            // START_VOICE — ТВ переживает дубли, а молчаливый гард делал голос «через раз».
             voiceRequested = true;
             requestVoice();
             voiceTimer = executor.schedule(() -> guarded(() -> {
@@ -489,6 +491,9 @@ public abstract class RemoteTV implements AutoCloseable {
         onThread(() -> {
             cancel(voiceTimer);
             voiceTimer = null;
+            if (listening) {
+                return; // дубль-ответ ТВ на повторный START_VOICE — сессия уже открыта
+            }
             if (!voiceRequested) {
                 endVoice(); // пользователь успел передумать
                 return;

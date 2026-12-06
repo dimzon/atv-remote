@@ -130,18 +130,27 @@ final class VoiceRecorder {
         if (min <= 0) {
             return null;
         }
-        try {
-            AudioRecord mic = new AudioRecord(MediaRecorder.AudioSource.MIC, run.sampleRate,
-                    run.channelConfig, AudioFormat.ENCODING_PCM_16BIT,
-                    Math.max(min, run.chunkBytes) * 2);
-            if (mic.getState() != AudioRecord.STATE_INITIALIZED) {
+        // Микрофон после быстрого стоп→старт может быть ещё не освобождён предыдущим
+        // потоком: без ретраев AudioRecord выходит UNINITIALIZED и голос «через раз».
+        for (int attempt = 0; attempt < 5; attempt++) {
+            try {
+                AudioRecord mic = new AudioRecord(MediaRecorder.AudioSource.MIC, run.sampleRate,
+                        run.channelConfig, AudioFormat.ENCODING_PCM_16BIT,
+                        Math.max(min, run.chunkBytes) * 2);
+                if (mic.getState() == AudioRecord.STATE_INITIALIZED) {
+                    return mic;
+                }
                 mic.release();
+            } catch (IllegalArgumentException e) {
                 return null;
             }
-            return mic;
-        } catch (IllegalArgumentException e) {
-            return null;
+            try {
+                Thread.sleep(150);
+            } catch (InterruptedException e) {
+                return null;
+            }
         }
+        return null;
     }
 
     private void read(Run current, AudioRecord mic) {
