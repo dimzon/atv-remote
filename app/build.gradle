@@ -11,6 +11,10 @@ if (keystorePropertiesFile.exists()) {
     keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
 }
 
+// Версия из CI (release.yml экспортирует APP_VERSION_*): versionCode = число коммитов.
+def ciVersionName = System.getenv('APP_VERSION_NAME')
+def ciVersionCode = System.getenv('APP_VERSION_CODE')
+
 android {
     namespace 'dev.atvremote'
     compileSdk 36
@@ -19,8 +23,8 @@ android {
         applicationId 'dev.atvremote'
         minSdk 24
         targetSdk 35
-        versionCode 1
-        versionName '0.1.0'
+        versionCode ciVersionCode ? ciVersionCode.toInteger() : 1
+        versionName ciVersionName ?: '0.1.0'
         resConfigs 'ru', 'en'
     }
 

@@ -1,0 +1,163 @@
+name: Release
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Version name for a manual artifact build (tags override this)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Resolve version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION_NAME="${GITHUB_REF_NAME#v}"
+          elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && -n "${{ inputs.version_name }}" ]]; then
+            VERSION_NAME="${{ inputs.version_name }}"
+          else
+            VERSION_NAME="0.0.0-dev.${GITHUB_RUN_NUMBER}"
+          fi
+          VERSION_NAME="${VERSION_NAME//\//-}"
+          VERSION_NAME="${VERSION_NAME// /-}"
+          VERSION_CODE="$(git rev-list --count HEAD)"
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "APP_VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "APP_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+
+      # APK подписывается ключом atv-remote.jks (и debug, и release сборки проекта).
+      # Секреты репозитория:
+      #   SIGNING_KEY         base64 .jks
+      #   KEY_STORE_PASSWORD  пароль хранилища
+      #   ALIAS               алиас ключа
+      #   KEY_PASSWORD        пароль ключа
+      # Ожидаемый отпечаток ниже фиксирует ключ: чужой секрет не соберёт «совместимый» релиз.
+      - name: Configure signing
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          ALIAS: ${{ secrets.ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$SIGNING_KEY" ] || [ -z "$KEY_STORE_PASSWORD" ] \
+              || [ -z "$ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Release signing secrets are not configured (SIGNING_KEY, KEY_STORE_PASSWORD, ALIAS, KEY_PASSWORD)"
+            exit 1
+          fi
+          echo "$SIGNING_KEY" | base64 --decode > "$GITHUB_WORKSPACE/key.jks"
+          {
+            echo "storeFile=$GITHUB_WORKSPACE/key.jks"
+            echo "storePassword=$KEY_STORE_PASSWORD"
+            echo "keyAlias=$ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > keystore.properties
+
+          FINGERPRINT="$(keytool -list -v -keystore "$GITHUB_WORKSPACE/key.jks" \
+            -storepass "$KEY_STORE_PASSWORD" 2>/dev/null \
+            | sed -n 's/.*SHA256: //p' | head -n 1 | tr -d ' ' | tr '[:lower:]' '[:upper:]')"
+          EXPECTED="43:F0:81:4F:54:6A:2D:57:93:91:E6:FF:5F:49:62:B8:11:9E:48:2F:57:C3:09:81:0D:DD:60:6A:08:38:F3:24"
+          if [ "$FINGERPRINT" != "$EXPECTED" ]; then
+            echo "::error::Unexpected signing key fingerprint: $FINGERPRINT"
+            exit 1
+          fi
+          echo "Signing key verified: $FINGERPRINT"
+
+      - name: Run core-protocol tests
+        run: ./gradlew :core-protocol:test
+
+      - name: AndroidLint (non-blocking)
+        continue-on-error: true
+        run: ./gradlew :app:lintRelease
+
+      - name: Assemble release
+        run: ./gradlew -PciVersionName="$APP_VERSION_NAME" -PciVersionCode="$APP_VERSION_CODE" assembleRelease
+
+      - name: Collect artifacts
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk \
+            "dist/Passatizhi-${APP_VERSION_NAME}.apk"
+          cp app/build/outputs/mapping/release/mapping.txt \
+            "dist/mapping-${APP_VERSION_NAME}.txt"
+          (
+            cd dist
+            sha256sum "Passatizhi-${APP_VERSION_NAME}.apk" \
+              "mapping-${APP_VERSION_NAME}.txt" > SHA256SUMS.txt
+          )
+          ls -lh dist
+
+      - name: Verify APK signature
+        run: |
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          "$APKSIGNER" verify --print-certs "dist/Passatizhi-${APP_VERSION_NAME}.apk"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Passatizhi-${{ env.APP_VERSION_NAME }}
+          path: |
+            dist/Passatizhi-*.apk
+            dist/mapping-*.txt
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 90
+
+      # Mapping публикуется как asset релиза (навсегда) и как artifact (90 дней),
+      # чтобы любой R8-стектрейс оставался разборабельным.
+      - name: Upload R8 mapping
+        uses: actions/upload-artifact@v4
+        with:
+          name: mapping-${{ env.APP_VERSION_NAME }}
+          path: dist/mapping-*.txt
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Пассатижи ${{ env.APP_VERSION_NAME }}
+          body: |
+            APK подписан ключом проекта (atv-remote.jks).
+            `mapping-${{ env.APP_VERSION_NAME }}.txt` приложен для разбора R8-стектрейсов.
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true
+          files: |
+            dist/Passatizhi-${{ env.APP_VERSION_NAME }}.apk
+            dist/mapping-${{ env.APP_VERSION_NAME }}.txt
+            dist/SHA256SUMS.txt
+
+      - name: Clean signing files
+        if: always()
+        run: rm -f key.jks keystore.properties
