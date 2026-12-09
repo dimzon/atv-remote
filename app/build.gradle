@@ -73,6 +73,8 @@ dependencies {
     implementation project(':core-protocol')
     // @Keep для Gson-моделей; compileOnly — аннотации в APK не попадают.
     compileOnly 'androidx.annotation:annotation-jvm:1.9.1'
+    // JVM-тесты app-логики (математика гиро-мыши); в APK не попадает.
+    testImplementation 'junit:junit:4.13.2'
 }
 
 // Контроль локализации (порт из Ру-Торчика).

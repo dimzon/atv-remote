@@ -94,7 +94,7 @@ jobs:
       - name: Run core-protocol tests
         run: |
           chmod +x gradlew
-          ./gradlew :core-protocol:test
+          ./gradlew :core-protocol:test :app:testDebugUnitTest
 
       - name: AndroidLint (non-blocking)
         continue-on-error: true

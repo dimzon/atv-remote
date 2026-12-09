@@ -83,4 +83,5 @@
     <string name="deleted_tv">Deleted: %s</string>
     <string name="not_paired"> · not paired</string>
     <string name="mouse_mode">MOUSE</string>
+    <string name="gyro_mode">GYRO</string>
 </resources>

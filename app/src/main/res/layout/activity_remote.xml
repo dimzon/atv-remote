@@ -69,17 +69,30 @@
                 android:layout_marginTop="100dp"
                 android:background="@drawable/trackpad_bg" android:visibility="gone" />
 
-            <!-- Режим мыши: виден только у протоколов с курсором (Ugoos/Zank/Cetus/DroidMote). -->
-            <Button android:id="@+id/mouse_toggle"
-                android:layout_width="wrap_content" android:layout_height="wrap_content"
+            <!-- Режим мыши и гиро-мышь: видны только у протоколов с курсором. -->
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
                 android:layout_gravity="top|end" android:layout_marginTop="106dp"
-                android:layout_marginEnd="14dp" android:minWidth="0dp" android:minHeight="0dp"
-                android:paddingStart="10dp" android:paddingEnd="10dp"
-                android:paddingTop="4dp" android:paddingBottom="4dp"
-                android:text="@string/mouse_mode" android:textSize="10sp"
-                android:alpha="0.55"
-                android:background="@drawable/glass_outline_chip"
-                android:visibility="gone" />
+                android:layout_marginEnd="14dp" android:orientation="horizontal">
+                <Button android:id="@+id/mouse_toggle"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:minWidth="0dp" android:minHeight="0dp"
+                    android:paddingStart="10dp" android:paddingEnd="10dp"
+                    android:paddingTop="4dp" android:paddingBottom="4dp"
+                    android:text="@string/mouse_mode" android:textSize="10sp"
+                    android:alpha="0.55"
+                    android:background="@drawable/glass_outline_chip"
+                    android:visibility="gone" />
+                <Button android:id="@+id/gyro_toggle"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:minWidth="0dp" android:minHeight="0dp"
+                    android:paddingStart="10dp" android:paddingEnd="10dp"
+                    android:paddingTop="4dp" android:paddingBottom="4dp"
+                    android:text="@string/gyro_mode" android:textSize="10sp"
+                    android:alpha="0.55"
+                    android:background="@drawable/glass_outline_chip"
+                    android:visibility="gone" />
+            </LinearLayout>
 
             <!-- «ПУЛЬТ»: имитация аппаратного пульта (структура по мотивам Zank Remote:
                  питание/настройки сверху, цифровой набор, громкость/каналы, транспорт).

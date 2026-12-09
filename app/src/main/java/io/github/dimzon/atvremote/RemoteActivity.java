@@ -75,8 +75,12 @@ public final class RemoteActivity extends Activity {
     private int tabBeforeIme;
     /** Трекпад в режиме мыши (курсор) вместо жестов — только у supportsMouse()-протоколов. */
     private boolean mouseMode;
-    /** Чип «МЫШЬ» на панели трекпада. */
+    /** Гиро-мышь: курсор двигается наклоном/поворотом телефона. */
+    private boolean gyroMode;
+    private GyroMouse gyroMouse;
+    /** Чипы «МЫШЬ» и «ГИРО» на панели трекпада. */
     private View mouseToggle;
+    private View gyroToggle;
     /** Обновлятор: защита от повторного нажатия, пока идёт проверка или скачивание. */
     private boolean updateBusy;
     /** Обновлятор: диалог прогресса скачивания; закрывается и в onDestroy. */
@@ -243,6 +247,14 @@ public final class RemoteActivity extends Activity {
         voiceButton = findViewById(R.id.btn_voice);
         mouseToggle = findViewById(R.id.mouse_toggle);
         mouseToggle.setOnClickListener(v -> toggleMouseMode());
+        gyroToggle = findViewById(R.id.gyro_toggle);
+        gyroToggle.setOnClickListener(v -> toggleGyroMode());
+        gyroMouse = new GyroMouse(this, (dx, dy) -> {
+            RemoteTV t = tv();
+            if (t != null) {
+                t.mouseMove(dx, dy);
+            }
+        });
         textField = findViewById(R.id.text);
         // Живой ввод: каждое изменение поля (набор, backspace телефона) уходит на ТВ composing-текстом.
         textField.addTextChangedListener(new TextWatcher() {
@@ -490,6 +502,9 @@ public final class RemoteActivity extends Activity {
             trackpad().setMouseSender(new TrackpadView.MouseSender() {
                 @Override
                 public void onMove(float dx, float dy) {
+                    if (gyroMode) {
+                        return; // в режиме гиро курсор ведёт сенсор, палец только кликает
+                    }
                     RemoteTV t = tv();
                     if (t != null) {
                         t.mouseMove(dx, dy);
@@ -529,13 +544,44 @@ public final class RemoteActivity extends Activity {
         boolean show = tv != null && tv.supportsMouse() && currentTab == 1;
         mouseToggle.setVisibility(show ? View.VISIBLE : View.GONE);
         mouseToggle.setAlpha(mouseMode ? 1f : 0.55f);
+        if (gyroToggle != null) {
+            boolean showGyro = show && mouseMode && gyroMouse != null && gyroMouse.available();
+            gyroToggle.setVisibility(showGyro ? View.VISIBLE : View.GONE);
+            gyroToggle.setAlpha(gyroMode ? 1f : 0.55f);
+        }
     }
 
     private void toggleMouseMode() {
         mouseMode = !mouseMode;
+        if (!mouseMode && gyroMode) {
+            setGyro(false);
+        }
         RemoteTV tv = tv();
         if (tv != null) {
             wireTrackpad(tv);
+        }
+    }
+
+    private void toggleGyroMode() {
+        if (!mouseMode) {
+            return;
+        }
+        setGyro(!gyroMode);
+        RemoteTV tv = tv();
+        if (tv != null) {
+            wireTrackpad(tv);
+        }
+    }
+
+    private void setGyro(boolean on) {
+        gyroMode = on;
+        if (gyroMouse == null) {
+            return;
+        }
+        if (on && resumed) {
+            gyroMouse.enable();
+        } else {
+            gyroMouse.disable();
         }
     }
 
@@ -741,6 +787,9 @@ public final class RemoteActivity extends Activity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        if (gyroMode && gyroMouse != null) {
+            gyroMouse.enable();
+        }
         // Экран пульта активен: ТВ включает свой IME для ввода с телефона и начинает
         // проверять связь пингами каждые ~5 с (заодно это наш индикатор «ТВ жив»).
         if (service != null) {
@@ -751,6 +800,9 @@ public final class RemoteActivity extends Activity {
     @Override
     protected void onPause() {
         resumed = false;
+        if (gyroMouse != null) {
+            gyroMouse.disable();
+        }
         if (service != null) {
             service.setActive(false);
         }
@@ -759,6 +811,9 @@ public final class RemoteActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (gyroMouse != null) {
+            gyroMouse.disable();
+        }
         if (updateReceiver != null) {
             try {
                 unregisterReceiver(updateReceiver);
