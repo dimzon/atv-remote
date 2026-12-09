@@ -1,0 +1,171 @@
+/*
+ * ATV Remote — собственный пульт для старого протокола Android TV Remote.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.dimzon.atvremote.core;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.junit.Test;
+
+/**
+ * Сквозной тест протокола ADB: {@link RemoteTV#create} → {@link RemoteTvAdb} → CONNECTED
+ * против фальшивого adbd, и {@code pressKey} превращается ровно в одну shell-команду
+ * {@code input keyevent N} (INPUT keyevent уже полное нажатие — UP игнорируем).
+ */
+public class RemoteTvAdbLoopbackTest {
+    private static final int A_CNXN = 0x4e584e43;
+    private static final int A_AUTH = 0x48545541;
+    private static final int A_OPEN = 0x4e45504f;
+    private static final int A_OKAY = 0x59414b4f;
+    private static final int A_WRTE = 0x45545257;
+    private static final int A_CLSE = 0x45534c43;
+
+    @Test
+    public void createsConnectsAndPressesKeyOnce() throws Exception {
+        IdentityStore identity = IdentityStore.generate("Phone");
+        ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+        final List<String> commands = Collections.synchronizedList(new ArrayList<>());
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        pool.submit(() -> fakeAdbd(server, commands));
+
+        final CountDownLatch connected = new CountDownLatch(1);
+        ProtocolLog log = message -> System.out.println("[test] " + message);
+        RemoteTV tv = RemoteTV.create(RemoteTV.ADB,
+                InetAddress.getLoopbackAddress().getHostAddress(), server.getLocalPort(),
+                "Test phone", identity, log, new RemoteTV.Listener() {
+                    @Override public void onState(RemoteTV.State state, String detail) {
+                        if (state == RemoteTV.State.CONNECTED) {
+                            connected.countDown();
+                        }
+                    }
+                    @Override public void onIdentityChanged() { }
+                    @Override public void onVoiceStarted() { }
+                    @Override public void onVoiceStopped() { }
+                    @Override public void onVoiceFailed(String reason) { }
+                });
+        try {
+            assertFalse(tv.supportsVoice());
+            assertFalse("трекпад гонится клавишами", tv.supportsTouchpad());
+            tv.connect();
+            assertTrue("должны подключиться к фальшивому adbd",
+                    connected.await(10, TimeUnit.SECONDS));
+
+            tv.pressKey(22); // DPAD_RIGHT
+            long deadline = System.currentTimeMillis() + 5000;
+            while (!commands.contains("input keyevent 22")
+                    && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20);
+            }
+            assertEquals("одно нажатие = одна shell-команда (UP не дублирует)",
+                    1, commands.stream().filter("input keyevent 22"::equals).count());
+        } finally {
+            tv.close();
+            pool.shutdownNow();
+            server.close();
+        }
+    }
+
+    /** adbd: CNXN → AUTH(token) → принимаем подпись → CNXN; дальше обслуживаем shell-сервисы. */
+    private static void fakeAdbd(ServerSocket server, List<String> commands) {
+        try (Socket socket = server.accept()) {
+            DataInputStream in = new DataInputStream(socket.getInputStream());
+            DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+            read(in); // CNXN клиента
+            byte[] token = new byte[20];
+            for (int i = 0; i < token.length; i++) {
+                token[i] = (byte) (i + 3);
+            }
+            send(out, A_AUTH, 1, 0, token);
+            read(in); // AUTH signature
+            send(out, A_CNXN, 0x01000001, 256 * 1024,
+                    "device::\0".getBytes(StandardCharsets.ISO_8859_1));
+            while (true) {
+                Packet packet;
+                try {
+                    packet = read(in);
+                } catch (Exception closed) {
+                    return;
+                }
+                if (packet.command == A_OPEN) {
+                    String service = new String(packet.payload, StandardCharsets.UTF_8)
+                            .replace("\0", "");
+                    if (service.startsWith("shell:")) {
+                        commands.add(service.substring("shell:".length()));
+                    }
+                    int hostLocal = packet.arg0;
+                    int deviceLocal = 9;
+                    send(out, A_OKAY, deviceLocal, hostLocal, new byte[0]);
+                    send(out, A_WRTE, deviceLocal, hostLocal, new byte[0]);
+                    send(out, A_CLSE, deviceLocal, hostLocal, new byte[0]);
+                } else if (packet.command == A_CLSE) {
+                    // подтверждение закрытия от клиента — просто игнорируем
+                }
+            }
+        } catch (Exception ignored) {
+            // тест закрыл соединение
+        }
+    }
+
+    private static final class Packet {
+        final int command;
+        final int arg0;
+        final int arg1;
+        final byte[] payload;
+
+        Packet(int command, int arg0, int arg1, byte[] payload) {
+            this.command = command;
+            this.arg0 = arg0;
+            this.arg1 = arg1;
+            this.payload = payload;
+        }
+    }
+
+    private static Packet read(DataInputStream in) throws Exception {
+        byte[] header = new byte[24];
+        in.readFully(header);
+        ByteBuffer buffer = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
+        int command = buffer.getInt();
+        int arg0 = buffer.getInt();
+        int arg1 = buffer.getInt();
+        int length = buffer.getInt();
+        buffer.getInt();
+        buffer.getInt();
+        byte[] payload = new byte[length];
+        in.readFully(payload);
+        return new Packet(command, arg0, arg1, payload);
+    }
+
+    private static void send(DataOutputStream out, int command, int arg0, int arg1,
+                             byte[] payload) throws Exception {
+        ByteBuffer header = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN);
+        header.putInt(command);
+        header.putInt(arg0);
+        header.putInt(arg1);
+        header.putInt(payload.length);
+        java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+        crc.update(payload);
+        header.putInt((int) crc.getValue());
+        header.putInt(command ^ 0xFFFFFFFF);
+        out.write(header.array());
+        out.write(payload);
+        out.flush();
+    }
+}

@@ -44,7 +44,7 @@ public final class LivePair {
             "Usage: livePair --host <ip> [--port 6466] [--identity file] [--pin-file file]\n"
             + "                [--pin-timeout 120] [--name name] [--no-pair] [--key keyCode]\n"
             + "                [--swipe dx,dy] [--interactive] [--hold seconds]\n"
-            + "                [--voice [--voice-wav file.wav]] [--compose text] [--protocol v1|v2]";
+            + "                [--voice [--voice-wav file.wav]] [--compose text] [--protocol v1|v2|ugoos|cetus|zank|adb]";
 
     /** Флаги без значения; остальные опции — «--ключ значение». */
     private static final Set<String> FLAGS = Set.of("--no-pair", "--interactive", "--voice");
@@ -59,7 +59,8 @@ public final class LivePair {
             System.err.println(USAGE);
             System.exit(2);
         }
-        int port = Integer.parseInt(args.getOrDefault("--port", "6466"));
+        boolean adb = RemoteTV.ADB.equals(args.getOrDefault("--protocol", RemoteTV.LEGACY));
+        int port = Integer.parseInt(args.getOrDefault("--port", adb ? "5555" : "6466"));
         Path identityFile = Paths.get(args.getOrDefault("--identity", "build/live/identity.bin"));
         String name = args.getOrDefault("--name", "ATV Remote (JVM)");
         String protocol = args.getOrDefault("--protocol", RemoteTV.LEGACY);

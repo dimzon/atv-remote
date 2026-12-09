@@ -184,6 +184,9 @@ public final class MainActivity extends ListActivity {
         if ("zank".equals(protocol)) {
             return "Zank";
         }
+        if ("adb".equals(protocol)) {
+            return "ADB";
+        }
         return protocol == null ? "" : protocol;
     }
 

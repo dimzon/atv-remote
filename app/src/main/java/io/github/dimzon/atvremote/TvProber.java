@@ -12,6 +12,7 @@ import io.github.dimzon.atvremote.core.PacketCodec;
 import io.github.dimzon.atvremote.core.Proto;
 import io.github.dimzon.atvremote.core.UgoosProbe;
 import io.github.dimzon.atvremote.core.ProtocolLog;
+import io.github.dimzon.atvremote.core.RemoteTvAdb;
 import io.github.dimzon.atvremote.core.RemoteTvUgoos;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -49,6 +50,15 @@ public final class TvProber {
         java.util.List<Result> results = new java.util.ArrayList<>();
         if (host == null) {
             return results;
+        }
+        // ADB (шестой протокол) — пробуем только когда порт задан явно (5555): на каждом
+        // хосте подсети долбить 5555 дорого, а авто-скан его не ищет.
+        if (port == RemoteTvAdb.DEFAULT_PORT) {
+            Result adb = new Result();
+            if (tryAdb(host, port, fallbackName, log, adb)) {
+                adb.port = RemoteTvAdb.DEFAULT_PORT;
+                results.add(adb);
+            }
         }
         // CetusPlay (четвёртый протокол) — UDP 12305; discovery тихий: без toast на ТВ
         // и без регистрации клиента. На боксах без сервера просто таймаут.
@@ -97,6 +107,67 @@ public final class TvProber {
     }
 
     /** Zank Remote: UDP 1028; `getName` возвращает `Brand Model`, сопряжения нет. */
+    private static final int A_CNXN = 0x4e584e43;
+    private static final int A_AUTH = 0x48545541;
+
+    /** ADB: CNXN → ждём AUTH/CNXN-пакет — так adbd представляется на сетевом порту. */
+    private static boolean tryAdb(String host, int port, String name, ProtocolLog log,
+                                  Result result) {
+        java.net.Socket socket = new java.net.Socket();
+        try {
+            socket.connect(new java.net.InetSocketAddress(host, port), 900);
+            socket.setSoTimeout(900);
+            java.io.DataOutputStream out = new java.io.DataOutputStream(socket.getOutputStream());
+            byte[] payload = ("host::" + (char) 0)
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+            crc.update(payload);
+            java.nio.ByteBuffer packet = java.nio.ByteBuffer.allocate(24 + payload.length)
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            int command = A_CNXN;
+            packet.putInt(command);
+            packet.putInt(0x01000001);
+            packet.putInt(256 * 1024);
+            packet.putInt(payload.length);
+            packet.putInt((int) crc.getValue());
+            packet.putInt(command ^ 0xFFFFFFFF);
+            packet.put(payload);
+            out.write(packet.array());
+            out.flush();
+            byte[] header = new byte[24];
+            new java.io.DataInputStream(socket.getInputStream()).readFully(header);
+            java.nio.ByteBuffer buffer = java.nio.ByteBuffer.wrap(header)
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            int received = buffer.getInt();
+            buffer.getInt();
+            buffer.getInt();
+            buffer.getInt();
+            buffer.getInt();
+            int magic = buffer.getInt();
+            if (magic != (received ^ 0xFFFFFFFF)) {
+                return false;
+            }
+            if (received != A_AUTH && received != A_CNXN) {
+                return false;
+            }
+            log.log("probe " + host + ":" + port + " adb detected");
+            result.tv = true;
+            result.protocol = RemoteTV.ADB;
+            result.paired = false;
+            result.fingerprint = "adb:" + host;
+            result.name = name == null || name.isEmpty() ? host : name;
+            return true;
+        } catch (Exception e) {
+            log.log("adb probe " + host + ":" + port + " failed: " + e.getMessage());
+            return false;
+        } finally {
+            try {
+                socket.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     private static boolean tryZank(String host, String name, ProtocolLog log, Result result) {
         ZankClient client = null;
         try {

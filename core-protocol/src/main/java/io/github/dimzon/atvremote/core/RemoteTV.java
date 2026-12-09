@@ -34,6 +34,9 @@ public abstract class RemoteTV implements AutoCloseable {
     /** Zank Remote (UDP 1028, текстовые команды, без сопряжения). */
     public static final String ZANK = "zank";
 
+    /** ADB по сети (TCP 5555): клавиши через shell, авторизация — диалог на ТВ. */
+    public static final String ADB = "adb";
+
     public enum State {
         /** Не подключены и не пытаемся. */
         DISCONNECTED,
@@ -161,6 +164,9 @@ public abstract class RemoteTV implements AutoCloseable {
         }
         if (ZANK.equals(protocol)) {
             return new RemoteTvZank(host, port, clientName, identity, log, listener);
+        }
+        if (ADB.equals(protocol)) {
+            return new RemoteTvAdb(host, port, clientName, identity, log, listener);
         }
         throw new IllegalArgumentException("unknown protocol: " + protocol);
     }

@@ -5,7 +5,7 @@
     <string name="device_name">Імя</string>
     <string name="device_ip">IP-адрас</string>
     <string name="device_port">Порт (6466)</string>
-    <string name="port_auto">Порт (пуста — аўта: 6466/6467 Google, 54555 Ugoos, 12305 CetusPlay, 1028 Zank)</string>
+    <string name="port_auto">Порт (пуста — аўта: 6466/6467 Google, 54555 Ugoos, 12305 CetusPlay, 1028 Zank, 5555 ADB)</string>
     <string name="connect">Падключыцца</string>
     <string name="disconnect">Адключыцца</string>
     <string name="pairing_title">Спалучэнне</string>
@@ -75,7 +75,7 @@
     <string name="check_version">Праверыць версію</string>
     <string name="update">Абнавіць</string>
     <string name="about_version">Версія %1$s · GPL-3.0</string>
-    <string name="about_text">Пасатыжы — уласны пульт для Android TV: стары v1, новы v2, Ugoos, CetusPlay і Zank.</string>
+    <string name="about_text">Пасатыжы — уласны пульт для Android TV: стары v1, новы v2, Ugoos, CetusPlay, Zank і ADB.</string>
     <string name="update_up_to_date">У вас апошняя версія</string>
     <string name="update_available">Даступна версія %1$s (%2$d МБ). Абнавіць?</string>
     <string name="update_downloading">Спампоўванне абнаўлення…</string>

@@ -1,0 +1,283 @@
+/*
+ * ATV Remote — SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.dimzon.atvremote.core;
+
+import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.math.BigInteger;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.MessageDigest;
+import java.security.Signature;
+import java.util.Arrays;
+import java.util.Base64;
+
+/**
+ * Минимальный ADB-клиент (classic RSAAUTH, как у adb на Android ≤ 10 и на большинстве
+ * прошивок): TCP 5555 → CNXN → AUTH (подпись токена нашим RSA-ключом; первый раз ТВ
+ * покажет «Разрешить отладку?», ключ запоминается по согласию) → CNXN → shell-сервисы.
+ *
+ * <p>Команды выполняются через {@code shell:<cmd>}: клавиши — {@code input keyevent N},
+ * текст — {@code input text ...}. Короткоживущие сессии: каждое нажатие = OPEN/OKAY/
+ * WRTE…/CLSE. Это просто и предсказуемо; при желании ускоряется постоянным shell-потоком.
+ *
+ * <p>STLS (TLS-adb на Android 11+) не поддерживаем — честно сообщаем ошибку: такие боксы
+ * либо принимают classic auth (зависит от прошивки), либо им нужен отдельный TLS-слой.
+ */
+public final class AdbClient implements Closeable {
+    private static final int A_CNXN = 0x4e584e43;
+    private static final int A_AUTH = 0x48545541;
+    private static final int A_OPEN = 0x4e45504f;
+    private static final int A_OKAY = 0x59414b4f;
+    private static final int A_WRTE = 0x45545257;
+    private static final int A_CLSE = 0x45534c43;
+    private static final int A_STLS = 0x534c5453;
+
+    private static final int AUTH_TOKEN = 1;
+    private static final int AUTH_SIGNATURE = 2;
+    private static final int AUTH_RSAPUBLICKEY = 3;
+
+    private static final int VERSION = 0x01000001;
+    private static final int MAX_DATA = 256 * 1024;
+    /** Сколько ждём решения «Разрешить отладку?» на экране ТВ. */
+    private static final int AUTH_TIMEOUT_MS = 60000;
+    private static final int SHELL_TIMEOUT_MS = 30000;
+
+    private final Socket socket;
+    private final DataInputStream in;
+    private final DataOutputStream out;
+    private int nextLocalId = 1;
+    private final ProtocolLog log;
+
+    private AdbClient(Socket socket, ProtocolLog log) throws IOException {
+        this.socket = socket;
+        this.in = new DataInputStream(socket.getInputStream());
+        this.out = new DataOutputStream(socket.getOutputStream());
+        this.log = log;
+    }
+
+    /**
+     * Подключается и проходит авторизацию. Если ключ ещё не разрешён на ТВ, ждёт до минуты,
+     * пока пользователь подтвердит диалог на экране.
+     */
+    public static AdbClient connect(String host, int port, KeyPair keyPair, ProtocolLog log)
+            throws IOException {
+        Socket socket = new Socket();
+        socket.connect(new InetSocketAddress(host, port), 8000);
+        socket.setSoTimeout(AUTH_TIMEOUT_MS);
+        AdbClient client = new AdbClient(socket, log);
+        try {
+            client.handshake(keyPair);
+            socket.setSoTimeout(SHELL_TIMEOUT_MS);
+            return client;
+        } catch (IOException | RuntimeException e) {
+            client.close();
+            throw e;
+        }
+    }
+
+    private void handshake(KeyPair keyPair) throws IOException {
+        log.log("ADB: CNXN");
+        send(A_CNXN, VERSION, MAX_DATA, "host::\0".getBytes(StandardCharsets.UTF_8));
+        boolean signatureSent = false;
+        boolean keySent = false;
+        while (true) {
+            Packet packet = read();
+            switch (packet.command) {
+                case A_CNXN:
+                    log.log("ADB: connected, device banner " + new String(packet.payload,
+                            StandardCharsets.ISO_8859_1).replace('\0', ' ').trim());
+                    return;
+                case A_AUTH:
+                    if (packet.arg0 == AUTH_TOKEN && !signatureSent) {
+                        signatureSent = true;
+                        byte[] signature = sign(keyPair, packet.payload);
+                        log.log("ADB: AUTH token -> signature");
+                        send(A_AUTH, AUTH_SIGNATURE, 0, signature);
+                    } else if (packet.arg0 == AUTH_TOKEN && !keySent) {
+                        keySent = true;
+                        log.log("ADB: AUTH token -> public key (confirm debugging on TV)");
+                        send(A_AUTH, AUTH_RSAPUBLICKEY, 0, publicKeyPayload(keyPair));
+                    } else {
+                        throw new IOException("ADB: key rejected on the TV");
+                    }
+                    break;
+                case A_STLS:
+                    throw new IOException("ADB: device requires TLS (STLS) - Android 11+");
+                default:
+                    throw new IOException("ADB: unexpected packet 0x"
+                            + Integer.toHexString(packet.command));
+            }
+        }
+    }
+
+    /** Выполнить shell-команду и вернуть её stdout. */
+    public String shell(String command) throws IOException {
+        int localId = nextLocalId++;
+        byte[] service = ("shell:" + command + "\0").getBytes(StandardCharsets.UTF_8);
+        log.log("ADB shell: " + command);
+        send(A_OPEN, localId, 0, service);
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        while (true) {
+            Packet packet = read();
+            switch (packet.command) {
+                case A_OKAY:
+                    break; // поток открыт, ждём вывод
+                case A_WRTE:
+                    output.write(packet.payload);
+                    send(A_OKAY, localId, packet.arg0, new byte[0]); // подтверждём приём
+                    break;
+                case A_CLSE:
+                    send(A_CLSE, localId, packet.arg0, new byte[0]);
+                    return output.toString(StandardCharsets.UTF_8.name());
+                default:
+                    throw new IOException("ADB: unexpected packet 0x"
+                            + Integer.toHexString(packet.command));
+            }
+        }
+    }
+
+    private static byte[] sign(KeyPair keyPair, byte[] token) throws IOException {
+        try {
+            Signature signature = Signature.getInstance("SHA1withRSA");
+            signature.initSign(keyPair.getPrivate());
+            signature.update(token);
+            return signature.sign();
+        } catch (Exception e) {
+            throw new IOException("ADB: token signing failed", e);
+        }
+    }
+
+    /**
+     * Публичный ключ в формате adb (android_pubkey): base64 от
+     * {len_words, n0inv, modulus LE, rr LE, exponent} + " " + userinfo + '\0'.
+     */
+    static byte[] publicKeyPayload(KeyPair keyPair) throws IOException {
+        byte[] blob = publicKeyBlob(keyPair);
+        String base64 = Base64.getEncoder().encodeToString(blob);
+        byte[] payload = (base64 + " passatizhi@atv\0").getBytes(StandardCharsets.US_ASCII);
+        return payload;
+    }
+
+    /** 524-байтный Android-блоб RSA-ключа (modulus 2048). */
+    static byte[] publicKeyBlob(KeyPair keyPair) throws IOException {
+        BigInteger modulus = ((java.security.interfaces.RSAPublicKey) keyPair.getPublic())
+                .getModulus();
+        BigInteger exponent = ((java.security.interfaces.RSAPublicKey) keyPair.getPublic())
+                .getPublicExponent();
+        int length = (modulus.bitLength() + 7) / 8;
+        if (length > 256) {
+            throw new IOException("ADB: key longer than 2048 bits");
+        }
+        byte[] n = toLittleEndian(modulus, 256);
+        BigInteger n0 = modulus.mod(BigInteger.ONE.shiftLeft(32));
+        // n0inv = -1 / n0 (mod 2^32)
+        long n0inv = (0x100000000L - n0.modInverse(BigInteger.valueOf(1L << 32))
+                .longValue() % 0x100000000L) % 0x100000000L;
+        BigInteger rr = BigInteger.valueOf(2).pow(4096).mod(modulus);
+        byte[] rrBytes = toLittleEndian(rr, 256);
+        ByteBuffer buffer = ByteBuffer.allocate(524).order(ByteOrder.LITTLE_ENDIAN);
+        buffer.putInt(length / 4);          // len в 32-битных словах (64)
+        buffer.putInt((int) n0inv);
+        buffer.put(n);
+        buffer.put(rrBytes);
+        buffer.putInt(exponent.intValue());
+        return buffer.array();
+    }
+
+    private static byte[] toLittleEndian(BigInteger value, int size) {
+        byte[] big = value.toByteArray();
+        int offset = big.length > size && big[0] == 0 ? 1 : 0;
+        int copy = Math.min(big.length - offset, size);
+        byte[] out = new byte[size];
+        for (int i = 0; i < copy; i++) {
+            out[i] = big[big.length - 1 - i]; // reverse: BE → LE
+        }
+        return out;
+    }
+
+    private void send(int command, int arg0, int arg1, byte[] payload) throws IOException {
+        int length = payload.length;
+        int checksum = (int) crc32(payload);
+        ByteBuffer header = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN);
+        header.putInt(command);
+        header.putInt(arg0);
+        header.putInt(arg1);
+        header.putInt(length);
+        header.putInt(checksum);
+        header.putInt(command ^ 0xFFFFFFFF);
+        out.write(header.array());
+        if (length > 0) {
+            out.write(payload);
+        }
+        out.flush();
+    }
+
+    private Packet read() throws IOException {
+        byte[] header = new byte[24];
+        try {
+            in.readFully(header);
+        } catch (EOFException e) {
+            throw new IOException("ADB: connection closed by device", e);
+        }
+        ByteBuffer buffer = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
+        int command = buffer.getInt();
+        int arg0 = buffer.getInt();
+        int arg1 = buffer.getInt();
+        int length = buffer.getInt();
+        int checksum = buffer.getInt();
+        int magic = buffer.getInt();
+        if ((command ^ 0xFFFFFFFF) != magic) {
+            throw new IOException("ADB: bad packet (magic)");
+        }
+        if (length < 0 || length > MAX_DATA) {
+            throw new IOException("ADB: bad packet length " + length);
+        }
+        byte[] payload = new byte[length];
+        in.readFully(payload);
+        // С протокола 0x01000001 «skip checksum»: adbd кладёт 0 — проверяем, только
+        // если контрольная сумма реально прислана (старые устройства считают её честно).
+        if (length > 0 && checksum != 0 && (int) crc32(payload) != checksum) {
+            throw new IOException("ADB: bad packet (crc)");
+        }
+        return new Packet(command, arg0, arg1, payload);
+    }
+
+    private static long crc32(byte[] data) {
+        java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+        crc.update(data);
+        return crc.getValue() & 0xFFFFFFFFL;
+    }
+
+    @Override
+    public void close() {
+        try {
+            socket.close();
+        } catch (IOException ignored) {
+            // уже закрыт
+        }
+    }
+
+    private static final class Packet {
+        final int command;
+        final int arg0;
+        final int arg1;
+        final byte[] payload;
+
+        Packet(int command, int arg0, int arg1, byte[] payload) {
+            this.command = command;
+            this.arg0 = arg0;
+            this.arg1 = arg1;
+            this.payload = payload;
+        }
+    }
+}

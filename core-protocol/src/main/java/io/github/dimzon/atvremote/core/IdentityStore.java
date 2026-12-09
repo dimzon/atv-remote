@@ -63,6 +63,14 @@ public final class IdentityStore {
         return certificate;
     }
 
+    /**
+     * Тот же RSA-ключ, что в сертификате, но сырой парой — для протоколов, которым нужен
+     * ключ без TLS (ADB-авторизация подписывает им токен).
+     */
+    public KeyPair keyPair() {
+        return new KeyPair(certificate.getPublicKey(), privateKey);
+    }
+
     /** Добавить/заменить сертификат ТВ для данного ключа устройства (host:port). */
     public void rememberServer(String deviceKey, X509Certificate cert) {
         List<X509Certificate> list = trusted.computeIfAbsent(deviceKey, k -> new ArrayList<>());

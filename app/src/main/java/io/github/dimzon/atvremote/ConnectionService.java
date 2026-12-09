@@ -311,9 +311,9 @@ public final class ConnectionService extends Service {
         if (device == null || identity == null) {
             return;
         }
-        // У ugoos, Cetus и Zank нет TLS-сертификата: fingerprint из пробы, не затираем.
+        // У ugoos, Cetus, Zank и ADB нет TLS-сертификата: fingerprint из пробы, не затираем.
         if ((!"ugoos".equals(device.protocol) && !"cetus".equals(device.protocol)
-                && !"zank".equals(device.protocol))
+                && !"zank".equals(device.protocol) && !"adb".equals(device.protocol))
                 || device.fingerprint == null || device.fingerprint.isEmpty()) {
             device.fingerprint = identity.fingerprintFor(device.key());
         }

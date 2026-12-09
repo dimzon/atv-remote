@@ -29,6 +29,9 @@ public final class ProtocolIcon {
         if ("zank".equals(protocol)) {
             return R.drawable.ic_proto_zank;
         }
+        if ("adb".equals(protocol)) {
+            return R.drawable.ic_proto_adb;
+        }
         return R.drawable.ic_proto_v1;
     }
 }
