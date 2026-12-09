@@ -187,6 +187,9 @@ public final class MainActivity extends ListActivity {
         if ("adb".equals(protocol)) {
             return "ADB";
         }
+        if ("droidmote".equals(protocol)) {
+            return "DroidMote";
+        }
         return protocol == null ? "" : protocol;
     }
 

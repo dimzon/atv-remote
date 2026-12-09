@@ -12,6 +12,7 @@ import io.github.dimzon.atvremote.core.PacketCodec;
 import io.github.dimzon.atvremote.core.Proto;
 import io.github.dimzon.atvremote.core.UgoosProbe;
 import io.github.dimzon.atvremote.core.ProtocolLog;
+import io.github.dimzon.atvremote.core.DroidMoteClient;
 import io.github.dimzon.atvremote.core.RemoteTvAdb;
 import io.github.dimzon.atvremote.core.RemoteTvUgoos;
 import java.io.DataInputStream;
@@ -58,6 +59,14 @@ public final class TvProber {
             if (tryAdb(host, port, fallbackName, log, adb)) {
                 adb.port = RemoteTvAdb.DEFAULT_PORT;
                 results.add(adb);
+            }
+        }
+        // DroidMote (седьмой протокол) — только при явном порту 2302, по той же причине.
+        if (port == DroidMoteClient.PORT) {
+            Result droidmote = new Result();
+            if (tryDroidMote(host, port, fallbackName, log, droidmote)) {
+                droidmote.port = DroidMoteClient.PORT;
+                results.add(droidmote);
             }
         }
         // CetusPlay (четвёртый протокол) — UDP 12305; discovery тихий: без toast на ТВ
@@ -107,6 +116,40 @@ public final class TvProber {
     }
 
     /** Zank Remote: UDP 1028; `getName` возвращает `Brand Model`, сопряжения нет. */
+    /** DroidMote: парольная авторизация — ответ «password ok» (или «password error»). */
+    private static boolean tryDroidMote(String host, int port, String name, ProtocolLog log,
+                                        Result result) {
+        java.net.Socket socket = new java.net.Socket();
+        try {
+            socket.connect(new java.net.InetSocketAddress(host, port), 900);
+            socket.setSoTimeout(900);
+            java.io.PrintWriter out = new java.io.PrintWriter(new java.io.OutputStreamWriter(
+                    socket.getOutputStream(), java.nio.charset.StandardCharsets.US_ASCII), true);
+            out.println("passwg:" + DroidMoteClient.DEFAULT_PASSWORD);
+            java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(
+                    socket.getInputStream(), java.nio.charset.StandardCharsets.US_ASCII));
+            String line = in.readLine();
+            if (line == null || !line.contains("password")) {
+                return false;
+            }
+            log.log("probe " + host + ":" + port + " droidmote detected: " + line.trim());
+            result.tv = true;
+            result.protocol = RemoteTV.DROIDMOTE;
+            result.paired = line.contains("password ok");
+            result.fingerprint = "droidmote:" + host;
+            result.name = name == null || name.isEmpty() ? host : name;
+            return true;
+        } catch (Exception e) {
+            log.log("droidmote probe " + host + ":" + port + " failed: " + e.getMessage());
+            return false;
+        } finally {
+            try {
+                socket.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     private static final int A_CNXN = 0x4e584e43;
     private static final int A_AUTH = 0x48545541;
 

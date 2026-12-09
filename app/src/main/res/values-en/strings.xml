@@ -5,7 +5,7 @@
     <string name="device_name">Name</string>
     <string name="device_ip">IP address</string>
     <string name="device_port">Port (6466)</string>
-    <string name="port_auto">Port (empty — auto: 6466/6467 Google, 54555 Ugoos, 12305 CetusPlay, 1028 Zank, 5555 ADB)</string>
+    <string name="port_auto">Port (empty — auto: 6466/6467 Google, 54555 Ugoos, 12305 CetusPlay, 1028 Zank, 5555 ADB, 2302 DroidMote)</string>
     <string name="connect">Connect</string>
     <string name="disconnect">Disconnect</string>
     <string name="pairing_title">Pairing</string>
@@ -75,7 +75,7 @@
     <string name="check_version">Check version</string>
     <string name="update">Update</string>
     <string name="about_version">Version %1$s · GPL-3.0</string>
-    <string name="about_text">Passatizhi — a hand-rolled Android TV remote: legacy v1, modern v2, Ugoos, CetusPlay, Zank and ADB.</string>
+    <string name="about_text">Passatizhi — a hand-rolled Android TV remote: legacy v1, modern v2, Ugoos, CetusPlay, Zank, ADB and DroidMote.</string>
     <string name="update_up_to_date">You have the latest version</string>
     <string name="update_available">Version %1$s (%2$d MB) is available. Update?</string>
     <string name="update_downloading">Downloading update…</string>

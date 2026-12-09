@@ -37,6 +37,9 @@ public abstract class RemoteTV implements AutoCloseable {
     /** ADB по сети (TCP 5555): клавиши через shell, авторизация — диалог на ТВ. */
     public static final String ADB = "adb";
 
+    /** DroidMote (TCP 2302, текстовые строки; сервер на ТВ с root + uinput). */
+    public static final String DROIDMOTE = "droidmote";
+
     public enum State {
         /** Не подключены и не пытаемся. */
         DISCONNECTED,
@@ -167,6 +170,9 @@ public abstract class RemoteTV implements AutoCloseable {
         }
         if (ADB.equals(protocol)) {
             return new RemoteTvAdb(host, port, clientName, identity, log, listener);
+        }
+        if (DROIDMOTE.equals(protocol)) {
+            return new RemoteTvDroidMote(host, port, clientName, identity, log, listener);
         }
         throw new IllegalArgumentException("unknown protocol: " + protocol);
     }
