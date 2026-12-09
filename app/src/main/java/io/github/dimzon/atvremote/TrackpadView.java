@@ -34,10 +34,21 @@ public final class TrackpadView extends View {
         void onKey(int keyCode);
     }
 
+    /** Режим мыши: сдвиг курсора в долях экрана (0.05 = 5%) и клик по тапу. */
+    public interface MouseSender {
+        void onMove(float dx, float dy);
+
+        void onClick();
+    }
+
     private Sender sender;
     private KeySender keySender;
+    private MouseSender mouseSender;
     private float downX;
     private float downY;
+    private float lastX;
+    private float lastY;
+    private float movedPx;
 
     public TrackpadView(Context context, AttributeSet attrs) {
         super(context, attrs);
@@ -46,15 +57,27 @@ public final class TrackpadView extends View {
     public void setSender(Sender sender) {
         this.sender = sender;
         this.keySender = null;
+        this.mouseSender = null;
     }
 
     public void setKeySender(KeySender keySender) {
         this.keySender = keySender;
         this.sender = null;
+        this.mouseSender = null;
+    }
+
+    /** Режим мыши: палец ведёт курсор, тап — клик. */
+    public void setMouseSender(MouseSender mouseSender) {
+        this.mouseSender = mouseSender;
+        this.sender = null;
+        this.keySender = null;
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (mouseSender != null) {
+            return mouse(event);
+        }
         if (keySender != null) {
             return gesture(event);
         }
@@ -73,6 +96,41 @@ public final class TrackpadView extends View {
         }
         touches[history] = sample(event, event.getEventTime(), -1);
         sender.send(event.getAction(), ids, touches);
+        return true;
+    }
+
+    /** Режим мыши: движение пальца → дельты курсора в долях размера панели. */
+    private boolean mouse(MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                lastX = event.getX();
+                lastY = event.getY();
+                downX = lastX;
+                downY = lastY;
+                movedPx = 0;
+                break;
+            case MotionEvent.ACTION_MOVE:
+                float x = event.getX();
+                float y = event.getY();
+                float dx = x - lastX;
+                float dy = y - lastY;
+                lastX = x;
+                lastY = y;
+                movedPx += Math.abs(dx) + Math.abs(dy);
+                if (dx != 0f || dy != 0f) {
+                    float width = Math.max(1f, getWidth());
+                    float height = Math.max(1f, getHeight());
+                    mouseSender.onMove(dx / width, dy / height);
+                }
+                break;
+            case MotionEvent.ACTION_UP:
+                if (movedPx < TAP_SLOP_PX) {
+                    mouseSender.onClick();
+                }
+                break;
+            default:
+                break;
+        }
         return true;
     }
 

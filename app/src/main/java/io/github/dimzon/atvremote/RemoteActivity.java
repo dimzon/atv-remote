@@ -73,6 +73,10 @@ public final class RemoteActivity extends Activity {
     private int currentTab;
     /** Вкладка, с которой пользователя выдернул SHOWIME; в неё возвращаем после HIDE_IME. */
     private int tabBeforeIme;
+    /** Трекпад в режиме мыши (курсор) вместо жестов — только у supportsMouse()-протоколов. */
+    private boolean mouseMode;
+    /** Чип «МЫШЬ» на панели трекпада. */
+    private View mouseToggle;
     /** Обновлятор: защита от повторного нажатия, пока идёт проверка или скачивание. */
     private boolean updateBusy;
     /** Обновлятор: диалог прогресса скачивания; закрывается и в onDestroy. */
@@ -91,21 +95,7 @@ public final class RemoteActivity extends Activity {
                 voiceButton.setVisibility(tv.supportsVoice() ? View.VISIBLE : View.GONE);
                 // Трекпад виден всем: где ТВ разбирает жесты сам (supportsTouchpad) — шлём
                 // сырые motion, иначе (v2) — трекпад локальный: жест → клавиша.
-                if (tv.supportsTouchpad()) {
-                    trackpad().setSender((action, pointerIds, touches) -> {
-                        RemoteTV t = tv();
-                        if (t != null) {
-                            t.motion(action, pointerIds, touches);
-                        }
-                    });
-                } else {
-                    trackpad().setKeySender(keyCode -> {
-                        RemoteTV t = tv();
-                        if (t != null) {
-                            t.pressKey(keyCode);
-                        }
-                    });
-                }
+                wireTrackpad(tv);
             }
             boolean pairing = state == RemoteTV.State.PAIRING_REQUIRED
                     || state == RemoteTV.State.PAIRING;
@@ -251,6 +241,8 @@ public final class RemoteActivity extends Activity {
             return false;
         });
         voiceButton = findViewById(R.id.btn_voice);
+        mouseToggle = findViewById(R.id.mouse_toggle);
+        mouseToggle.setOnClickListener(v -> toggleMouseMode());
         textField = findViewById(R.id.text);
         // Живой ввод: каждое изменение поля (набор, backspace телефона) уходит на ТВ composing-текстом.
         textField.addTextChangedListener(new TextWatcher() {
@@ -486,6 +478,67 @@ public final class RemoteActivity extends Activity {
                 .show();
     }
 
+    /**
+     * Трекпад = нативные жесты или жесты→клавиши; мышь — отдельный режим (курсор),
+     * включается чипом «МЫШЬ» и только у протоколов с supportsMouse().
+     */
+    private void wireTrackpad(RemoteTV tv) {
+        if (tv == null) {
+            return;
+        }
+        if (mouseMode && tv.supportsMouse()) {
+            trackpad().setMouseSender(new TrackpadView.MouseSender() {
+                @Override
+                public void onMove(float dx, float dy) {
+                    RemoteTV t = tv();
+                    if (t != null) {
+                        t.mouseMove(dx, dy);
+                    }
+                }
+
+                @Override
+                public void onClick() {
+                    RemoteTV t = tv();
+                    if (t != null) {
+                        t.mouseClick();
+                    }
+                }
+            });
+        } else if (tv.supportsTouchpad()) {
+            trackpad().setSender((action, pointerIds, touches) -> {
+                RemoteTV t = tv();
+                if (t != null) {
+                    t.motion(action, pointerIds, touches);
+                }
+            });
+        } else {
+            trackpad().setKeySender(keyCode -> {
+                RemoteTV t = tv();
+                if (t != null) {
+                    t.pressKey(keyCode);
+                }
+            });
+        }
+        updateMouseToggle(tv);
+    }
+
+    private void updateMouseToggle(RemoteTV tv) {
+        if (mouseToggle == null) {
+            return;
+        }
+        boolean show = tv != null && tv.supportsMouse() && currentTab == 1;
+        mouseToggle.setVisibility(show ? View.VISIBLE : View.GONE);
+        mouseToggle.setAlpha(mouseMode ? 1f : 0.55f);
+    }
+
+    private void toggleMouseMode() {
+        mouseMode = !mouseMode;
+        RemoteTV tv = tv();
+        if (tv != null) {
+            wireTrackpad(tv);
+        }
+    }
+
     private void showLicense() {
         String text;
         try (java.io.InputStream in = getResources().openRawResource(R.raw.license)) {
@@ -630,6 +683,7 @@ public final class RemoteActivity extends Activity {
         currentTab = index;
         panelDpad.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
         panelTrackpad.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
+        updateMouseToggle(tv());
         panelKeyboard.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
         panelMedia.setVisibility(index == 3 ? View.VISIBLE : View.GONE);
         // Активный таб — светлее (state_selected в glass_outline_chip).

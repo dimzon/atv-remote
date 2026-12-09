@@ -69,6 +69,18 @@
                 android:layout_marginTop="100dp"
                 android:background="@drawable/trackpad_bg" android:visibility="gone" />
 
+            <!-- Режим мыши: виден только у протоколов с курсором (Ugoos/Zank/Cetus/DroidMote). -->
+            <Button android:id="@+id/mouse_toggle"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_gravity="top|end" android:layout_marginTop="106dp"
+                android:layout_marginEnd="14dp" android:minWidth="0dp" android:minHeight="0dp"
+                android:paddingStart="10dp" android:paddingEnd="10dp"
+                android:paddingTop="4dp" android:paddingBottom="4dp"
+                android:text="@string/mouse_mode" android:textSize="10sp"
+                android:alpha="0.55"
+                android:background="@drawable/glass_outline_chip"
+                android:visibility="gone" />
+
             <!-- «ПУЛЬТ»: имитация аппаратного пульта (структура по мотивам Zank Remote:
                  питание/настройки сверху, цифровой набор, громкость/каналы, транспорт).
                  Стилистика наша — стекло, фон просвечивает. -->

@@ -144,6 +144,37 @@ public final class RemoteTvCetus extends RemoteTV {
     }
 
     @Override
+    public boolean supportsMouse() {
+        return true; // сервер рисует свой оверлей-курсор (2088), клик — тап (2114)
+    }
+
+    @Override
+    protected void sendMouseMove(float dx, float dy) {
+        CetusClient link = client;
+        if (link == null) {
+            return;
+        }
+        try {
+            link.mouseMove(dx, dy);
+        } catch (IOException e) {
+            log.log("cetus: mouse move failed: " + e);
+        }
+    }
+
+    @Override
+    protected void sendMouseClick() {
+        CetusClient link = client;
+        if (link == null) {
+            return;
+        }
+        try {
+            link.tap(); // в мышином режиме Cetus клик идёт тапом
+        } catch (IOException e) {
+            log.log("cetus: mouse click failed: " + e);
+        }
+    }
+
+    @Override
     protected void sendCommitText(String text, int newCursorPosition) {
         log.log("cetus: text not implemented");
     }

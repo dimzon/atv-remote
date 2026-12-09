@@ -489,6 +489,49 @@ public final class RemoteTvUgoos extends RemoteTV {
         }
     }
 
+    /** Единицы мыши на экран: протокол Ugoos принимает относительные дельты. */
+    private static final float MOUSE_UNITS_PER_SCREEN = 1000f;
+
+    @Override
+    public boolean supportsMouse() {
+        return true;
+    }
+
+    @Override
+    protected void sendMouseMove(float dx, float dy) {
+        String command = mouseMoveCommand(dx, dy);
+        if (command != null) {
+            sendCommand(command);
+        }
+    }
+
+    @Override
+    protected void sendMouseClick() {
+        sendCommand(mouseClickCommand());
+    }
+
+    @Override
+    protected void sendMouseWheel(int steps) {
+        if (steps != 0) {
+            sendCommand(mouseWheelCommand(steps));
+        }
+    }
+
+    /** Чистые форматеры команд мыши — их проверяют JVM-тесты. */
+    static String mouseMoveCommand(float dx, float dy) {
+        int stepX = Math.round(dx * MOUSE_UNITS_PER_SCREEN);
+        int stepY = Math.round(dy * MOUSE_UNITS_PER_SCREEN);
+        return stepX == 0 && stepY == 0 ? null : "m " + stepX + " " + stepY;
+    }
+
+    static String mouseClickCommand() {
+        return "mc left";
+    }
+
+    static String mouseWheelCommand(int steps) {
+        return "w " + steps;
+    }
+
     @Override
     protected void sendCommitText(String text, int newCursorPosition) {
         sendCommand("text " + text);
@@ -519,6 +562,16 @@ public final class RemoteTvUgoos extends RemoteTV {
     /** У протокола Ugoos нет голосового канала. */
     @Override
     public boolean supportsVoice() {
+        return false;
+    }
+
+    /**
+     * Трекпада (жестов) у Ugoos нет: сервер понимает мышь ({@code m dx dy} + {@code mc}
+     * клики) — это курсор, другое поведение. Трекпад на телефоне сам превращает жест
+     * в клавишу; мышиный путь остаётся в sendMotion для будущего «режима мыши».
+     */
+    @Override
+    public boolean supportsTouchpad() {
         return false;
     }
 

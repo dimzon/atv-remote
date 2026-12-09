@@ -133,6 +133,69 @@ public final class RemoteTvDroidMote extends RemoteTV {
         }
     }
 
+    // ------------------------------------------------------------------ мышь
+
+    /** Абсолютный курсор 0..100% экрана — DroidMote сам так позиционирует указатель. */
+    private float cursorX = 50f;
+    private float cursorY = 50f;
+
+    @Override
+    public boolean supportsMouse() {
+        return true;
+    }
+
+    @Override
+    protected void sendMouseMove(float dx, float dy) {
+        DroidMoteClient current;
+        synchronized (this) {
+            current = client;
+        }
+        if (current == null) {
+            return;
+        }
+        cursorX = clampPercent(cursorX + dx * 100f);
+        cursorY = clampPercent(cursorY + dy * 100f);
+        current.send(mousePositionCommand(cursorX, cursorY));
+    }
+
+    @Override
+    protected void sendMouseClick() {
+        DroidMoteClient current;
+        synchronized (this) {
+            current = client;
+        }
+        if (current == null) {
+            return;
+        }
+        // Как у официального клиента: x0y0 (сброс тач-точки), затем BTN_LEFT (272).
+        current.send("x0y0");
+        current.send("uke272");
+        current.send("dke272");
+    }
+
+    @Override
+    protected void sendMouseWheel(int steps) {
+        DroidMoteClient current;
+        synchronized (this) {
+            current = client;
+        }
+        if (current == null) {
+            return;
+        }
+        for (int i = 0; i < Math.abs(steps); i++) {
+            current.send(steps > 0 ? "r0" : "r1");
+        }
+    }
+
+    private static float clampPercent(float value) {
+        return Math.max(0f, Math.min(100f, value));
+    }
+
+    /** Чистый формат абсолютной позиции — проверяется JVM-тестом. */
+    static String mousePositionCommand(float xPercent, float yPercent) {
+        return "t0x" + Math.round(xPercent) + "y" + Math.round(yPercent);
+    }
+
     @Override
     protected void sendCommitText(String text, int newCursorPosition) {
         // Текстовой команды в протоколе нет.

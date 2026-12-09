@@ -89,6 +89,23 @@ public class RemoteTvDroidMoteLoopbackTest {
             assertTrue(lines.contains("dke28"));
             assertTrue(lines.contains("uke28"));
             assertEquals("passwg:password", lines.get(0));
+
+            // Мышь: абсолютный курсор от центра 50/50 + клик BTN_LEFT + колесо.
+            tv.mouseMove(0.1f, -0.05f);
+            tv.mouseMove(10f, 10f); // зажим в 100%
+            tv.mouseClick();
+            tv.mouseWheel(1);
+            deadline = System.currentTimeMillis() + 5000;
+            while (!lines.contains("r0") && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20);
+            }
+            assertTrue("движение курсора: " + lines, lines.contains("t0x60y45"));
+            assertTrue("зажим справа-снизу: " + lines, lines.contains("t0x100y100"));
+            int clickAt = lines.indexOf("x0y0");
+            assertTrue(clickAt >= 0);
+            assertEquals("uke272", lines.get(clickAt + 1));
+            assertEquals("dke272", lines.get(clickAt + 2));
+            assertTrue(lines.contains("r0"));
         } finally {
             tv.close();
             pool.shutdownNow();

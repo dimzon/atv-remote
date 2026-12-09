@@ -82,4 +82,5 @@
     <string name="update_failed">Не удалось обновить: %s</string>
     <string name="deleted_tv">Удалено: %s</string>
     <string name="not_paired"> · не сопряжён</string>
+    <string name="mouse_mode">МЫШЬ</string>
 </resources>

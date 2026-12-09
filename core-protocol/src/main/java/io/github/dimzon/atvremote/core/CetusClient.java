@@ -180,6 +180,15 @@ public final class CetusClient {
         send(CMD_TAP, 0, 0, null);
     }
 
+    /**
+     * Мышь (оверлей-курсор сервера): относительный сдвиг в долях экрана — arg1/arg2 как
+     * float-биты, payload int32 BE > 0 включает/двигает курсор (CetusPlay CursorView).
+     */
+    public void mouseMove(float dx, float dy) throws IOException {
+        send(CMD_MOUSE, Float.floatToIntBits(dx), Float.floatToIntBits(dy),
+                new byte[]{0, 0, 0, 1});
+    }
+
     public void close() {
         udp.close();
     }

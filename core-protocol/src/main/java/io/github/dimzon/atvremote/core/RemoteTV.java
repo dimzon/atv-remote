@@ -305,6 +305,55 @@ public abstract class RemoteTV implements AutoCloseable {
         });
     }
 
+    // ------------------------------------------------------------------ мышь
+    // Трекпад (жесты) и мышь (курсор) — РАЗНЫЕ режимы: трекпад есть везде (где нет
+    // нативно — жесты превращаются в клавиши на телефоне), мышь — только где протокол
+    // умеет двигать курсор. UI показывает «режим мыши» лишь при supportsMouse().
+
+    /** Умеет ли протокол двигать курсор (мышью). По умолчанию — нет. */
+    public boolean supportsMouse() {
+        return false;
+    }
+
+    /** Сдвинуть курсор. dx/dy — доля экрана ТВ (0.1 = 10%), чтобы протоколы сами масштабировали. */
+    public final void mouseMove(float dx, float dy) {
+        onThread(() -> {
+            if (state == State.CONNECTED) {
+                sendMouseMove(dx, dy);
+            }
+        });
+    }
+
+    /** Левый клик мышью (по текущей позиции курсора). */
+    public final void mouseClick() {
+        onThread(() -> {
+            if (state == State.CONNECTED) {
+                sendMouseClick();
+            }
+        });
+    }
+
+    /** Колесо: +1 — вверх, -1 — вниз (шаги). */
+    public final void mouseWheel(int steps) {
+        onThread(() -> {
+            if (state == State.CONNECTED) {
+                sendMouseWheel(steps);
+            }
+        });
+    }
+
+    /** Сдвиг курсора; протоколы без мыши не переопределяют (и supportsMouse=false). */
+    protected void sendMouseMove(float dx, float dy) {
+    }
+
+    /** Левый клик; протоколы без мыши не переопределяют. */
+    protected void sendMouseClick() {
+    }
+
+    /** Колесо; протоколы без колеса не переопределяют. */
+    protected void sendMouseWheel(int steps) {
+    }
+
     /** Ввод текста в поле на ТВ (как commitText у InputConnection). */
     public final void commitText(String text, int newCursorPosition) {
         onThread(() -> {

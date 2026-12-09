@@ -90,6 +90,16 @@ public final class RemoteTvZank extends RemoteTV {
         return false;
     }
 
+    /**
+     * Трекпада (жестов) у Zank нет: сервер понимает мышь ({@code move dx dy} + {@code click})
+     * — это курсор, другое поведение. Трекпад на телефоне сам превращает жест в клавишу;
+     * мышиный путь остаётся в sendMotion для будущего «режима мыши».
+     */
+    @Override
+    public boolean supportsTouchpad() {
+        return false;
+    }
+
     // ------------------------------------------------------------------ ввод
 
     @Override
@@ -179,6 +189,45 @@ public final class RemoteTvZank extends RemoteTV {
             }
         } catch (IOException e) {
             log.log("zank: motion failed: " + e);
+        }
+    }
+
+    /** Единицы мыши на экран для `move dx dy`. */
+    private static final float MOUSE_UNITS_PER_SCREEN = 1000f;
+
+    @Override
+    public boolean supportsMouse() {
+        return true;
+    }
+
+    @Override
+    protected void sendMouseMove(float dx, float dy) {
+        ZankClient link = client;
+        if (link == null) {
+            return;
+        }
+        int stepX = Math.round(dx * MOUSE_UNITS_PER_SCREEN);
+        int stepY = Math.round(dy * MOUSE_UNITS_PER_SCREEN);
+        if (stepX == 0 && stepY == 0) {
+            return;
+        }
+        try {
+            link.move(stepX, stepY);
+        } catch (IOException e) {
+            log.log("zank: mouse move failed: " + e);
+        }
+    }
+
+    @Override
+    protected void sendMouseClick() {
+        ZankClient link = client;
+        if (link == null) {
+            return;
+        }
+        try {
+            link.click();
+        } catch (IOException e) {
+            log.log("zank: mouse click failed: " + e);
         }
     }
 
