@@ -176,6 +176,13 @@ public class RemoteTvAdbLoopbackTest {
                                         if (line.equals("ATV_EOF")) {
                                             dexWritten[0] = true;
                                         }
+                                        if (line.contains("inj.port")) {
+                                            send(out, A_WRTE, deviceLocal, packet.arg0,
+                                                    "37123\nATV_DONE\n".getBytes(StandardCharsets.UTF_8));
+                                        } else if (line.contains("ATV_READY")) {
+                                            send(out, A_WRTE, deviceLocal, packet.arg0,
+                                                    "ATV_READY\n".getBytes(StandardCharsets.UTF_8));
+                                        }
                                     }
                                 }
                             } else if (p.command == A_CLSE) {
@@ -184,6 +191,7 @@ public class RemoteTvAdbLoopbackTest {
                             }
                         }
                     } else if (service.startsWith("tcp:")) {
+                        System.out.println("[fake] tcp branch, sending greeting");
                         send(out, A_WRTE, deviceLocal, packet.arg0,
                                 "R\n".getBytes(StandardCharsets.UTF_8));
                         // инжектор: строки команд до CLSE/разрыва
@@ -203,6 +211,11 @@ public class RemoteTvAdbLoopbackTest {
                                 break;
                             }
                         }
+                    } else if (service.contains("app_process")) {
+                        System.out.println("[fake] app_process branch, sending PORT");
+                        send(out, A_WRTE, deviceLocal, packet.arg0,
+                                "PORT 37123\n".getBytes(StandardCharsets.UTF_8));
+                        // holder остаётся открытой: встречные пакеты съедает внешний цикл
                     } else {
                         String command = service.startsWith("shell:")
                                 ? service.substring("shell:".length()) : service;

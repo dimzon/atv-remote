@@ -56,6 +56,9 @@ public final class AdbClient implements Closeable {
     private final DataInputStream in;
     private final DataOutputStream out;
     private int nextLocalId = 1;
+    /** Живые стримы по localId; единственный поток чтения маршрутизирует пакеты сюда. */
+    private final java.util.Map<Integer, ShellSession> streams = new java.util.HashMap<>();
+    private Thread dispatchThread;
     private final ProtocolLog log;
 
     private AdbClient(Socket socket, ProtocolLog log) throws IOException {
@@ -151,29 +154,29 @@ public final class AdbClient implements Closeable {
         }
     }
 
-    /** Выполнить shell-команду и вернуть её stdout. */
+    /** Выполнить shell-команду и вернуть её stdout (через стрим в demux-очереди). */
     public String shell(String command) throws IOException {
-        int localId = nextLocalId++;
-        byte[] service = ("shell:" + command + "\0").getBytes(StandardCharsets.UTF_8);
         log.log("ADB shell: " + command);
-        send(A_OPEN, localId, 0, service);
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        while (true) {
-            Packet packet = read();
-            switch (packet.command) {
-                case A_OKAY:
-                    break; // поток открыт, ждём вывод
-                case A_WRTE:
-                    output.write(packet.payload);
-                    send(A_OKAY, localId, packet.arg0, new byte[0]); // подтверждём приём
-                    break;
-                case A_CLSE:
-                    send(A_CLSE, localId, packet.arg0, new byte[0]);
-                    return output.toString(StandardCharsets.UTF_8.name());
-                default:
-                    throw new IOException("ADB: unexpected packet 0x"
-                            + Integer.toHexString(packet.command));
+        ShellSession session = openStream("shell:" + command);
+        try {
+            StringBuilder output = new StringBuilder();
+            while (true) {
+                Packet packet;
+                try {
+                    packet = session.takePacket();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("ADB: interrupted shell");
+                }
+                if (packet.command == A_CLSE) {
+                    return output.toString();
+                }
+                if (packet.command == A_WRTE) {
+                    output.append(new String(packet.payload, StandardCharsets.UTF_8));
+                }
             }
+        } finally {
+            session.close();
         }
     }
 
@@ -187,45 +190,83 @@ public final class AdbClient implements Closeable {
     public static final class ShellSession implements Closeable {
         private final AdbClient client;
         private final int localId;
-        private final int remoteId;
-        private final Thread reader;
+        private volatile int remoteId;
         private volatile boolean closed;
         /** Число строк-подтверждений от сервиса (ack на команду; см. инжектор). */
         private volatile long ackCount;
+        /** Весь вывод сервиса текстом (для интерактивных shell-сессий: ответы на команды). */
+        private final StringBuilder captured = new StringBuilder();
+        /** Пакеты этого стрима от единого читателя соединения (demux в AdbClient). */
+        private final java.util.concurrent.BlockingQueue<Packet> inbox =
+                new java.util.concurrent.LinkedBlockingQueue<>();
 
-        private ShellSession(AdbClient client, int localId, int remoteId) {
+        private ShellSession(AdbClient client, int localId) {
             this.client = client;
             this.localId = localId;
-            this.remoteId = remoteId;
-            this.reader = new Thread(this::drain, "adb-shell-session");
-            this.reader.setDaemon(true);
-            this.reader.start();
         }
 
-        private void drain() {
-            try {
-                while (true) {
-                    Packet packet = client.read();
-                    if (packet.command == A_WRTE) {
-                        for (byte b : packet.payload) {
-                            if (b == '\n') {
-                                ackCount++;
-                            }
-                        }
-                        client.send(A_OKAY, localId, packet.arg0, new byte[0]);
-                    } else if (packet.command == A_CLSE) {
-                        break;
+        /** Вызывается единственным потоком чтения соединения: ack, захват вывода, очередь. */
+        void onPacket(Packet packet) {
+            if (packet.command == A_WRTE) {
+                for (byte b : packet.payload) {
+                    if (b == '\n') {
+                        ackCount++;
                     }
                 }
-            } catch (Exception ignored) {
-                // сокет закрыли — сессия мертва
+                synchronized (captured) {
+                    captured.append(new String(packet.payload,
+                            java.nio.charset.StandardCharsets.ISO_8859_1));
+                }
+                try {
+                    client.send(A_OKAY, localId, packet.arg0, new byte[0]);
+                } catch (Exception ignored) {
+                }
+            } else if (packet.command == A_CLSE) {
+                closed = true;
+                client.streams.remove(localId, this);
             }
+            inbox.offer(packet);
+        }
+
+        void markClosed() {
             closed = true;
+            inbox.offer(new Packet(A_CLSE, 0, 0, new byte[0]));
+        }
+
+        Packet takePacket() throws InterruptedException {
+            return inbox.take();
         }
 
         /** Сколько строк-подтверждений пришло от сервиса за всё время сессии. */
         public long ackCount() {
             return ackCount;
+        }
+
+        /** Весь захваченный вывод сессии на текущий момент. */
+        public String capturedOutput() {
+            synchronized (captured) {
+                return captured.toString();
+            }
+        }
+
+        /** Дождаться маркера в выводе сессии (интерактивный shell: ответ на команду). */
+        public boolean awaitOutput(String marker, long timeoutMs) {
+            long deadline = System.currentTimeMillis() + timeoutMs;
+            while (System.currentTimeMillis() < deadline) {
+                if (capturedOutput().contains(marker)) {
+                    return true;
+                }
+                if (closed) {
+                    return false;
+                }
+                try {
+                    Thread.sleep(10);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            }
+            return capturedOutput().contains(marker);
         }
 
         /** Дождаться роста счётчика подтверждений (таймаут — сессия молчит/мёртва). */
@@ -260,20 +301,25 @@ public final class AdbClient implements Closeable {
             return closed;
         }
 
-        /** Дождаться выхода читателя (после close() peer обязан ответить CLSE) — до этого
-         *  момента соединение нельзя отдавать другим операциям: читатель владеет входом. */
+        /** Дождаться CLSE от пира после close() (demux ставит closed при его получении). */
         public boolean awaitClosed(long timeoutMs) {
-            try {
-                reader.join(timeoutMs);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+            long deadline = System.currentTimeMillis() + timeoutMs;
+            while (System.currentTimeMillis() < deadline) {
+                if (closed) {
+                    return true;
+                }
+                try {
+                    Thread.sleep(10);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return closed;
+                }
             }
-            return !reader.isAlive();
+            return closed;
         }
 
         @Override
         public void close() {
-            closed = true;
             try {
                 client.send(A_CLSE, localId, remoteId, new byte[0]);
             } catch (Exception ignored) {
@@ -292,25 +338,86 @@ public final class AdbClient implements Closeable {
 
     /** Открыть любой долгоживущий стрим-сервис (shell|tcp|...): retry как у shell. */
     public ShellSession openStream(String service) throws IOException {
+        ensureDispatch();
         for (int attempt = 0; attempt < 6; attempt++) {
             int localId = nextLocalId++;
-            send(A_OPEN, localId, 0, (service + "\0").getBytes(StandardCharsets.UTF_8));
-            Packet packet = read();
-            if (packet.command == A_OKAY) {
-                return new ShellSession(this, localId, packet.arg1);
+            ShellSession session = new ShellSession(this, localId);
+            synchronized (streams) {
+                streams.put(localId, session);
             }
-            if (packet.command != A_CLSE) {
+            send(A_OPEN, localId, 0, (service + "\0").getBytes(StandardCharsets.UTF_8));
+            Packet first;
+            try {
+                first = session.inbox.poll(3000, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                synchronized (streams) {
+                    streams.remove(localId, session);
+                }
+                throw new IOException("ADB: interrupted opening stream");
+            }
+            if (first != null && first.command == A_OKAY) {
+                session.remoteId = first.arg0;
+                return session;
+            }
+            synchronized (streams) {
+                streams.remove(localId, session);
+            }
+            session.closed = true;
+            if (first != null && first.command != A_CLSE) {
                 throw new IOException("ADB: unexpected packet 0x"
-                        + Integer.toHexString(packet.command));
+                        + Integer.toHexString(first.command));
             }
             try {
                 Thread.sleep(350);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                throw new IOException("ADB: interrupted opening shell");
+                throw new IOException("ADB: interrupted opening stream");
             }
         }
         throw new IOException("ADB: shell service refused: " + service);
+    }
+
+    /** Единственный читатель сокета после хендшейка: маршрутизирует пакеты по стримам. */
+    private void ensureDispatch() {
+        synchronized (streams) {
+            if (dispatchThread == null) {
+                dispatchThread = new Thread(this::dispatchLoop, "adb-dispatch");
+                dispatchThread.setDaemon(true);
+                dispatchThread.start();
+            }
+        }
+    }
+
+    private void dispatchLoop() {
+        try {
+            while (true) {
+                Packet packet;
+                try {
+                    packet = read();
+                } catch (java.net.SocketTimeoutException idle) {
+                    continue; // сокет с таймаутом после хендшейка — просто ждём дальше
+                }
+                ShellSession session;
+                synchronized (streams) {
+                    session = streams.get(packet.arg1);
+                }
+                if (session != null) {
+                    session.onPacket(packet);
+                }
+            }
+        } catch (Exception ignored) {
+            // сокет закрыли — все стримы мертвы
+        } finally {
+            java.util.List<ShellSession> all;
+            synchronized (streams) {
+                all = new java.util.ArrayList<>(streams.values());
+                streams.clear();
+            }
+            for (ShellSession session : all) {
+                session.markClosed();
+            }
+        }
     }
 
     private static byte[] sign(KeyPair keyPair, byte[] token) throws IOException {

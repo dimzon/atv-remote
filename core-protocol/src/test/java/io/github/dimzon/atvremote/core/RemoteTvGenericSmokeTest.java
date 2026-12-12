@@ -464,8 +464,16 @@ public class RemoteTvGenericSmokeTest {
                                         if (line.equals("ATV_EOF")) {
                                             dexWritten[0] = true;
                                         }
-                                        sendPkt(out, A_WRTE, deviceLocal, packet.arg0,
-                                                "A\n".getBytes(StandardCharsets.UTF_8));
+                                        if (line.contains("inj.port")) {
+                                            sendPkt(out, A_WRTE, deviceLocal, packet.arg0,
+                                                    "37123\nATV_DONE\n".getBytes(StandardCharsets.UTF_8));
+                                        } else if (line.contains("ATV_READY")) {
+                                            sendPkt(out, A_WRTE, deviceLocal, packet.arg0,
+                                                    "ATV_READY\n".getBytes(StandardCharsets.UTF_8));
+                                        } else {
+                                            sendPkt(out, A_WRTE, deviceLocal, packet.arg0,
+                                                    "A\n".getBytes(StandardCharsets.UTF_8));
+                                        }
                                     }
                                 }
                             } else if (p.command == A_CLSE) {
@@ -473,6 +481,10 @@ public class RemoteTvGenericSmokeTest {
                                 break;
                             }
                         }
+                    } else if (service.contains("app_process")) {
+                        sendPkt(out, A_WRTE, deviceLocal, packet.arg0,
+                                "PORT 37123\n".getBytes(StandardCharsets.UTF_8));
+                        // holder остаётся открытой: встречные пакеты съедает внешний цикл
                     } else {
                         String command = service.startsWith("shell:")
                                 ? service.substring("shell:".length()) : service;

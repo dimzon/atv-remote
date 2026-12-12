@@ -125,19 +125,25 @@ public final class RemoteTvAdb extends RemoteTV {
             if (!check.contains("ok")) {
                 writeInjectorDex(connection, dex);
             }
-            // Инжектор слушает loopback-сокет и пишет порт в inj.port; stdin его не используем:
-            // PTY shell-службы на ряде прошивок молча теряет ввод (проверено на Ugoos X3).
-            // Процесс держит открытая shell-сессия: фон через & умирает при CLSE shell_once.
+            // Инжектор слушает loopback-сокет; порт печатает в stdout exec-сессии.
+            // PTY shell-службы на ряде прошивок молча теряет ввод (проверено на Ugoos X3),
+            // а интерактивная shell-сессия там вообще не исполняет ввод — только exec-форма.
+            // Процесс держит открытая exec-сессия (как scrcpy: одна shell-сессия на жизнь сервера).
+            connection.shell("rm -f /data/local/tmp/inj.port");
             injectorShell = connection.openShell(
                     "shell:CLASSPATH=" + INJECTOR_PATH + " app_process / " + INJECTOR_CLASS);
-            String portText = "";
-            for (int i = 0; i < 10 && portText.trim().isEmpty(); i++) {
-                portText = connection.shell("cat /data/local/tmp/inj.port 2>/dev/null");
-                if (portText.trim().isEmpty()) {
+            // Порт — файлом inj.port через shell_once: stdout exec-сессии adbd ряда прошивок
+            // в клиент не форвардит вовсе (PTY-вывод теряется), а demux уже не боится shell_once.
+            int port = -1;
+            for (int i = 0; i < 15 && port < 0; i++) {
+                port = lastNumber(connection.shell("cat /data/local/tmp/inj.port 2>/dev/null"));
+                if (port < 0) {
                     Thread.sleep(300);
                 }
             }
-            int port = Integer.parseInt(portText.trim());
+            if (port <= 0) {
+                throw new Exception("ADB injector: no port in inj.port output");
+            }
             AdbClient.ShellSession session = connection.openStream("tcp:" + port);
             if (!session.awaitAck(0, 2000)) {
                 log.log("ADB injector: no greeting from injector socket");
@@ -171,6 +177,25 @@ public final class RemoteTvAdb extends RemoteTV {
         if (holder != null) {
             holder.close();
         }
+    }
+
+    /** Последний числовой токен в выводе shell_once (echo команды идёт до результата). */
+    private static int lastNumber(String text) {
+        int port = -1;
+        int i = 0;
+        while (i < text.length()) {
+            if (Character.isDigit(text.charAt(i))) {
+                int j = i;
+                while (j < text.length() && Character.isDigit(text.charAt(j))) {
+                    j++;
+                }
+                port = Integer.parseInt(text.substring(i, j));
+                i = j;
+            } else {
+                i++;
+            }
+        }
+        return port;
     }
 
     private void writeInjectorDex(AdbClient connection, byte[] dex) throws Exception {

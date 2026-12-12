@@ -82,6 +82,8 @@ public final class Main {
         java.nio.file.Files.write(java.nio.file.Paths.get(PORT_PATH),
                 Integer.toString(port).getBytes(StandardCharsets.UTF_8));
         log("PORT " + port);
+        System.out.println("PORT " + port);
+        System.out.flush();
         while (true) {
             try (Socket conn = server.accept()) {
                 log("ACCEPT");
