@@ -69,10 +69,19 @@ public class AdbClientLoopbackTest {
                 Packet auth = read(in);
                 assertEquals(A_AUTH, auth.command);
                 assertEquals(2, auth.arg0); // AUTH_SIGNATURE
-                Signature verifier = Signature.getInstance("SHA1withRSA");
-                verifier.initVerify(keys.getPublic());
-                verifier.update(token);
-                assertTrue("подпись токена должна проверяться", verifier.verify(auth.payload));
+                // Проверка как у настоящего adbd: публичная операция, хвост EM — сам токен
+                // (не SHA1(token)): подпись строится вручную с DigestInfo-заголовком.
+                java.security.interfaces.RSAPublicKey pub =
+                        (java.security.interfaces.RSAPublicKey) keys.getPublic();
+                java.math.BigInteger em = new java.math.BigInteger(1, auth.payload)
+                        .modPow(pub.getPublicExponent(), pub.getModulus());
+                byte[] emBytes = new byte[256];
+                byte[] emRaw = em.toByteArray();
+                System.arraycopy(emRaw, Math.max(0, emRaw.length - 256), emBytes,
+                        Math.max(0, 256 - emRaw.length), Math.min(256, emRaw.length));
+                org.junit.Assert.assertArrayEquals("подпись токена (adbd-формат)",
+                        token, java.util.Arrays.copyOfRange(emBytes, emBytes.length - token.length,
+                                emBytes.length));
 
                 // Пользователь «разрешил» — отдаём CNXN.
                 send(out, A_CNXN, 0x01000001, 256 * 1024,

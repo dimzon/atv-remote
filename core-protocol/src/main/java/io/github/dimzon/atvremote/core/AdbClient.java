@@ -249,29 +249,64 @@ public final class AdbClient implements Closeable {
         }
     }
 
-    /** Открыть долгоживущий shell-сервис и вернуть сессию для построчной записи в его stdin. */
+    /**
+     * Открыть долгоживущий shell-сервис и вернуть сессию для построчной записи в его stdin.
+     * Ряд прошивок (Ugoos X3) отказывает OPEN-ом второй shell-сессии сразу после предыдущей,
+     * пока та не остыла, — повторяем с паузой, прежде чем сдаться.
+     */
     public ShellSession openShell(String service) throws IOException {
-        int localId = nextLocalId++;
-        send(A_OPEN, localId, 0, (service + "\0").getBytes(StandardCharsets.UTF_8));
-        while (true) {
+        for (int attempt = 0; attempt < 6; attempt++) {
+            int localId = nextLocalId++;
+            send(A_OPEN, localId, 0, (service + "\0").getBytes(StandardCharsets.UTF_8));
             Packet packet = read();
             if (packet.command == A_OKAY) {
                 return new ShellSession(this, localId, packet.arg1);
             }
-            if (packet.command == A_CLSE) {
-                throw new IOException("ADB: shell service refused: " + service);
+            if (packet.command != A_CLSE) {
+                throw new IOException("ADB: unexpected packet 0x"
+                        + Integer.toHexString(packet.command));
             }
-            throw new IOException("ADB: unexpected packet 0x"
-                    + Integer.toHexString(packet.command));
+            try {
+                Thread.sleep(350);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("ADB: interrupted opening shell");
+            }
         }
+        throw new IOException("ADB: shell service refused: " + service);
     }
 
     private static byte[] sign(KeyPair keyPair, byte[] token) throws IOException {
+        // Классический ADB-quirk: adbd публичным ключом расшифровывает подпись и сверяет
+        // хвост с самим токеном (не с его хешем) — подпись строится вручную:
+        // EM = 0x00 0x01 PS(0xFF) 0x00 || DigestInfo-SHA1 || token, sig = EM^d mod n.
+        // Стандартный SHA1withRSA (DigestInfo||SHA1(token)) настоящий adbd отклоняет.
         try {
-            Signature signature = Signature.getInstance("SHA1withRSA");
-            signature.initSign(keyPair.getPrivate());
-            signature.update(token);
-            return signature.sign();
+            java.security.interfaces.RSAPrivateKey priv =
+                    (java.security.interfaces.RSAPrivateKey) keyPair.getPrivate();
+            byte[] digestInfo = {
+                    0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00,
+                    0x04, 0x14};
+            int size = (priv.getModulus().bitLength() + 7) / 8;
+            int tLen = digestInfo.length + token.length;
+            if (size < tLen + 11) {
+                throw new IOException("ADB: token too long for key");
+            }
+            byte[] em = new byte[size];
+            em[1] = 0x01;
+            int psLen = size - tLen - 3;
+            java.util.Arrays.fill(em, 2, 2 + psLen, (byte) 0xFF);
+            System.arraycopy(digestInfo, 0, em, size - tLen, digestInfo.length);
+            System.arraycopy(token, 0, em, size - token.length, token.length);
+            java.math.BigInteger sig = new java.math.BigInteger(1, em)
+                    .modPow(priv.getPrivateExponent(), priv.getModulus());
+            byte[] out = new byte[size];
+            byte[] raw = sig.toByteArray();
+            System.arraycopy(raw, Math.max(0, raw.length - size), out,
+                    Math.max(0, size - raw.length), Math.min(size, raw.length));
+            return out;
+        } catch (IOException e) {
+            throw e;
         } catch (Exception e) {
             throw new IOException("ADB: token signing failed", e);
         }

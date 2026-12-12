@@ -28,6 +28,16 @@ public final class RemoteTvAdb extends RemoteTV {
     /** Кэш dex инжектора из classpath-ресурса; пустой массив = ресурса нет (фолбэк). */
     private byte[] injectorDex;
 
+    /** Общий watchdog инжектора: adbd на ряде прошивок убивает простаивающую shell-сессию
+     *  за ~20-30 с — пустая строка каждые 10 с держит её живой (проверено на .24). */
+    private static final java.util.concurrent.ScheduledExecutorService KEEP_ALIVE =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread thread = new Thread(r, "adb-injector-keepalive");
+                thread.setDaemon(true);
+                return thread;
+            });
+    private java.util.concurrent.ScheduledFuture<?> keepAliveTimer;
+
     public RemoteTvAdb(String host, int port, String clientName, IdentityStore identity,
                        ProtocolLog log, Listener listener) {
         super(log, listener);
@@ -85,6 +95,7 @@ public final class RemoteTvAdb extends RemoteTV {
 
     @Override
     protected void closeLink() {
+        stopKeepAlive();
         AdbClient.ShellSession inj;
         AdbClient old;
         synchronized (this) {
@@ -111,10 +122,10 @@ public final class RemoteTvAdb extends RemoteTV {
      * вместо ~800 мс спавна `input` на слабом боксе. Любой сбой — тихий фолбэк
      * на shell_once в этой же сессии подключения (инжектор просто не взлетит).
      */
-    private void startInjector(AdbClient connection) {
+    private boolean startInjector(AdbClient connection) {
         byte[] dex = injectorDex();
         if (dex.length == 0) {
-            return;
+            return false;
         }
         try {
             String check = connection.shell("test -s " + INJECTOR_PATH + " && echo ok");
@@ -122,17 +133,20 @@ public final class RemoteTvAdb extends RemoteTV {
                 writeInjectorDex(connection, dex);
             }
             AdbClient.ShellSession session = connection.openShell(
-                    "CLASSPATH=" + INJECTOR_PATH + " app_process / " + INJECTOR_CLASS);
+                    "shell:CLASSPATH=" + INJECTOR_PATH + " app_process / " + INJECTOR_CLASS);
             Thread.sleep(300); // app_process с битым dex умирает сразу — успеваем заметить
             if (session.isClosed()) {
                 log.log("ADB injector: process exited at start, falling back to shell");
-                return;
+                return false;
             }
             injector = session;
+            startKeepAlive();
             log.log("ADB injector started");
+            return true;
         } catch (Exception e) {
             log.log("ADB injector unavailable (" + e.getMessage() + "), falling back to shell");
             injector = null;
+            return false;
         }
     }
 
@@ -190,10 +204,48 @@ public final class RemoteTvAdb extends RemoteTV {
             inj.writeLine(line);
             return true;
         } catch (Exception e) {
-            log.log("ADB injector write failed (" + e.getMessage() + "), reconnecting");
+            log.log("ADB injector died (" + e.getMessage() + "), restarting");
+        }
+        injector = null;
+        stopKeepAlive();
+        AdbClient conn = client;
+        if (conn != null) {
+            startInjector(conn);
+        }
+        AdbClient.ShellSession restarted = injector;
+        if (restarted == null) {
+            return false;
+        }
+        try {
+            restarted.writeLine(line);
+            return true;
+        } catch (Exception e2) {
+            log.log("ADB injector write failed after restart (" + e2.getMessage() + ")");
             injector = null;
+            stopKeepAlive();
             linkLost("ADB injector died");
             return false;
+        }
+    }
+
+    private void startKeepAlive() {
+        stopKeepAlive();
+        keepAliveTimer = KEEP_ALIVE.scheduleAtFixedRate(() -> {
+            AdbClient.ShellSession inj = injector;
+            if (inj != null && !inj.isClosed()) {
+                try {
+                    inj.writeLine("");
+                } catch (Exception ignored) {
+                    // смерть сессии заметит ближайшая реальная запись (injectLine)
+                }
+            }
+        }, 10, 10, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    private void stopKeepAlive() {
+        if (keepAliveTimer != null) {
+            keepAliveTimer.cancel(false);
+            keepAliveTimer = null;
         }
     }
 

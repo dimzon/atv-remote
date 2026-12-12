@@ -181,7 +181,7 @@ public class RemoteTvAdbLoopbackTest {
                                 break;
                             }
                         }
-                    } else if (service.startsWith("CLASSPATH=")) {
+                    } else if (service.startsWith("shell:CLASSPATH=")) {
                         // инжектор: строки команд до CLSE/разрыва
                         while (true) {
                             Packet p = read(in);

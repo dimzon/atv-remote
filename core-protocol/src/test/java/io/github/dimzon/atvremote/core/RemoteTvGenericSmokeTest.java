@@ -448,7 +448,7 @@ public class RemoteTvGenericSmokeTest {
                             .replace("\0", "");
                     int deviceLocal = nextDeviceLocal++;
                     sendPkt(out, A_OKAY, deviceLocal, packet.arg0, new byte[0]);
-                    if (service.equals("shell:") || service.startsWith("CLASSPATH=")) {
+                    if (service.equals("shell:") || service.startsWith("shell:CLASSPATH=")) {
                         List<String> sink = service.equals("shell:") ? commands : injected;
                         while (true) {
                             Pkt p = readPkt(in);

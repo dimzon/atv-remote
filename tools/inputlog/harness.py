@@ -78,7 +78,15 @@ class Adb:
                 raise RuntimeError(f"unexpected packet {cmd:#x} arg0={arg0}")
             if not sig_sent:
                 sig_sent = True
-                sig = key.sign(payload, padding.PKCS1v15(), hashes.SHA1())
+                # adbd-формат подписи: EM = 00 01 FF.. 00 || DigestInfo-SHA1 || token (не хеш токена!)
+                numbers = key.private_numbers()
+                digest_info = bytes([0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e,
+                                     0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14])
+                t = digest_info + payload
+                size = (numbers.public_numbers.n.bit_length() + 7) // 8
+                em = b"\x00\x01" + b"\xff" * (size - len(t) - 3) + b"\x00" + t
+                sig = pow(int.from_bytes(em, "big"), numbers.d,
+                          numbers.public_numbers.n).to_bytes(size, "big")
                 self.send(A_AUTH, 2, 0, sig)
             elif not key_sent:
                 key_sent = True
@@ -126,10 +134,10 @@ class Adb:
                 return payload
             raise RuntimeError(f"shell_once packet {cmd:#x}")
 
-    def open_shell(self):
+    def open_shell(self, service="shell:"):
         local = self.next_id
         self.next_id += 1
-        self.send(A_OPEN, local, 0, b"shell:\x00")
+        self.send(A_OPEN, local, 0, (service + "\x00").encode())
         while True:
             cmd, _a0, arg1, _p = self.read()
             if cmd == A_OKAY:
