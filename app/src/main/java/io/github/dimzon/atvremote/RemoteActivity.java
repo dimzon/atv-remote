@@ -187,7 +187,8 @@ public final class RemoteActivity extends Activity {
             service = ((ConnectionService.LocalBinder) binder).service();
             service.register(serviceCallback);
             // Сервис переживает Activity (поворот экрана): переподключаемся только к другому ТВ.
-            if (current != null && !current.uiKey().equals(service.currentUiKey())) {
+            // Цель сервиса — кандидат или активное (target): идущее сопряжение не перезапускаем.
+            if (current != null && !current.uiKey().equals(service.targetUiKey())) {
                 service.connect(current);
             }
             if (resumed) {
@@ -340,8 +341,15 @@ public final class RemoteActivity extends Activity {
         // D-pad как в оригинале: четыре сектора круга и круглая кнопка OK.
         ((DpadView) findViewById(R.id.dpad)).setListener((action, keyCode) -> {
             RemoteTV tv = tv();
-            if (tv != null) {
-                tv.sendKeyEvent(action, keyCode);
+            if (tv == null) {
+                return;
+            }
+            // Удержание сектора = pressAndHold с репитом в ядре. DpadView при
+            // переезде между секторами уже шлёт UP(старый)+DOWN(новый) — подхватываем как есть.
+            if (action == RemoteTV.ACTION_DOWN) {
+                tv.pressAndHold(keyCode);
+            } else if (action == RemoteTV.ACTION_UP) {
+                tv.releaseKey(keyCode);
             }
         });
         voiceButton.setOnClickListener(v -> toggleVoice());
@@ -389,8 +397,7 @@ public final class RemoteActivity extends Activity {
                 {R.id.num_0, 7}
         };
         for (int[] key : keys) {
-            View button = findViewById(key[0]);
-            button.setOnClickListener(v -> sendKey(key[1]));
+            holdButton(findViewById(key[0]), key[1]);
         }
         findViewById(R.id.m_play).setOnClickListener(v -> togglePlayPause());
 
@@ -716,11 +723,29 @@ public final class RemoteActivity extends Activity {
     }
 
     private void keyButton(int id, int keyCode) {
-        View button = findViewById(id);
-        button.setOnClickListener(v -> {
+        holdButton(findViewById(id), keyCode);
+    }
+
+    /** Кнопка с удержанием как у настоящего пульта: DOWN при касании, автоповтор в ядре
+     *  ({@link RemoteTV#pressAndHold}), UP при отпускании. Касание потребляем всегда — клика нет. */
+    private void holdButton(View button, int keyCode) {
+        button.setOnTouchListener((v, event) -> {
             RemoteTV tv = tv();
-            if (tv != null) {
-                tv.pressKey(keyCode);
+            if (tv == null) {
+                return false;
+            }
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    tv.pressAndHold(keyCode);
+                    v.setPressed(true);
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    tv.releaseKey(keyCode);
+                    v.setPressed(false);
+                    return true;
+                default:
+                    return true;
             }
         });
     }
@@ -763,7 +788,11 @@ public final class RemoteActivity extends Activity {
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         RemoteTV tv = tv();
         if (isVolumeKey(keyCode) && tv != null && tv.state() == RemoteTV.State.CONNECTED) {
-            tv.sendKeyEvent(RemoteTV.ACTION_DOWN, keyCode);
+            // Телефонный репит не форвардим: ядро само повторяет с темпом протокола
+            // (у ADB — по фактической скорости бокса), без очереди и дрейфа после отпускания.
+            if (event.getRepeatCount() == 0) {
+                tv.pressAndHold(keyCode);
+            }
             return true;
         }
         return super.onKeyDown(keyCode, event);
@@ -773,7 +802,7 @@ public final class RemoteActivity extends Activity {
     public boolean onKeyUp(int keyCode, KeyEvent event) {
         RemoteTV tv = tv();
         if (isVolumeKey(keyCode) && tv != null && tv.state() == RemoteTV.State.CONNECTED) {
-            tv.sendKeyEvent(RemoteTV.ACTION_UP, keyCode);
+            tv.releaseKey(keyCode);
             return true;
         }
         return super.onKeyUp(keyCode, event);
