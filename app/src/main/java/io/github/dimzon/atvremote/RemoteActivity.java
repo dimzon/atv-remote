@@ -725,7 +725,8 @@ public final class RemoteActivity extends Activity {
         if (eastSlavicRegion && !eastSlavicLanguage) {
             return "ru-RU";
         }
-        return def.toString();
+        // BCP47-дефис: Google тег с подчёркиванием (ru_RU) не принимает и молча отстаёт на системный.
+        return country.isEmpty() ? language : language + "-" + country;
     }
 
     /**
@@ -740,7 +741,10 @@ public final class RemoteActivity extends Activity {
         Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, voiceLanguageTag());
+        String languageTag = voiceLanguageTag();
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag);
+        // UI распознавателя на ряде прошивок смотрит именно preference-экстру.
+        intent.putExtra("android.speech.extra.LANGUAGE_PREFERENCE", languageTag);
         intent.putExtra(RecognizerIntent.EXTRA_PROMPT, getString(R.string.voice_speak_prompt));
         try {
             startActivityForResult(intent, REQUEST_VOICE_RECOGNIZE);
