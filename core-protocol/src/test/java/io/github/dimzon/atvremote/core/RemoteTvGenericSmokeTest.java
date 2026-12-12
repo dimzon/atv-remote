@@ -422,6 +422,7 @@ public class RemoteTvGenericSmokeTest {
     public void adbAllKeysReachShell() throws Exception {
         ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
         List<String> commands = Collections.synchronizedList(new ArrayList<>());
+        List<String> injected = Collections.synchronizedList(new ArrayList<>());
         ExecutorService pool = Executors.newSingleThreadExecutor();
         pool.submit(() -> {
             try (Socket socket = server.accept()) {
@@ -436,17 +437,44 @@ public class RemoteTvGenericSmokeTest {
                 readPkt(in);
                 sendPkt(out, A_CNXN, 0x01000001, 256 * 1024,
                         "device::\0".getBytes(StandardCharsets.ISO_8859_1));
+                int nextDeviceLocal = 10;
+                boolean[] dexWritten = {false};
                 while (true) {
                     Pkt packet = readPkt(in);
-                    if (packet.command == A_OPEN) {
-                        String service = new String(packet.payload, StandardCharsets.UTF_8)
-                                .replace("\0", "");
-                        if (service.startsWith("shell:")) {
-                            commands.add(service.substring("shell:".length()));
+                    if (packet.command != A_OPEN) {
+                        continue;
+                    }
+                    String service = new String(packet.payload, StandardCharsets.UTF_8)
+                            .replace("\0", "");
+                    int deviceLocal = nextDeviceLocal++;
+                    sendPkt(out, A_OKAY, deviceLocal, packet.arg0, new byte[0]);
+                    if (service.equals("shell:") || service.startsWith("CLASSPATH=")) {
+                        List<String> sink = service.equals("shell:") ? commands : injected;
+                        while (true) {
+                            Pkt p = readPkt(in);
+                            if (p.command == A_WRTE) {
+                                for (String line : new String(p.payload,
+                                        StandardCharsets.UTF_8).split("\n")) {
+                                    if (!line.isEmpty()) {
+                                        sink.add(line);
+                                        if (line.equals("ATV_EOF")) {
+                                            dexWritten[0] = true;
+                                        }
+                                    }
+                                }
+                            } else if (p.command == A_CLSE) {
+                                sendPkt(out, A_CLSE, deviceLocal, packet.arg0, new byte[0]);
+                                break;
+                            }
                         }
-                        sendPkt(out, A_OKAY, 9, packet.arg0, new byte[0]);
-                        sendPkt(out, A_WRTE, 9, packet.arg0, new byte[0]);
-                        sendPkt(out, A_CLSE, 9, packet.arg0, new byte[0]);
+                    } else {
+                        String command = service.startsWith("shell:")
+                                ? service.substring("shell:".length()) : service;
+                        commands.add(command);
+                        byte[] reply = command.startsWith("test -s") && dexWritten[0]
+                                ? "ok\n".getBytes(StandardCharsets.UTF_8) : new byte[0];
+                        sendPkt(out, A_WRTE, deviceLocal, packet.arg0, reply);
+                        sendPkt(out, A_CLSE, deviceLocal, packet.arg0, new byte[0]);
                     }
                 }
             } catch (Exception ignored) {
@@ -479,35 +507,43 @@ public class RemoteTvGenericSmokeTest {
             assertFalse(tv.isVoiceActive());
 
             int keyCount = RemoteKey.values().length;
-            int expected = keyCount + 3;
-            awaitTrue("adb shell commands", () -> commands.size() >= expected);
-            synchronized (commands) {
+            // Клавиши, текст, delete и editor ушли инжектору строками; shell_once — только служебные test-s.
+            int expectedInjected = 2 * keyCount + 1 + 3 + 1; // + текст, + delete×3, + editor
+            awaitTrue("adb injected lines", () -> injected.size() >= expectedInjected);
+            synchronized (injected) {
                 for (int i = 0; i < keyCount; i++) {
-                    assertEquals("input keyevent " + RemoteKey.values()[i].androidCode,
-                            commands.get(i));
+                    int code = RemoteKey.values()[i].androidCode;
+                    assertEquals("K" + code + "D", injected.get(2 * i));
+                    assertEquals("K" + code + "U", injected.get(2 * i + 1));
                 }
-                assertEquals("input text 'hi%sthere'", commands.get(keyCount));
-                assertTrue("delete via keyevent 67: " + commands.get(keyCount + 1),
-                        commands.get(keyCount + 1).startsWith("input keyevent 67"));
-                assertEquals("input keyevent 66", commands.get(keyCount + 2));
+                assertTrue("text line: " + injected.get(2 * keyCount),
+                        injected.get(2 * keyCount).startsWith("XaGk"));
+                assertEquals("K67T", injected.get(2 * keyCount + 1));
+                assertEquals("K67T", injected.get(2 * keyCount + 2));
+                assertEquals("K67T", injected.get(2 * keyCount + 3));
+                assertEquals("K66T", injected.get(2 * keyCount + 4));
+            }
+            synchronized (commands) {
+                assertFalse("no input spawns on injector path: " + commands,
+                        commands.stream().anyMatch(c -> c.startsWith("input keyevent")));
             }
             Thread.sleep(400);
-            assertEquals("adb motion/mouse/voice/composing added no shell commands",
-                    expected, commands.size());
+            assertEquals("adb motion/mouse/voice/composing added no commands",
+                    expectedInjected, injected.size());
 
             // Удержание: репит цепочкой, release останавливает без хвоста.
-            String volUp = "input keyevent " + RemoteKey.VOLUME_UP.androidCode;
-            long before = countContaining(commands, volUp);
+            String volUp = "K" + RemoteKey.VOLUME_UP.androidCode + "D";
+            long before = countMatching(injected, volUp);
             tv.pressAndHold(RemoteKey.VOLUME_UP);
             awaitTrue("adb hold repeats",
-                    () -> countContaining(commands, volUp) >= before + 3);
+                    () -> countMatching(injected, volUp) >= before + 3);
             tv.releaseKey(RemoteKey.VOLUME_UP);
             Thread.sleep(400);
-            long settled = countContaining(commands, volUp);
+            long settled = countMatching(injected, volUp);
             Thread.sleep(600);
             assertTrue("adb hold stopped after release (" + settled + " -> "
-                            + countContaining(commands, volUp) + ")",
-                    countContaining(commands, volUp) <= settled + 1);
+                            + countMatching(injected, volUp) + ")",
+                    countMatching(injected, volUp) <= settled + 1);
 
             tv.disconnect();
             awaitTrue("adb DISCONNECTED", () -> tv.state() == RemoteTV.State.DISCONNECTED);
@@ -760,9 +796,8 @@ public class RemoteTvGenericSmokeTest {
                     && received.contains("dpadLeft"));
             assertEquals("zank coalesces press to one command",
                     1, countMatching(received, "dpadRight"));
-            assertTrue("zank click from tap: " + received, received.contains("click"));
-            assertTrue("zank move: " + received,
-                    received.stream().anyMatch(s -> s.startsWith("move ")));
+            awaitTrue("zank click+move packets", () -> received.contains("click")
+                    && received.stream().anyMatch(s -> s.startsWith("move ")));
 
             // Удержание: повторы dpadRight идут, release останавливает.
             tv.pressAndHold(RemoteKey.DPAD_RIGHT);

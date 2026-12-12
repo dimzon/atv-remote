@@ -177,6 +177,95 @@ public final class AdbClient implements Closeable {
         }
     }
 
+    /**
+     * Долгоживущий shell-поток: строки пишутся в stdin сервиса, вывод дренится фоновым
+     * потоком. Нужен инжектору ввода (app_process живёт в таком потоке постоянно):
+     * одна строка = одно событие, без OPEN/CLSE и спавна процесса на клавишу.
+     * Одновременно с {@link #shell(String)} на одном подключении не использовать —
+     * читатель сессии владеет входом.
+     */
+    public static final class ShellSession implements Closeable {
+        private final AdbClient client;
+        private final int localId;
+        private final int remoteId;
+        private final Thread reader;
+        private volatile boolean closed;
+
+        private ShellSession(AdbClient client, int localId, int remoteId) {
+            this.client = client;
+            this.localId = localId;
+            this.remoteId = remoteId;
+            this.reader = new Thread(this::drain, "adb-shell-session");
+            this.reader.setDaemon(true);
+            this.reader.start();
+        }
+
+        private void drain() {
+            try {
+                while (true) {
+                    Packet packet = client.read();
+                    if (packet.command == A_WRTE) {
+                        client.send(A_OKAY, localId, packet.arg0, new byte[0]);
+                    } else if (packet.command == A_CLSE) {
+                        break;
+                    }
+                }
+            } catch (Exception ignored) {
+                // сокет закрыли — сессия мертва
+            }
+            closed = true;
+        }
+
+        public synchronized void writeLine(String line) throws IOException {
+            if (closed) {
+                throw new IOException("ADB: shell session closed");
+            }
+            client.send(A_WRTE, localId, remoteId,
+                    (line + "\n").getBytes(StandardCharsets.UTF_8));
+        }
+
+        public boolean isClosed() {
+            return closed;
+        }
+
+        /** Дождаться выхода читателя (после close() peer обязан ответить CLSE) — до этого
+         *  момента соединение нельзя отдавать другим операциям: читатель владеет входом. */
+        public boolean awaitClosed(long timeoutMs) {
+            try {
+                reader.join(timeoutMs);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return !reader.isAlive();
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+            try {
+                client.send(A_CLSE, localId, remoteId, new byte[0]);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** Открыть долгоживущий shell-сервис и вернуть сессию для построчной записи в его stdin. */
+    public ShellSession openShell(String service) throws IOException {
+        int localId = nextLocalId++;
+        send(A_OPEN, localId, 0, (service + "\0").getBytes(StandardCharsets.UTF_8));
+        while (true) {
+            Packet packet = read();
+            if (packet.command == A_OKAY) {
+                return new ShellSession(this, localId, packet.arg1);
+            }
+            if (packet.command == A_CLSE) {
+                throw new IOException("ADB: shell service refused: " + service);
+            }
+            throw new IOException("ADB: unexpected packet 0x"
+                    + Integer.toHexString(packet.command));
+        }
+    }
+
     private static byte[] sign(KeyPair keyPair, byte[] token) throws IOException {
         try {
             Signature signature = Signature.getInstance("SHA1withRSA");

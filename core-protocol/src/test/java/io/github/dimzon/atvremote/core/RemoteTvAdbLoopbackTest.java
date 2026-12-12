@@ -84,6 +84,135 @@ public class RemoteTvAdbLoopbackTest {
         }
     }
 
+    /**
+     * Инжекторный путь: dex ставится heredoc-сессией, клавиши уходят строками
+     * в stdin app_process вместо shell_once на каждое нажатие.
+     */
+    @Test
+    public void injectorPathSendsLinesWithoutShellSpawn() throws Exception {
+        IdentityStore identity = IdentityStore.generate("Phone");
+        ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+        final List<String> shellCommands = Collections.synchronizedList(new ArrayList<>());
+        final List<String> dexLines = Collections.synchronizedList(new ArrayList<>());
+        final List<String> injected = Collections.synchronizedList(new ArrayList<>());
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        pool.submit(() -> fakeAdbdWithSessions(server, shellCommands, dexLines, injected));
+
+        final CountDownLatch connected = new CountDownLatch(1);
+        RemoteTV tv = RemoteTV.create(RemoteTV.ADB,
+                InetAddress.getLoopbackAddress().getHostAddress(), server.getLocalPort(),
+                "Test phone", identity, message -> { }, new RemoteTV.Listener() {
+                    @Override public void onState(RemoteTV.State state, String detail) {
+                        if (state == RemoteTV.State.CONNECTED) {
+                            connected.countDown();
+                        }
+                    }
+                    @Override public void onIdentityChanged() { }
+                    @Override public void onVoiceStarted() { }
+                    @Override public void onVoiceStopped() { }
+                    @Override public void onVoiceFailed(String reason) { }
+                });
+        try {
+            tv.connect();
+            assertTrue("CONNECTED (injector)", connected.await(10, TimeUnit.SECONDS));
+
+            tv.pressKey(RemoteKey.DPAD_RIGHT);
+            tv.releaseKey(RemoteKey.DPAD_RIGHT);
+            tv.commitText("hi", 1);
+            long deadline = System.currentTimeMillis() + 5000;
+            while (!injected.contains("XaGk=") && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20);
+            }
+            assertTrue("key down line: " + injected, injected.contains("K22D"));
+            assertTrue("key up line: " + injected, injected.contains("K22U"));
+            assertTrue("text line: " + injected, injected.contains("XaGk="));
+            assertFalse("no input shell spawn on injector path: " + shellCommands,
+                    shellCommands.contains("input keyevent 22"));
+            assertTrue("dex heredoc written: " + dexLines.size() + " lines",
+                    dexLines.size() > 10 && dexLines.get(0).contains("base64 -d"));
+        } finally {
+            tv.close();
+            pool.shutdownNow();
+            server.close();
+        }
+    }
+
+    /** adbd с сессиями: разовые shell-команды как обычно, "shell:" и app_process — постоянные. */
+    private static void fakeAdbdWithSessions(ServerSocket server, List<String> shellCommands,
+                                             List<String> dexLines, List<String> injected) {
+        try (Socket socket = server.accept()) {
+            DataInputStream in = new DataInputStream(socket.getInputStream());
+            DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+            read(in);
+            byte[] token = new byte[20];
+            for (int i = 0; i < token.length; i++) {
+                token[i] = (byte) (i + 3);
+            }
+            send(out, A_AUTH, 1, 0, token);
+            read(in);
+            send(out, A_CNXN, 0x01000001, 256 * 1024,
+                    "device::\0".getBytes(StandardCharsets.ISO_8859_1));
+            int nextDeviceLocal = 10;
+            boolean[] dexWritten = {false};
+            while (true) {
+                Packet packet = read(in);
+                if (packet.command == A_OPEN) {
+                    String service = new String(packet.payload, StandardCharsets.UTF_8)
+                            .replace("\0", "");
+                    int hostLocal = packet.arg0;
+                    int deviceLocal = nextDeviceLocal++;
+                    send(out, A_OKAY, deviceLocal, hostLocal, new byte[0]);
+                    if (service.equals("shell:")) {
+                        // запись dex heredoc-ом: строки копим до CLSE от клиента
+                        while (true) {
+                            Packet p = read(in);
+                            if (p.command == A_WRTE) {
+                                for (String line : new String(p.payload,
+                                        StandardCharsets.UTF_8).split("\n")) {
+                                    if (!line.isEmpty()) {
+                                        dexLines.add(line);
+                                        if (line.equals("ATV_EOF")) {
+                                            dexWritten[0] = true;
+                                        }
+                                    }
+                                }
+                            } else if (p.command == A_CLSE) {
+                                send(out, A_CLSE, deviceLocal, hostLocal, new byte[0]);
+                                break;
+                            }
+                        }
+                    } else if (service.startsWith("CLASSPATH=")) {
+                        // инжектор: строки команд до CLSE/разрыва
+                        while (true) {
+                            Packet p = read(in);
+                            if (p.command == A_WRTE) {
+                                for (String line : new String(p.payload,
+                                        StandardCharsets.UTF_8).split("\n")) {
+                                    if (!line.isEmpty()) {
+                                        injected.add(line);
+                                    }
+                                }
+                            } else if (p.command == A_CLSE) {
+                                send(out, A_CLSE, deviceLocal, hostLocal, new byte[0]);
+                                break;
+                            }
+                        }
+                    } else {
+                        String command = service.startsWith("shell:")
+                                ? service.substring("shell:".length()) : service;
+                        shellCommands.add(command);
+                        byte[] reply = command.startsWith("test -s") && dexWritten[0]
+                                ? "ok\n".getBytes(StandardCharsets.UTF_8) : new byte[0];
+                        send(out, A_WRTE, deviceLocal, hostLocal, reply);
+                        send(out, A_CLSE, deviceLocal, hostLocal, new byte[0]);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // тест закрыл соединение
+        }
+    }
+
     /** adbd: CNXN → AUTH(token) → принимаем подпись → CNXN; дальше обслуживаем shell-сервисы. */
     private static void fakeAdbd(ServerSocket server, List<String> commands) {
         try (Socket socket = server.accept()) {

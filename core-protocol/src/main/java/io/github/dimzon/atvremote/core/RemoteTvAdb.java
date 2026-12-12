@@ -15,11 +15,18 @@ package io.github.dimzon.atvremote.core;
 public final class RemoteTvAdb extends RemoteTV {
     public static final int DEFAULT_PORT = 5555;
 
+    private static final String INJECTOR_PATH = "/data/local/tmp/atv-inject.dex";
+    private static final String INJECTOR_CLASS = "io.github.dimzon.atvremote.injector.Main";
+
     private final String host;
     private final int port;
     private final IdentityStore identity;
     private final ProtocolLog log;
     private AdbClient client;
+    /** Живой инжектор на боксе; null — работаем через shell_once (`input ...`). */
+    private AdbClient.ShellSession injector;
+    /** Кэш dex инжектора из classpath-ресурса; пустой массив = ресурса нет (фолбэк). */
+    private byte[] injectorDex;
 
     public RemoteTvAdb(String host, int port, String clientName, IdentityStore identity,
                        ProtocolLog log, Listener listener) {
@@ -30,6 +37,30 @@ public final class RemoteTvAdb extends RemoteTV {
         this.identity = identity;
     }
 
+    /** Dex инжектора — classpath-ресурс ядра (/injector.bin: dex-контент, имя не .dex — иначе R8 ест его как программу) */
+    private byte[] injectorDex() {
+        if (injectorDex != null) {
+            return injectorDex;
+        }
+        try (java.io.InputStream in = getClass().getResourceAsStream("/injector.bin")) {
+            if (in == null) {
+                injectorDex = new byte[0];
+                return injectorDex;
+            }
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) >= 0) {
+                out.write(buffer, 0, read);
+            }
+            injectorDex = out.toByteArray();
+        } catch (Exception e) {
+            log.log("ADB injector dex resource unavailable: " + e.getMessage());
+            injectorDex = new byte[0];
+        }
+        return injectorDex;
+    }
+
     @Override
     protected void openLink() {
         AdbClient connection = null;
@@ -38,6 +69,7 @@ public final class RemoteTvAdb extends RemoteTV {
             synchronized (this) {
                 client = connection;
             }
+            startInjector(connection);
             ready();
         } catch (Exception e) {
             if (connection != null) {
@@ -53,14 +85,93 @@ public final class RemoteTvAdb extends RemoteTV {
 
     @Override
     protected void closeLink() {
+        AdbClient.ShellSession inj;
         AdbClient old;
         synchronized (this) {
+            inj = injector;
+            injector = null;
             old = client;
             client = null;
+        }
+        if (inj != null) {
+            try {
+                inj.writeLine("Q");
+            } catch (Exception ignored) {
+            }
+            inj.close();
         }
         if (old != null) {
             old.close();
         }
+    }
+
+    /**
+     * Инжектор ввода на боксе (app_process, dex из приложения): ставится один раз,
+     * дальше клавиши и текст уходят строками в его stdin — событие за миллисекунды
+     * вместо ~800 мс спавна `input` на слабом боксе. Любой сбой — тихий фолбэк
+     * на shell_once в этой же сессии подключения (инжектор просто не взлетит).
+     */
+    private void startInjector(AdbClient connection) {
+        byte[] dex = injectorDex();
+        if (dex.length == 0) {
+            return;
+        }
+        try {
+            String check = connection.shell("test -s " + INJECTOR_PATH + " && echo ok");
+            if (!check.contains("ok")) {
+                writeInjectorDex(connection, dex);
+            }
+            AdbClient.ShellSession session = connection.openShell(
+                    "CLASSPATH=" + INJECTOR_PATH + " app_process / " + INJECTOR_CLASS);
+            Thread.sleep(300); // app_process с битым dex умирает сразу — успеваем заметить
+            if (session.isClosed()) {
+                log.log("ADB injector: process exited at start, falling back to shell");
+                return;
+            }
+            injector = session;
+            log.log("ADB injector started");
+        } catch (Exception e) {
+            log.log("ADB injector unavailable (" + e.getMessage() + "), falling back to shell");
+            injector = null;
+        }
+    }
+
+    private void writeInjectorDex(AdbClient connection, byte[] dex) throws Exception {
+        String encoded = base64(dex);
+        AdbClient.ShellSession shell = connection.openShell("shell:");
+        try {
+            shell.writeLine("base64 -d > " + INJECTOR_PATH + " <<'ATV_EOF'");
+            for (int i = 0; i < encoded.length(); i += 76) {
+                shell.writeLine(encoded.substring(i, Math.min(i + 76, encoded.length())));
+            }
+            shell.writeLine("ATV_EOF");
+        } finally {
+            shell.close();
+        }
+        shell.awaitClosed(2000); // читатель сессии отпустит вход — дальше verify через shell_once
+        Thread.sleep(300);
+        String check = connection.shell("test -s " + INJECTOR_PATH + " && echo ok");
+        if (!check.contains("ok")) {
+            throw new Exception("dex write verification failed");
+        }
+        log.log("ADB injector dex delivered (" + dex.length + " bytes)");
+    }
+
+    private static final char[] B64_ALPHABET =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".toCharArray();
+
+    private static String base64(byte[] data) {
+        StringBuilder out = new StringBuilder((data.length + 2) / 3 * 4);
+        for (int i = 0; i < data.length; i += 3) {
+            int b0 = data[i] & 0xFF;
+            int b1 = i + 1 < data.length ? data[i + 1] & 0xFF : 0;
+            int b2 = i + 2 < data.length ? data[i + 2] & 0xFF : 0;
+            out.append(B64_ALPHABET[b0 >>> 2]);
+            out.append(B64_ALPHABET[((b0 & 0x3) << 4) | (b1 >>> 4)]);
+            out.append(i + 1 < data.length ? B64_ALPHABET[((b1 & 0xF) << 2) | (b2 >>> 6)] : '=');
+            out.append(i + 2 < data.length ? B64_ALPHABET[b2 & 0x3F] : '=');
+        }
+        return out.toString();
     }
 
     /** Отдельного сопряжения нет: авторизация происходит при подключении (диалог на ТВ). */
@@ -68,8 +179,30 @@ public final class RemoteTvAdb extends RemoteTV {
     protected void runPairing(PinSupplier code) {
     }
 
+    /** Строка инжектору; false — писать некуда (сессия умерла, соединение переподнимаем:
+     *  читатель сессии владеет сокетом, shell_once рядом с ним не встанет). */
+    private boolean injectLine(String line) {
+        AdbClient.ShellSession inj = injector;
+        if (inj == null) {
+            return false;
+        }
+        try {
+            inj.writeLine(line);
+            return true;
+        } catch (Exception e) {
+            log.log("ADB injector write failed (" + e.getMessage() + "), reconnecting");
+            injector = null;
+            linkLost("ADB injector died");
+            return false;
+        }
+    }
+
     @Override
     protected void sendKey(int action, int keyCode) {
+        if (injector != null) {
+            injectLine("K" + keyCode + (action == ACTION_DOWN ? "D" : "U"));
+            return;
+        }
         if (action != ACTION_DOWN) {
             return; // input keyevent — уже полное нажатие
         }
@@ -79,6 +212,10 @@ public final class RemoteTvAdb extends RemoteTV {
     @Override
     protected void sendCommitText(String text, int newCursorPosition) {
         if (text == null || text.isEmpty()) {
+            return;
+        }
+        if (injector != null) {
+            injectLine("X" + base64(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
             return;
         }
         // input text: %s — пробел; кавычки экранируем под shell.
@@ -94,13 +231,25 @@ public final class RemoteTvAdb extends RemoteTV {
 
     @Override
     protected void sendEditorAction(int action) {
+        if (injector != null) {
+            injectLine("K66T"); // KEYCODE_ENTER
+            return;
+        }
         shell("input keyevent 66"); // KEYCODE_ENTER
     }
 
     @Override
     protected void sendDeleteSurroundingText(int beforeLength, int afterLength) {
-        StringBuilder command = new StringBuilder();
         int count = Math.max(beforeLength, 0) + Math.max(afterLength, 0);
+        if (injector != null) {
+            for (int i = 0; i < count; i++) {
+                if (!injectLine("K67T")) { // KEYCODE_DEL
+                    return;
+                }
+            }
+            return;
+        }
+        StringBuilder command = new StringBuilder();
         for (int i = 0; i < count; i++) {
             command.append("input keyevent 67; "); // KEYCODE_DEL
         }

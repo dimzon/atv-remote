@@ -83,6 +83,24 @@ adb -s <box>:5555 shell run-as dev.atvremote.inputlog cat files/inputlog.txt
   (app_process-инжектор / sendevent) — это отдельная задача; семантика удержания
   при этом честная на любом темпе исполнения.
 
+## Инжектор ввода для ADB (`tools/injector/`)
+
+Узкое место ADB — не транспорт, а спавн `input` (~0.8 с/клавишу). Поэтому клавиши
+уезжают в собственный инжектор по образцу scrcpy-server: минимальный dex
+(4.3 КБ, `tools/injector`, сборка `build.ps1`: javac --release 8 → d8),
+лежит classpath-ресурсом ядра (`core-protocol/src/main/resources/injector.bin` —
+имя не `.dex`, иначе R8 ест его как программу), при коннекте ставится на бокс
+в `/data/local/tmp/atv-inject.dex` (heredoc через base64 в persistent shell)
+и стартует `app_process`. Протокол по stdin — строки: `K<code>D|U|T`, `X<base64>` —
+текст посимвольно через `KeyCharacterMap.getEvents`; инжект — рефлексией
+`InputManager.injectInputEvent(..., ASYNC)`. Любой сбой старта/записи — фолбэк
+на shell_once (`input keyevent`) без разрыва сессии; смерть инжектора посреди
+сессии — reconnect (shell_once рядом с читателем сессии не работает по сокету).
+
+Замер на `.24` (burst 30 тапов через stdin app_process, приём в FocusBoard):
+установившийся интервал **~5 мс** (~166/с пик), против 776 мс у `input` —
+темп удержания теперь задаёт только `repeatIntervalMs` ядра, а не бокс.
+
 ## Generic JVM smoke (`RemoteTvGenericSmokeTest`)
 
 `./gradlew :core-protocol:test --tests "*RemoteTvGenericSmokeTest*"`
@@ -97,6 +115,25 @@ adb -s <box>:5555 shell run-as dev.atvremote.inputlog cat files/inputlog.txt
   тест не знает (интимное дело протокола).
 - v1/v2/Ugoos в generic не гоняются (TLS/Kryonet-фейки живут в своих E2E-тестах) —
   диспетч по ним проверяет фейк-матрица.
+
+## Живые находки (FocusBoard, .24, 2026-12-12)
+
+Доска (`FocusBoardActivity` в tools/inputlog) — сетка фокусируемых кнопок B1–B12;
+доказательство работы пульта — смена фокуса и CLICK в логе, а не факт отправки.
+
+- **Cetus**: навигация точна (B1→B2→B3→B7→B6), CENTER-клик не долетает до кнопки
+  (DOWN/UP в логе есть, клика нет — инжект через свою IME), мышь — GENERIC hover
+  долетает, клик по краю не подтверждён.
+- **DroidMote**: навигация работает (uinput-клавиатура), мышь-абсолют попадает в точку,
+  но сервер **батчит все key-UP в конец сессии** (один eventTime на все UP в логе):
+  CENTER-клик ломается (фокус уже ушёл), зажатая клавиша успевает сгенерировать
+  системный авторепет. Клик мыши сервер делает как touch DOWN+CANCEL — активации нет.
+  Наш клиент при этом шлёт по протоколу правильно (loopback это доказывает).
+- **Zank**: CENTER-клик работает (CLICK B6), RIGHT фокус на обычных View не двигает
+  (инжект accessibility-действиями; на Leanback, видимо, иначе).
+- **Контроль** (`adb shell input` по доске): навигация и клик чистые — доска валидна.
+- **Ugoos** (`.23`, 1.3_build-2331): Kryonet не слушает после ребута и запуска приложения —
+  сервер требует режим WiFi через системные настройки; живой прогон не сделан.
 
 ## Живая проверка на боксах
 
