@@ -103,6 +103,15 @@ int zigzag-varint: `(v>>31)^(v<<1)`, little-endian 7-бит группы.
 - `m <dx> <dy>` — относительное движение мыши; `mc left|right|middle|longpress|up_left|down_left` — клики;
   `w <wheel>` — колесо.
 - `touch down|move <pointerId> <x> <y>`, `touch up <pointerId>`.
+
+Мышь на сервере — нативная uinput-мышь: Java пишет текстовые команды в
+`NativeMethods.CMD(...)` (`move dx dy` — относительные REL_X/REL_Y,
+`key click 272` — BTN_LEFT), а вендорская `.so` пишет их в `/dev/uinput`.
+Курсор рисует сама система (PointerController видит настоящее kernel-устройство) —
+оверлея в сервере нет, в отличие от CetusPlay (свой `CursorView`) и нашего
+ADB-инжектора (свой оверлей, потому что инжектнутые события системный указатель
+не показывает). Официальный клиент шлёт в `m` сырые пиксельные дельты тача;
+наш клиент — доли экрана ×1000, по величине то же самое.
 - `gp_dpad <button> <state>`, `gp_abs <x> <y>`, `gp_abs_r`, `gp_dpad x|y 0` — геймпад.
 - `text <строка>` — ввод (сервер переключает свою IME), `vtext <строка>` — голосовой результат,
   `ok_search <запрос>` — глобальный поиск, `set_ugoos_keyboard 1` / `set_default_keyboard 1`.

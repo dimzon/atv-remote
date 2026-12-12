@@ -87,6 +87,7 @@ public final class RemoteActivity extends Activity {
     /** Чипы «МЫШЬ» и «ГИРО» на панели трекпада. */
     private View mouseToggle;
     private View gyroToggle;
+    private View trackpadModes;
     /** Обновлятор: защита от повторного нажатия, пока идёт проверка или скачивание. */
     private boolean updateBusy;
     /** Обновлятор: диалог прогресса скачивания; закрывается и в onDestroy. */
@@ -253,6 +254,7 @@ public final class RemoteActivity extends Activity {
             return false;
         });
         voiceButton = findViewById(R.id.btn_voice);
+        trackpadModes = findViewById(R.id.trackpad_modes);
         mouseToggle = findViewById(R.id.mouse_toggle);
         mouseToggle.setOnClickListener(v -> toggleMouseMode());
         gyroToggle = findViewById(R.id.gyro_toggle);
@@ -571,6 +573,9 @@ public final class RemoteActivity extends Activity {
             return;
         }
         boolean show = tv != null && tv.supportsMouse() && currentTab == 1;
+        if (trackpadModes != null) {
+            trackpadModes.setVisibility(show ? View.VISIBLE : View.GONE);
+        }
         mouseToggle.setVisibility(show ? View.VISIBLE : View.GONE);
         mouseToggle.setAlpha(mouseMode ? 1f : 0.55f);
         if (gyroToggle != null) {
