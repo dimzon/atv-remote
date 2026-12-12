@@ -103,7 +103,8 @@ public class CetusEndToEndTest {
             assertTrue("CONNECTED", connected.await(3, TimeUnit.SECONDS));
             tv.startVoiceSearch(); // кнопка микрофона у Cetus скрыта, вызов безопасен
             assertFalse(tv.isVoiceActive());
-            tv.pressKey(22); // DPAD_RIGHT: DOWN + UP
+            tv.pressKey(RemoteKey.DPAD_RIGHT); // DOWN + UP
+            tv.releaseKey(RemoteKey.DPAD_RIGHT);
             tv.motion(RemoteTV.ACTION_DOWN, new int[] {1}, new Touch(1, new float[] {10}, new float[] {10}));
             tv.motion(RemoteTV.ACTION_MOVE, new int[] {1}, new Touch(2, new float[] {15}, new float[] {7}));
             tv.motion(RemoteTV.ACTION_UP, new int[] {1}, new Touch(3, new float[] {15}, new float[] {7}));

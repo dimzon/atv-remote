@@ -81,7 +81,8 @@ public class RemoteTvDroidMoteLoopbackTest {
             assertTrue("должны пройти парольную авторизацию",
                     connected.await(10, TimeUnit.SECONDS));
 
-            tv.pressKey(23); // DPAD_CENTER → dke28 + uke28
+            tv.pressKey(RemoteKey.DPAD_CENTER); // DPAD_CENTER → dke28 + uke28
+            tv.releaseKey(RemoteKey.DPAD_CENTER);
             long deadline = System.currentTimeMillis() + 5000;
             while (!lines.contains("uke28") && System.currentTimeMillis() < deadline) {
                 Thread.sleep(20);

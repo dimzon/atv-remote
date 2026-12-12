@@ -32,6 +32,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import io.github.dimzon.atvremote.core.ImeInfo;
 import java.io.File;
+import io.github.dimzon.atvremote.core.RemoteKey;
 import io.github.dimzon.atvremote.core.RemoteTV;
 
 public final class RemoteActivity extends Activity {
@@ -332,10 +333,10 @@ public final class RemoteActivity extends Activity {
         }
 
         bindService(new Intent(this, ConnectionService.class), connection, Context.BIND_AUTO_CREATE);
-        keyButton(R.id.btn_home, KeyEvent.KEYCODE_HOME);
-        keyButton(R.id.btn_back, KeyEvent.KEYCODE_BACK);
-        keyButton(R.id.btn_menu, KeyEvent.KEYCODE_MENU);
-        keyButton(R.id.btn_mute_quick, KeyEvent.KEYCODE_MUTE);
+        keyButton(R.id.btn_home, RemoteKey.HOME);
+        keyButton(R.id.btn_back, RemoteKey.BACK);
+        keyButton(R.id.btn_menu, RemoteKey.MENU);
+        keyButton(R.id.btn_mute_quick, RemoteKey.MUTE);
         // Как в оригинале: кнопка чередует MEDIA_PLAY (126) и MEDIA_PAUSE (127).
         findViewById(R.id.btn_play).setOnClickListener(v -> togglePlayPause());
         // D-pad как в оригинале: четыре сектора круга и круглая кнопка OK.
@@ -346,10 +347,13 @@ public final class RemoteActivity extends Activity {
             }
             // Удержание сектора = pressAndHold с репитом в ядре. DpadView при
             // переезде между секторами уже шлёт UP(старый)+DOWN(новый) — подхватываем как есть.
-            if (action == RemoteTV.ACTION_DOWN) {
-                tv.pressAndHold(keyCode);
+            RemoteKey key = RemoteKey.fromAndroidCode(keyCode);
+            if (key == null) {
+                tv.sendKeyEvent(action, keyCode);
+            } else if (action == RemoteTV.ACTION_DOWN) {
+                tv.pressAndHold(key);
             } else if (action == RemoteTV.ACTION_UP) {
-                tv.releaseKey(keyCode);
+                tv.releaseKey(key);
             }
         });
         voiceButton.setOnClickListener(v -> toggleVoice());
@@ -383,21 +387,25 @@ public final class RemoteActivity extends Activity {
 
         // Медиакнопки и «аппаратные» клавиши: коды из белого списка Google (сервер KEYEVENT
         // не фильтрует, кроме 177). Mute — в круглой кнопке справа от микрофона.
-        int[][] keys = {
-                {R.id.m_prev, 88}, {R.id.m_rewind, 89}, {R.id.m_stop, 86},
-                {R.id.m_ff, 90}, {R.id.m_next, 87},
-                {R.id.m_vol_up, KeyEvent.KEYCODE_VOLUME_UP},
-                {R.id.m_vol_down, KeyEvent.KEYCODE_VOLUME_DOWN},
-                {R.id.m_ch_up, 166}, {R.id.m_ch_down, 167},
-                {R.id.btn_hw_power, 26}, {R.id.btn_hw_settings, 176},
-                {R.id.btn_hw_info, 165}, {R.id.btn_hw_input, 178},
-                {R.id.num_1, 8}, {R.id.num_2, 9}, {R.id.num_3, 10},
-                {R.id.num_4, 11}, {R.id.num_5, 12}, {R.id.num_6, 13},
-                {R.id.num_7, 14}, {R.id.num_8, 15}, {R.id.num_9, 16},
-                {R.id.num_0, 7}
+        Object[][] keys = {
+                {R.id.m_prev, RemoteKey.MEDIA_PREVIOUS}, {R.id.m_rewind, RemoteKey.MEDIA_REWIND},
+                {R.id.m_stop, RemoteKey.MEDIA_STOP},
+                {R.id.m_ff, RemoteKey.MEDIA_FAST_FORWARD}, {R.id.m_next, RemoteKey.MEDIA_NEXT},
+                {R.id.m_vol_up, RemoteKey.VOLUME_UP},
+                {R.id.m_vol_down, RemoteKey.VOLUME_DOWN},
+                {R.id.m_ch_up, RemoteKey.CHANNEL_UP}, {R.id.m_ch_down, RemoteKey.CHANNEL_DOWN},
+                {R.id.btn_hw_power, RemoteKey.POWER}, {R.id.btn_hw_settings, RemoteKey.SETTINGS},
+                {R.id.btn_hw_info, RemoteKey.INFO}, {R.id.btn_hw_input, RemoteKey.TV_INPUT},
+                {R.id.num_1, RemoteKey.NUM_1}, {R.id.num_2, RemoteKey.NUM_2},
+                {R.id.num_3, RemoteKey.NUM_3},
+                {R.id.num_4, RemoteKey.NUM_4}, {R.id.num_5, RemoteKey.NUM_5},
+                {R.id.num_6, RemoteKey.NUM_6},
+                {R.id.num_7, RemoteKey.NUM_7}, {R.id.num_8, RemoteKey.NUM_8},
+                {R.id.num_9, RemoteKey.NUM_9},
+                {R.id.num_0, RemoteKey.NUM_0}
         };
-        for (int[] key : keys) {
-            holdButton(findViewById(key[0]), key[1]);
+        for (Object[] key : keys) {
+            holdButton(findViewById((Integer) key[0]), (RemoteKey) key[1]);
         }
         findViewById(R.id.m_play).setOnClickListener(v -> togglePlayPause());
 
@@ -536,8 +544,16 @@ public final class RemoteActivity extends Activity {
         } else {
             trackpad().setKeySender(keyCode -> {
                 RemoteTV t = tv();
-                if (t != null) {
-                    t.pressKey(keyCode);
+                if (t == null) {
+                    return;
+                }
+                RemoteKey key = RemoteKey.fromAndroidCode(keyCode);
+                if (key != null) {
+                    t.pressKey(key);
+                    t.releaseKey(key);
+                } else {
+                    t.sendKeyEvent(RemoteTV.ACTION_DOWN, keyCode);
+                    t.sendKeyEvent(RemoteTV.ACTION_UP, keyCode);
                 }
             });
         }
@@ -722,13 +738,13 @@ public final class RemoteActivity extends Activity {
         return names;
     }
 
-    private void keyButton(int id, int keyCode) {
-        holdButton(findViewById(id), keyCode);
+    private void keyButton(int id, RemoteKey key) {
+        holdButton(findViewById(id), key);
     }
 
     /** Кнопка с удержанием как у настоящего пульта: DOWN при касании, автоповтор в ядре
      *  ({@link RemoteTV#pressAndHold}), UP при отпускании. Касание потребляем всегда — клика нет. */
-    private void holdButton(View button, int keyCode) {
+    private void holdButton(View button, RemoteKey key) {
         button.setOnTouchListener((v, event) -> {
             RemoteTV tv = tv();
             if (tv == null) {
@@ -736,12 +752,12 @@ public final class RemoteActivity extends Activity {
             }
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    tv.pressAndHold(keyCode);
+                    tv.pressAndHold(key);
                     v.setPressed(true);
                     return true;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    tv.releaseKey(keyCode);
+                    tv.releaseKey(key);
                     v.setPressed(false);
                     return true;
                 default:
@@ -764,19 +780,14 @@ public final class RemoteActivity extends Activity {
         }
     }
 
-    private void sendKey(int keyCode) {
-        RemoteTV tv = tv();
-        if (tv != null) {
-            tv.pressKey(keyCode);
-        }
-    }
-
     /** Оригинал чередует MEDIA_PLAY (126) и MEDIA_PAUSE (127). */
     private void togglePlayPause() {
         RemoteTV tv = tv();
         if (tv != null) {
             mediaPlaying = !mediaPlaying;
-            tv.pressKey(mediaPlaying ? 126 : 127);
+            RemoteKey key = mediaPlaying ? RemoteKey.MEDIA_PLAY : RemoteKey.MEDIA_PAUSE;
+            tv.pressKey(key);
+            tv.releaseKey(key);
         }
     }
 
@@ -791,7 +802,10 @@ public final class RemoteActivity extends Activity {
             // Телефонный репит не форвардим: ядро само повторяет с темпом протокола
             // (у ADB — по фактической скорости бокса), без очереди и дрейфа после отпускания.
             if (event.getRepeatCount() == 0) {
-                tv.pressAndHold(keyCode);
+                RemoteKey key = RemoteKey.fromAndroidCode(keyCode);
+                if (key != null) {
+                    tv.pressAndHold(key);
+                }
             }
             return true;
         }
@@ -802,7 +816,10 @@ public final class RemoteActivity extends Activity {
     public boolean onKeyUp(int keyCode, KeyEvent event) {
         RemoteTV tv = tv();
         if (isVolumeKey(keyCode) && tv != null && tv.state() == RemoteTV.State.CONNECTED) {
-            tv.releaseKey(keyCode);
+            RemoteKey key = RemoteKey.fromAndroidCode(keyCode);
+            if (key != null) {
+                tv.releaseKey(key);
+            }
             return true;
         }
         return super.onKeyUp(keyCode, event);

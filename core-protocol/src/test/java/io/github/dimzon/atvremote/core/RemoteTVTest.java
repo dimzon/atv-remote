@@ -173,7 +173,7 @@ public class RemoteTVTest {
     @Test
     public void inputIsIgnoredUntilConnected() throws Exception {
         FakeTv tv = new FakeTv(new Events(), 5000);
-        tv.pressKey(22);
+        tv.pressKey(RemoteKey.DPAD_RIGHT);
         tv.motion(RemoteTV.ACTION_MOVE, new int[]{0}, new Touch(1, new float[]{1}, new float[]{2}));
         tv.commitText("hi", 1);
         tv.startVoiceSearch();
@@ -187,7 +187,8 @@ public class RemoteTVTest {
     @Test
     public void commandsReachConnectedTvInOrder() throws Exception {
         FakeTv tv = connected();
-        tv.pressKey(22); // DPAD_RIGHT: DOWN и UP
+        tv.pressKey(RemoteKey.DPAD_RIGHT); // DOWN
+        tv.releaseKey(RemoteKey.DPAD_RIGHT); // UP
         tv.sendKeyEvent(RemoteTV.ACTION_DOWN, 24);
         tv.motion(RemoteTV.ACTION_MOVE, new int[]{0}, new Touch(5, new float[]{1}, new float[]{2}));
         tv.commitText("hi", 1);

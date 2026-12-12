@@ -110,7 +110,8 @@ public class ZankEndToEndTest {
             assertFalse(tv.supportsVoice());
             tv.connect();
             assertTrue("CONNECTED", connected.await(3, TimeUnit.SECONDS));
-            tv.pressKey(22); // DPAD_RIGHT: DOWN+UP, но Zank ждёт одну команду
+            tv.pressKey(RemoteKey.DPAD_RIGHT); // DOWN+UP, но Zank ждёт одну команду
+            tv.releaseKey(RemoteKey.DPAD_RIGHT);
             tv.motion(RemoteTV.ACTION_DOWN, new int[] {1}, new Touch(1, new float[] {10}, new float[] {10}));
             tv.motion(RemoteTV.ACTION_MOVE, new int[] {1}, new Touch(2, new float[] {15}, new float[] {7}));
             tv.motion(RemoteTV.ACTION_UP, new int[] {1}, new Touch(3, new float[] {15}, new float[] {7}));

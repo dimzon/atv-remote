@@ -124,7 +124,8 @@ public class RemoteTvV1LoopbackTest {
             assertTrue("not connected", connected.await(10, TimeUnit.SECONDS));
             assertEquals(RemoteTV.State.CONNECTED, remote.state());
 
-            remote.pressKey(22);
+            remote.pressKey(RemoteKey.DPAD_RIGHT);
+            remote.releaseKey(RemoteKey.DPAD_RIGHT);
             remote.motion(RemoteTV.ACTION_DOWN, new int[]{0}, new Touch(1, new float[]{10}, new float[]{20}));
             remote.commitText("hi", 1);
             remote.startVoiceSearch();

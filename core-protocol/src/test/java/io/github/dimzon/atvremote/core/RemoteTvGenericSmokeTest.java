@@ -185,9 +185,10 @@ public class RemoteTvGenericSmokeTest {
             tv.releaseKey(key);
             expected.add("key " + RemoteTV.ACTION_UP + " " + key.androidCode);
         }
-        // Старый int-API: pressKey = полная пара DOWN+UP.
-        tv.pressKey(22);
+        // Сырой примитив sendKeyEvent — пара DOWN+UP по коду вне enum тоже работает.
+        tv.sendKeyEvent(RemoteTV.ACTION_DOWN, 22);
         expected.add("key " + RemoteTV.ACTION_DOWN + " 22");
+        tv.sendKeyEvent(RemoteTV.ACTION_UP, 22);
         expected.add("key " + RemoteTV.ACTION_UP + " 22");
         tv.sendKeyEvent(RemoteTV.ACTION_DOWN, 23);
         expected.add("key " + RemoteTV.ACTION_DOWN + " 23");
@@ -297,7 +298,6 @@ public class RemoteTvGenericSmokeTest {
         int settled = tv.snapshot().size();
         tv.pressKey(RemoteKey.DPAD_RIGHT);
         tv.releaseKey(RemoteKey.DPAD_RIGHT);
-        tv.pressKey(22);
         tv.commitText("late", 1);
         tv.motion(RemoteTV.ACTION_DOWN, new int[] {1},
                 new Touch(1, new float[] {1}, new float[] {1}));

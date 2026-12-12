@@ -105,7 +105,8 @@ public class UgoosEndToEndTest {
                     waitState(states, RemoteTV.State.CONNECTED, 10_000));
             assertEquals(AUTH_KEY, identity.authKeyFor("ugoos:" + SERIAL));
 
-            tv.pressKey(19); // KEYCODE_DPAD_UP
+            tv.pressKey(RemoteKey.DPAD_UP);
+            tv.releaseKey(RemoteKey.DPAD_UP);
             // сервер уже получил check-connection; ждём «kd up» и «ku up»
             List<String> commands = server.awaitCommands(3, 5_000);
             assertEquals("kd up", commands.get(1));

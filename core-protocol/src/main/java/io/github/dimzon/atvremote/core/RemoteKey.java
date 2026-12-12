@@ -37,6 +37,8 @@ public enum RemoteKey {
     CHANNEL_DOWN(167),
     GUIDE(172),
     INFO(165),
+    SETTINGS(176),
+    TV_INPUT(178),
     ESCAPE(111),
     FORWARD_DELETE(112),
     MOVE_HOME(122),
@@ -59,5 +61,15 @@ public enum RemoteKey {
 
     RemoteKey(int androidCode) {
         this.androidCode = androidCode;
+    }
+
+    /** Enum по Android-коду; null — такой клавиши в семантической модели нет. */
+    public static RemoteKey fromAndroidCode(int androidCode) {
+        for (RemoteKey key : values()) {
+            if (key.androidCode == androidCode) {
+                return key;
+            }
+        }
+        return null;
     }
 }

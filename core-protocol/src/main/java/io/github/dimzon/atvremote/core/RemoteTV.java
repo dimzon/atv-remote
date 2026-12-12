@@ -280,17 +280,8 @@ public abstract class RemoteTV implements AutoCloseable {
 
     // ------------------------------------------------------------------ ввод
 
-    /** Полное нажатие клавиши (keyCode — из android.view.KeyEvent): DOWN, затем UP. */
-    public final void pressKey(int keyCode) {
-        onThread(() -> {
-            if (state == State.CONNECTED) {
-                sendKey(ACTION_DOWN, keyCode);
-                sendKey(ACTION_UP, keyCode);
-            }
-        });
-    }
-
-    /** Отдельное событие клавиши: action — {@link #ACTION_DOWN} или {@link #ACTION_UP}. */
+    /** Отдельное событие клавиши: action — {@link #ACTION_DOWN} или {@link #ACTION_UP}.
+     *  Сырой примитив для кодов вне {@link RemoteKey}; обычному UI — семантические методы ниже. */
     public final void sendKeyEvent(int action, int keyCode) {
         onThread(() -> {
             if (state == State.CONNECTED) {
@@ -313,11 +304,10 @@ public abstract class RemoteTV implements AutoCloseable {
 
     /** Отпустить enum-клавишу: UP и отмена повторов удержания. */
     public final void releaseKey(RemoteKey key) {
-        releaseKey(key.androidCode);
+        releaseCode(key.androidCode);
     }
 
-    /** Отпустить клавишу по Android-коду: отменяет репит удержания и шлёт UP. */
-    public final void releaseKey(int keyCode) {
+    private void releaseCode(int keyCode) {
         onThread(() -> {
             cancelRepeat();
             if (state == State.CONNECTED) {
@@ -328,17 +318,17 @@ public abstract class RemoteTV implements AutoCloseable {
 
     /** Нажать и удерживать enum-клавишу с автоповтором как у настоящего пульта. */
     public final void pressAndHold(RemoteKey key) {
-        pressAndHold(key.androidCode);
+        pressAndHoldCode(key.androidCode);
     }
 
     /**
      * Нажать и удерживать: DOWN сразу, затем повторы DOWN каждые {@link #repeatIntervalMs()}
-     * до {@link #releaseKey(int)}. Очередной повтор планируется только после завершения
+     * до {@link #releaseKey(RemoteKey)}. Очередной повтор планируется только после завершения
      * предыдущего sendKey, поэтому у медленных протоколов очередь не растёт, а release
      * отменяет запланированный повтор — после отпускания доисполняется максимум одно
      * уже летящее нажатие, дрейфа «кнопка едет сама» нет.
      */
-    public final void pressAndHold(int keyCode) {
+    private void pressAndHoldCode(int keyCode) {
         onThread(() -> {
             if (state != State.CONNECTED) {
                 return;

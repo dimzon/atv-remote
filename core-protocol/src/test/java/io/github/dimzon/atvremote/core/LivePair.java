@@ -95,7 +95,15 @@ public final class LivePair {
 
         String key = args.get("--key");
         if (key != null) {
-            tv.pressKey(Integer.parseInt(key.trim()));
+            int keyCode = Integer.parseInt(key.trim());
+            RemoteKey remoteKey = RemoteKey.fromAndroidCode(keyCode);
+            if (remoteKey != null) {
+                tv.pressKey(remoteKey);
+                tv.releaseKey(remoteKey);
+            } else {
+                tv.sendKeyEvent(RemoteTV.ACTION_DOWN, keyCode);
+                tv.sendKeyEvent(RemoteTV.ACTION_UP, keyCode);
+            }
             System.out.println("KEY sent: " + key.trim());
         }
         int[] swipe = swipe(args.get("--swipe"));

@@ -68,7 +68,8 @@ public class RemoteTvAdbLoopbackTest {
             assertTrue("должны подключиться к фальшивому adbd",
                     connected.await(10, TimeUnit.SECONDS));
 
-            tv.pressKey(22); // DPAD_RIGHT
+            tv.pressKey(RemoteKey.DPAD_RIGHT); // DPAD_RIGHT
+            tv.releaseKey(RemoteKey.DPAD_RIGHT);
             long deadline = System.currentTimeMillis() + 5000;
             while (!commands.contains("input keyevent 22")
                     && System.currentTimeMillis() < deadline) {
