@@ -1,0 +1,28 @@
+plugins {
+    id 'com.android.application' version '9.4.0'
+}
+
+android {
+    namespace 'dev.atvremote.inputlog'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'dev.atvremote.inputlog'
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildFeatures {
+        aidl false
+        buildConfig false
+        renderScript false
+        resValues false
+        viewBinding false
+    }
+}

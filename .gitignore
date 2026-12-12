@@ -16,7 +16,7 @@ local.properties
 keystore.properties
 /.idea/
 *.iml
-/.gradle/
+.gradle/
 /.zcode/
 /build/
 **/build/
