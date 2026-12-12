@@ -51,6 +51,23 @@ final class InputLog {
                 + " device=" + event.getDeviceId());
     }
 
+    /** Тач/мышь событие сфокусированного окна. kind: TOUCH (dispatchTouchEvent) или
+     *  GENERIC (dispatchGenericMotionEvent: мышь/стилус/hover). Координаты — первого указателя. */
+    static void motion(Context context, String kind, android.view.MotionEvent event) {
+        float x = event.getPointerCount() > 0 ? event.getX() : 0f;
+        float y = event.getPointerCount() > 0 ? event.getY() : 0f;
+        int tool = event.getPointerCount() > 0 ? event.getToolType(0) : -1;
+        line(context, kind + " seq=" + SEQ.incrementAndGet()
+                + " uptime=" + SystemClock.uptimeMillis()
+                + " wall=" + System.currentTimeMillis()
+                + " eventTime=" + event.getEventTime()
+                + " action=" + event.getActionMasked()
+                + " x=" + (int) x + " y=" + (int) y
+                + " pointers=" + event.getPointerCount()
+                + " source=" + event.getSource()
+                + " tool=" + tool);
+    }
+
     static void marker(Context context, String tag) {
         line(context, tag + " uptime=" + SystemClock.uptimeMillis()
                 + " wall=" + System.currentTimeMillis());

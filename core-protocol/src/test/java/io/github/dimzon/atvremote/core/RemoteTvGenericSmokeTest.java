@@ -491,6 +491,9 @@ public class RemoteTvGenericSmokeTest {
                         commands.get(keyCount + 1).startsWith("input keyevent 67"));
                 assertEquals("input keyevent 66", commands.get(keyCount + 2));
             }
+            Thread.sleep(400);
+            assertEquals("adb motion/mouse/voice/composing added no shell commands",
+                    expected, commands.size());
 
             // Удержание: репит цепочкой, release останавливает без хвоста.
             String volUp = "input keyevent " + RemoteKey.VOLUME_UP.androidCode;
@@ -563,9 +566,11 @@ public class RemoteTvGenericSmokeTest {
 
             final int expectedMapped = mapped;
             awaitTrue("droidmote dke/uke pairs", () -> {
-                long dke = lines.stream().filter(l -> l.startsWith("dke")).count();
-                long uke = lines.stream().filter(l -> l.startsWith("uke")).count();
-                return dke >= expectedMapped && uke >= expectedMapped;
+                synchronized (lines) {
+                    long dke = lines.stream().filter(l -> l.startsWith("dke")).count();
+                    long uke = lines.stream().filter(l -> l.startsWith("uke")).count();
+                    return dke >= expectedMapped && uke >= expectedMapped;
+                }
             });
             assertTrue(lines.contains("dke106")); // DPAD_RIGHT -> linux 106
             assertTrue(lines.contains("uke106"));
@@ -643,12 +648,18 @@ public class RemoteTvGenericSmokeTest {
                     new Touch(2, new float[] {15}, new float[] {7}));
             tv.motion(RemoteTV.ACTION_UP, new int[] {1},
                     new Touch(3, new float[] {15}, new float[] {7}));
+            tv.mouseMove(0.5f, -0.25f);
+            tv.mouseClick();
             tv.startVoiceSearch();
             assertFalse(tv.isVoiceActive());
 
             int keys = RemoteKey.values().length;
-            awaitTrue("cetus key packets", () -> received.stream()
-                    .filter(p -> p.cmd == CetusClient.CMD_KEY).count() >= 2L * keys);
+            awaitTrue("cetus key packets", () -> {
+                synchronized (received) {
+                    return received.stream()
+                            .filter(p -> p.cmd == CetusClient.CMD_KEY).count() >= 2L * keys;
+                }
+            });
             synchronized (received) {
                 List<CetusClient.Incoming> keyPackets = new ArrayList<>();
                 for (CetusClient.Incoming p : received) {
@@ -665,6 +676,8 @@ public class RemoteTvGenericSmokeTest {
             }
             assertTrue("cetus swipe/tap seen", received.stream().anyMatch(
                     p -> p.cmd == CetusClient.CMD_SWIPE || p.cmd == CetusClient.CMD_TAP));
+            assertTrue("cetus mouse move seen", received.stream().anyMatch(
+                    p -> p.cmd == CetusClient.CMD_MOUSE || p.cmd == CetusClient.CMD_CURSOR));
             assertEquals(RemoteTV.State.CONNECTED, tv.state());
         } finally {
             RemoteTvCetus.portForTest = -1;
@@ -679,14 +692,27 @@ public class RemoteTvGenericSmokeTest {
     @Test
     public void zankAllKeysReachServer() throws Exception {
         InetAddress loopback = InetAddress.getByName("127.0.0.1");
-        ServerSocket tcpServer = new ServerSocket(0, 1, loopback);
-        int port = tcpServer.getLocalPort();
-        DatagramSocket udpServer = new DatagramSocket(port, loopback);
+        ServerSocket tcpServer = null;
+        DatagramSocket udpServer = null;
+        int port = -1;
+        for (int attempt = 0; attempt < 8 && udpServer == null; attempt++) {
+            ServerSocket tcp = new ServerSocket(0, 1, loopback);
+            try {
+                DatagramSocket udp = new DatagramSocket(tcp.getLocalPort(), loopback);
+                tcpServer = tcp;
+                udpServer = udp;
+                port = tcp.getLocalPort();
+            } catch (java.net.BindException taken) {
+                tcp.close(); // эфемерный TCP-порт уже занят чужим UDP — берём следующий
+            }
+        }
         RemoteTvZank.portForTest = port;
         List<String> received = Collections.synchronizedList(new ArrayList<>());
         ExecutorService pool = Executors.newFixedThreadPool(2);
+        final ServerSocket tcpFinal = tcpServer;
+        final DatagramSocket udpFinal = udpServer;
         pool.submit(() -> {
-            try (Socket socket = tcpServer.accept()) {
+            try (Socket socket = tcpFinal.accept()) {
                 DataInputStream in = new DataInputStream(socket.getInputStream());
                 DataOutputStream out = new DataOutputStream(socket.getOutputStream());
                 assertEquals("getName", in.readUTF());
@@ -697,10 +723,10 @@ public class RemoteTvGenericSmokeTest {
         });
         pool.submit(() -> {
             try {
-                while (!udpServer.isClosed()) {
+                while (!udpFinal.isClosed()) {
                     byte[] data = new byte[512];
                     DatagramPacket packet = new DatagramPacket(data, data.length);
-                    udpServer.receive(packet);
+                    udpFinal.receive(packet);
                     received.add(new String(packet.getData(), packet.getOffset(),
                             packet.getLength(), StandardCharsets.UTF_8));
                 }

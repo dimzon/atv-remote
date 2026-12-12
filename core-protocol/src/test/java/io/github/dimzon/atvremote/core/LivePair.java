@@ -43,11 +43,11 @@ public final class LivePair {
     private static final String USAGE =
             "Usage: livePair --host <ip> [--port 6466] [--identity file] [--pin-file file]\n"
             + "                [--pin-timeout 120] [--name name] [--no-pair] [--key keyCode]\n"
-            + "                [--swipe dx,dy] [--interactive] [--hold seconds]\n"
+            + "                [--swipe dx,dy] [--mouse dx,dy] [--click] [--wheel n] [--interactive] [--hold seconds]\n"
             + "                [--voice [--voice-wav file.wav]] [--compose text] [--protocol v1|v2|ugoos|cetus|zank|adb|droidmote]";
 
     /** Флаги без значения; остальные опции — «--ключ значение». */
-    private static final Set<String> FLAGS = Set.of("--no-pair", "--interactive", "--voice");
+    private static final Set<String> FLAGS = Set.of("--no-pair", "--interactive", "--voice", "--click");
 
     private LivePair() {
     }
@@ -110,6 +110,23 @@ public final class LivePair {
         if (swipe != null) {
             swipe(tv, swipe[0], swipe[1]);
             System.out.println("SWIPE sent: " + swipe[0] + "," + swipe[1]);
+        }
+        String mouse = args.get("--mouse");
+        if (mouse != null) {
+            String[] parts = mouse.split(",");
+            float dx = Float.parseFloat(parts[0].trim());
+            float dy = Float.parseFloat(parts[1].trim());
+            tv.mouseMove(dx, dy);
+            System.out.println("MOUSE moved: " + dx + "," + dy);
+        }
+        if (args.containsKey("--click")) {
+            tv.mouseClick();
+            System.out.println("MOUSE click sent");
+        }
+        String wheel = args.get("--wheel");
+        if (wheel != null) {
+            tv.mouseWheel(Integer.parseInt(wheel.trim()));
+            System.out.println("MOUSE wheel sent: " + wheel.trim());
         }
         if (voice) {
             Thread.sleep(2000); // дать ТВ применить set_active, как при живом нажатии кнопки
