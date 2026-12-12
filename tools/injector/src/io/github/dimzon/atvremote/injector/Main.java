@@ -32,7 +32,18 @@ public final class Main {
     private Main() {
     }
 
+    private static final String LOG_PATH = "/data/local/tmp/inj.log";
+
+    private static synchronized void log(String text) {
+        try (java.io.PrintWriter out = new java.io.PrintWriter(
+                new java.io.FileWriter(LOG_PATH, true), true)) {
+            out.println(SystemClock.uptimeMillis() + " " + text);
+        } catch (Exception ignored) {
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        log("START");
         // android.os.ServiceManager — hidden API: достаём getService рефлексией (как scrcpy).
         IBinder binder = (IBinder) Class.forName("android.os.ServiceManager")
                 .getMethod("getService", String.class).invoke(null, "input");
@@ -60,6 +71,7 @@ public final class Main {
                 new InputStreamReader(System.in, StandardCharsets.UTF_8));
         String line;
         while ((line = in.readLine()) != null) {
+            log("LINE '" + line + "'");
             line = line.trim();
             if (line.isEmpty()) {
                 continue;
@@ -85,13 +97,15 @@ public final class Main {
                     injectText(text, kcm);
                 }
             } catch (Exception e) {
+                log("ERR " + line + " -> " + e);
                 System.err.println("injector: " + line + " -> " + e);
             }
         }
     }
 
     private static void inject(InputEvent event) throws Exception {
-        injectMethod.invoke(inputManager, event, 0); // ASYNC: не ждём обработки
+        Object result = injectMethod.invoke(inputManager, event, 0); // ASYNC: не ждём обработки
+        log("INJECT " + event.getClass().getSimpleName() + " -> " + result);
     }
 
     private static void injectKey(int code, int action, KeyCharacterMap kcm) throws Exception {

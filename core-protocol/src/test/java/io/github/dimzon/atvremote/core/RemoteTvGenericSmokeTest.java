@@ -470,6 +470,9 @@ public class RemoteTvGenericSmokeTest {
                     } else {
                         String command = service.startsWith("shell:")
                                 ? service.substring("shell:".length()) : service;
+                        if (command.startsWith("printf %s '")) {
+                            dexWritten[0] = true;
+                        }
                         commands.add(command);
                         byte[] reply = command.startsWith("test -s") && dexWritten[0]
                                 ? "ok\n".getBytes(StandardCharsets.UTF_8) : new byte[0];

@@ -151,19 +151,10 @@ public final class RemoteTvAdb extends RemoteTV {
     }
 
     private void writeInjectorDex(AdbClient connection, byte[] dex) throws Exception {
+        // Одной shell_once-командой: heredoc в долгой сессии при закрытии стрима
+        // убивается раньше, чем shell дочитает ввод (SIGHUP на PTY) — файл не пишется.
         String encoded = base64(dex);
-        AdbClient.ShellSession shell = connection.openShell("shell:");
-        try {
-            shell.writeLine("base64 -d > " + INJECTOR_PATH + " <<'ATV_EOF'");
-            for (int i = 0; i < encoded.length(); i += 76) {
-                shell.writeLine(encoded.substring(i, Math.min(i + 76, encoded.length())));
-            }
-            shell.writeLine("ATV_EOF");
-        } finally {
-            shell.close();
-        }
-        shell.awaitClosed(2000); // читатель сессии отпустит вход — дальше verify через shell_once
-        Thread.sleep(300);
+        connection.shell("printf %s '" + encoded + "' | base64 -d > " + INJECTOR_PATH);
         String check = connection.shell("test -s " + INJECTOR_PATH + " && echo ok");
         if (!check.contains("ok")) {
             throw new Exception("dex write verification failed");

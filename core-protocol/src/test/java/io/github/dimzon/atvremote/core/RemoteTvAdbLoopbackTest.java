@@ -128,8 +128,9 @@ public class RemoteTvAdbLoopbackTest {
             assertTrue("text line: " + injected, injected.contains("XaGk="));
             assertFalse("no input shell spawn on injector path: " + shellCommands,
                     shellCommands.contains("input keyevent 22"));
-            assertTrue("dex heredoc written: " + dexLines.size() + " lines",
-                    dexLines.size() > 10 && dexLines.get(0).contains("base64 -d"));
+            assertTrue("dex delivered via printf|base64 shell command",
+                    shellCommands.stream().anyMatch(c -> c.startsWith("printf %s '")
+                            && c.contains("base64 -d > /data/local/tmp/atv-inject.dex")));
         } finally {
             tv.close();
             pool.shutdownNow();
@@ -200,6 +201,9 @@ public class RemoteTvAdbLoopbackTest {
                     } else {
                         String command = service.startsWith("shell:")
                                 ? service.substring("shell:".length()) : service;
+                        if (command.startsWith("printf %s '")) {
+                            dexWritten[0] = true;
+                        }
                         shellCommands.add(command);
                         byte[] reply = command.startsWith("test -s") && dexWritten[0]
                                 ? "ok\n".getBytes(StandardCharsets.UTF_8) : new byte[0];
