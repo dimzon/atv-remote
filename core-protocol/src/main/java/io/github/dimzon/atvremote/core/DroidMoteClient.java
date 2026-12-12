@@ -18,8 +18,8 @@ import java.nio.charset.StandardCharsets;
  * Транспорт DroidMote: TCP 2302, строки ASCII (PrintWriter/BufferedReader), как у
  * официального клиента. На подключении — {@code passwg:<urlencoded пароль>}; сервер
  * отвечает строкой с «password ok» (например «afr password ok157») или «password error».
- * Дальше команды строками: {@code dke<код>}/{@code uke<код>} — клавиша вниз/вверх
- * (коды — LINUX input-event-codes, не Android!).
+ * Дальше команды строками: {@code uke<код>}/{@code dke<код>} — у демона uke = нажатие,
+ * dke = отпускание (инверсия, проверено живым боксом; коды — LINUX, не Android!).
  */
 public final class DroidMoteClient implements Closeable {
     public static final int PORT = 2302;

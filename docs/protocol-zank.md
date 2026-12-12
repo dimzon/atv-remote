@@ -35,6 +35,14 @@ UDP/1028 — plaintext UTF-8, команды разделены пробелам
 | `pressEnter <text>` | вставить текст и нажать Enter |
 | `voiceSearch <text>` | открыть Google Search с текстом (распознаёт телефон) |
 
+Механика мыши на сервере: собственный оверлей-курсор (`R.layout.mouse`, окно
+25×40 типа 2038 — приложению выдан SYSTEM_ALERT_WINDOW при сетапе). `move dx dy` —
+относительные пиксели: позиция копится в `LayoutParams.x/y` (`clamp` по экрану),
+курсор — картинка приложения, не системный указатель. `click` — инжект тапа по точке
+курсора: через plugin-биндр (`IInputManager`, touchscreen MotionEvent DOWN/UP),
+без него — accessibility `dispatchGesture`. Наш клиент шлёт доли экрана ×1000;
+официальный — пиксельные дельты тача, порядок величин тот же.
+
 TCP/1029 — Java modified-UTF (`DataOutputStream.writeUTF`): служебные команды (`getName`,
 `getAppList`, файлы, `shell <cmd>`). Привилегированные `shell`/`adbPair` в клиенте не используем.
 

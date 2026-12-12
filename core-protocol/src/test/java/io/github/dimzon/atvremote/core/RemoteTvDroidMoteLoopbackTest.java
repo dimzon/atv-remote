@@ -93,15 +93,15 @@ public class RemoteTvDroidMoteLoopbackTest {
 
             // Мышь: абсолютный курсор от центра 50/50 + клик BTN_LEFT + колесо.
             tv.mouseMove(0.1f, -0.05f);
-            tv.mouseMove(10f, 10f); // зажим в 100%
+            tv.mouseMove(10f, 10f); // большой относительный сдвиг
             tv.mouseClick();
             tv.mouseWheel(1);
             deadline = System.currentTimeMillis() + 5000;
             while (!lines.contains("r0") && System.currentTimeMillis() < deadline) {
                 Thread.sleep(20);
             }
-            assertTrue("движение курсора: " + lines, lines.contains("t0x60y45"));
-            assertTrue("зажим справа-снизу: " + lines, lines.contains("t0x100y100"));
+            assertTrue("движение курсора: " + lines, lines.contains("x160y-80"));
+            assertTrue("большой сдвиг: " + lines, lines.contains("x16000y16000"));
             int clickAt = lines.indexOf("x0y0");
             assertTrue(clickAt >= 0);
             assertEquals("uke272", lines.get(clickAt + 1));

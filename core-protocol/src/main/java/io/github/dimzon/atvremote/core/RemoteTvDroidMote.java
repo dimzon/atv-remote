@@ -6,8 +6,9 @@ package io.github.dimzon.atvremote.core;
 /**
  * Седьмой протокол: DroidMote (TCP 2302, текстовые строки).
  *
- * <p>Сервер DroidMote (root + uinput) принимает {@code dke<code>}/{@code uke<code>} —
- * клавиша вниз/вверх, коды — LINUX input-event-codes. Android-коды из UI переводим
+ * <p>Сервер DroidMote (root + uinput) принимает {@code uke<code>}/{@code dke<code>} —
+ * у демона инверсия: uke = нажатие, dke = отпускание (проверено живым боксом);
+ * коды — LINUX input-event-codes. Android-коды из UI переводим
  * нашей таблицей {@link #linuxKey(int)}. Пароль сервера — из IdentityStore
  * ({@code authKeyFor("droidmote:" + host)}), иначе дефолт «password».
  *
@@ -83,7 +84,9 @@ public final class RemoteTvDroidMote extends RemoteTV {
         if (current == null) {
             return;
         }
-        current.send((action == ACTION_DOWN ? "dke" : "uke") + linux);
+        // Инверсия демона (проверено живым боксом .24): uke = нажатие (KEY DOWN + авторепет),
+        // dke = отпускание. Имена префиксов читаются наоборот — ловушка протокола.
+        current.send((action == ACTION_DOWN ? "uke" : "dke") + linux);
     }
 
     /**
@@ -135,10 +138,6 @@ public final class RemoteTvDroidMote extends RemoteTV {
 
     // ------------------------------------------------------------------ мышь
 
-    /** Абсолютный курсор 0..100% экрана — DroidMote сам так позиционирует указатель. */
-    private float cursorX = 50f;
-    private float cursorY = 50f;
-
     @Override
     public boolean supportsMouse() {
         return true;
@@ -153,9 +152,12 @@ public final class RemoteTvDroidMote extends RemoteTV {
         if (current == null) {
             return;
         }
-        cursorX = clampPercent(cursorX + dx * 100f);
-        cursorY = clampPercent(cursorY + dy * 100f);
-        current.send(mousePositionCommand(cursorX, cursorY));
+        // Движение указателя у демона — относительное x<dx>y<dy> (единицы ~1.19px);
+        // t0x..y.. двигает только touch-устройство и курсор мыши не трогает (проверено на .24).
+        String command = mouseMoveCommand(dx, dy);
+        if (!command.equals("x0y0")) {
+            current.send(command);
+        }
     }
 
     @Override
@@ -167,7 +169,7 @@ public final class RemoteTvDroidMote extends RemoteTV {
         if (current == null) {
             return;
         }
-        // Как у официального клиента: x0y0 (сброс тач-точки), затем BTN_LEFT (272).
+        // BTN_LEFT у демона инвертирован так же, как клавиатура: uke272 = нажатие, dke272 = отпускание.
         current.send("x0y0");
         current.send("uke272");
         current.send("dke272");
@@ -187,13 +189,13 @@ public final class RemoteTvDroidMote extends RemoteTV {
         }
     }
 
-    private static float clampPercent(float value) {
-        return Math.max(0f, Math.min(100f, value));
-    }
+    /** Единицы относительного движения на экран (демон домножает ~1.19px/ед.). */
+    private static final float MOUSE_UNITS_PER_SCREEN = 1600f;
 
-    /** Чистый формат абсолютной позиции — проверяется JVM-тестом. */
-    static String mousePositionCommand(float xPercent, float yPercent) {
-        return "t0x" + Math.round(xPercent) + "y" + Math.round(yPercent);
+    /** Чистый формат относительного движения мыши — проверяется JVM-тестом. */
+    static String mouseMoveCommand(float dx, float dy) {
+        return "x" + Math.round(dx * MOUSE_UNITS_PER_SCREEN)
+                + "y" + Math.round(dy * MOUSE_UNITS_PER_SCREEN);
     }
 
     @Override

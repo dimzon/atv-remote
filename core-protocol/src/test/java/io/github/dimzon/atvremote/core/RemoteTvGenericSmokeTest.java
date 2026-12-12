@@ -651,21 +651,21 @@ public class RemoteTvGenericSmokeTest {
             assertTrue(lines.contains("dke106")); // DPAD_RIGHT -> linux 106
             assertTrue(lines.contains("uke106"));
             assertTrue(lines.contains("dke28"));  // DPAD_CENTER -> linux 28
-            assertTrue(lines.contains("t0x60y45")); // mouseMove
+            assertTrue(lines.contains("x160y-80")); // mouseMove: относительные единицы
             assertTrue(lines.contains("r0"));       // mouseWheel
 
-            // Удержание: повторы dke106 идут, после release встают.
-            long before = countMatching(lines, "dke106");
+            // Удержание: повторы uke106 (DOWN у демона) идут, после release встают.
+            long before = countMatching(lines, "uke106");
             tv.pressAndHold(RemoteKey.DPAD_RIGHT);
             awaitTrue("droidmote hold repeats",
-                    () -> countMatching(lines, "dke106") >= before + 3);
+                    () -> countMatching(lines, "uke106") >= before + 3);
             tv.releaseKey(RemoteKey.DPAD_RIGHT);
             Thread.sleep(300);
-            long settled = countMatching(lines, "dke106");
+            long settled = countMatching(lines, "uke106");
             Thread.sleep(400);
             assertTrue("droidmote hold stopped (" + settled + " -> "
-                            + countMatching(lines, "dke106") + ")",
-                    countMatching(lines, "dke106") <= settled + 1);
+                            + countMatching(lines, "uke106") + ")",
+                    countMatching(lines, "uke106") <= settled + 1);
 
             assertEquals(RemoteTV.State.CONNECTED, tv.state());
         } finally {
