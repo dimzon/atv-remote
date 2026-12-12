@@ -144,6 +144,15 @@ public final class RemoteTvCetus extends RemoteTV {
     }
 
     @Override
+    public boolean supportsTouchpad() {
+        // Серверный трекпад (2113-свайп/2114-тап) на живом сервере мёртв: активный
+        // бэкенд на .24 свайпы просто роняет (g()==false). Эмулируем жесты клавишами
+        // на телефоне — фокус на ТВ свайп всё равно не двигает. sendMotion оставлен
+        // на случай серверов с рабочим бэкендом.
+        return false;
+    }
+
+    @Override
     public boolean supportsMouse() {
         return true; // сервер рисует свой оверлей-курсор (2088), клик — тап (2114)
     }

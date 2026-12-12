@@ -3,14 +3,24 @@ package io.github.dimzon.atvremote.injector;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
 import android.graphics.Point;
+import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.InputEvent;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
+import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -53,6 +63,11 @@ public final class Main {
     /** Менеджер буфера обмена (для вставки текста с кириллицей); null — binder-путь. */
     private static ClipboardManager clipboardManager;
     private static Object clipboardBinder;
+    /** Контекст системного процесса (для оверлей-курсора); может остаться null. */
+    private static Context appContext;
+    private static Handler cursorHandler;
+    private static CursorView cursorView;
+    private static boolean cursorFailed;
 
     private Main() {
     }
@@ -95,6 +110,7 @@ public final class Main {
         log("STAGE kcm ok");
 
         Context context = resolveContext();
+        appContext = context;
         Point size = resolveDisplaySize(context);
         displayW = size.x;
         displayH = size.y;
@@ -176,6 +192,7 @@ public final class Main {
                 out.println("A");
             }
         }
+        hideCursor();
         log("EOF exit");
     }
 
@@ -205,8 +222,16 @@ public final class Main {
         }
     }
 
-    /** Контекст системного процесса: буфер обмена и размер дисплея — через него. */
+    /** Контекст системного процесса: буфер обмена, размер дисплея и оверлей-курсор — через него. */
     private static Context resolveContext() {
+        try {
+            // Без Looper на главном потоке attach/systemMain падает (Handler в конструкторе).
+            if (Looper.myLooper() == null) {
+                Looper.prepareMainLooper();
+            }
+        } catch (Exception e) {
+            log("CTX looper err " + e);
+        }
         try {
             Class<?> activityThread = Class.forName("android.app.ActivityThread");
             try {
@@ -214,7 +239,9 @@ public final class Main {
                 if (app instanceof Context) {
                     return (Context) app;
                 }
-            } catch (Exception ignored) {
+                log("CTX currentApplication null");
+            } catch (Exception e) {
+                log("CTX currentApplication err " + e);
             }
             try {
                 Object thread = activityThread.getMethod("systemMain").invoke(null);
@@ -229,9 +256,25 @@ public final class Main {
                 if (context instanceof Context) {
                     return (Context) context;
                 }
-            } catch (Exception ignored) {
+                log("CTX systemMain context null");
+            } catch (Exception e) {
+                log("CTX systemMain err " + e);
             }
-        } catch (Exception ignored) {
+            try {
+                Object thread = activityThread.getMethod("currentActivityThread").invoke(null);
+                java.lang.reflect.Field field = thread.getClass()
+                        .getDeclaredField("mSystemContext");
+                field.setAccessible(true);
+                Object context = field.get(thread);
+                if (context instanceof Context) {
+                    return (Context) context;
+                }
+                log("CTX mSystemContext null");
+            } catch (Exception e) {
+                log("CTX mSystemContext err " + e);
+            }
+        } catch (Exception e) {
+            log("CTX err " + e);
         }
         return null;
     }
@@ -348,17 +391,20 @@ public final class Main {
         long now = SystemClock.uptimeMillis();
         // Голый ACTION_MOVE окно как hover не доставляет; настоящий путь мыши — HOVER_MOVE.
         inject(mouseEvent(MotionEvent.ACTION_HOVER_MOVE, now, 0, 0f));
+        showCursorAt(cursorFx, cursorFy);
     }
 
     private static void injectMouseClick() throws Exception {
         long now = SystemClock.uptimeMillis();
         inject(mouseEvent(MotionEvent.ACTION_DOWN, now, MotionEvent.BUTTON_PRIMARY, 0f));
         inject(mouseEvent(MotionEvent.ACTION_UP, now, 0, 0f));
+        showCursorAt(cursorFx, cursorFy);
     }
 
     private static void injectMouseWheel(int steps) throws Exception {
         long now = SystemClock.uptimeMillis();
         inject(mouseEvent(MotionEvent.ACTION_SCROLL, now, 0, steps));
+        showCursorAt(cursorFx, cursorFy);
     }
 
     /** Текст целиком в буфер + Ctrl+V: работает и кириллица (getEvents её не маппит). */
@@ -404,5 +450,152 @@ public final class Main {
                 KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD));
         inject(new KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_V, 0, meta,
                 KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD));
+    }
+
+    /**
+     * Собственный курсор оверлеем (механизм сервера Cetus): системный
+     * PointerController инжектнутые события не видит, стрелки на ТВ не рисует никто.
+     */
+    private static final class CursorView extends View {
+        float targetX;
+        float targetY;
+        float drawnX;
+        float drawnY;
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        CursorView(Context context) {
+            super(context);
+            fillPaint.setColor(0xFFFFFFFF);
+            fillPaint.setStyle(Paint.Style.FILL);
+            strokePaint.setColor(0xFF000000);
+            strokePaint.setStyle(Paint.Style.STROKE);
+            strokePaint.setStrokeWidth(2.5f);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            drawnX += (targetX - drawnX) * 0.4f;
+            drawnY += (targetY - drawnY) * 0.4f;
+            if (Math.abs(targetX - drawnX) < 1f) {
+                drawnX = targetX;
+            }
+            if (Math.abs(targetY - drawnY) < 1f) {
+                drawnY = targetY;
+            }
+            float s = Math.max(16f, displayH * 0.03f);
+            Path arrow = new Path();
+            arrow.moveTo(drawnX, drawnY);
+            arrow.lineTo(drawnX, drawnY + s);
+            arrow.lineTo(drawnX + s * 0.36f, drawnY + s * 0.72f);
+            arrow.lineTo(drawnX + s * 0.56f, drawnY + s);
+            arrow.lineTo(drawnX + s * 0.69f, drawnY + s * 0.9f);
+            arrow.lineTo(drawnX + s * 0.49f, drawnY + s * 0.62f);
+            arrow.lineTo(drawnX + s, drawnY + s * 0.62f);
+            arrow.close();
+            canvas.drawPath(arrow, fillPaint);
+            canvas.drawPath(arrow, strokePaint);
+            if (drawnX != targetX || drawnY != targetY) {
+                invalidate();
+            }
+        }
+    }
+
+    private static final Runnable CURSOR_HIDE = new Runnable() {
+        @Override
+        public void run() {
+            if (cursorView != null) {
+                cursorView.setVisibility(View.INVISIBLE);
+            }
+        }
+    };
+
+    private static void showCursorAt(float fx, float fy) {
+        if (cursorFailed) {
+            return;
+        }
+        try {
+            if (cursorHandler == null) {
+                initCursor();
+                if (cursorHandler == null) {
+                    return;
+                }
+            }
+            final float px = fx * displayW;
+            final float py = fy * displayH;
+            cursorHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (cursorView == null) {
+                        return;
+                    }
+                    cursorView.targetX = px;
+                    cursorView.targetY = py;
+                    cursorView.setVisibility(View.VISIBLE);
+                    cursorView.invalidate();
+                    cursorHandler.removeCallbacks(CURSOR_HIDE);
+                    cursorHandler.postDelayed(CURSOR_HIDE, 3000);
+                }
+            });
+        } catch (Exception e) {
+            cursorFailed = true;
+            log("CURSOR err " + e);
+        }
+    }
+
+    private static void hideCursor() {
+        if (cursorHandler != null && cursorView != null) {
+            cursorHandler.removeCallbacks(CURSOR_HIDE);
+            cursorHandler.post(CURSOR_HIDE);
+        }
+    }
+
+    private static void initCursor() {
+        if (appContext == null) {
+            log("CURSOR no context");
+            cursorFailed = true;
+            return;
+        }
+        HandlerThread thread = new HandlerThread("atv-cursor");
+        thread.start();
+        cursorHandler = new Handler(thread.getLooper());
+        final WindowManager wm = (WindowManager) appContext
+                .getSystemService(Context.WINDOW_SERVICE);
+        cursorHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                // 2038=APPLICATION_OVERLAY (нужен SYSTEM_ALERT_WINDOW, shell-uid отказывают),
+                // 2006 — тип курсора Cetus, 2005=TOAST (разрешён любому uid). Вьюха на попытку свежая:
+                // после отказа WMS прежний экземпляр помечен added и повторно не добавляется.
+                for (int type : new int[] {2038, 2006, 2005}) {
+                    try {
+                        cursorView = new CursorView(appContext);
+                        cursorView.setVisibility(View.INVISIBLE);
+                        wm.addView(cursorView, cursorParams(type));
+                        log("CURSOR ok type=" + type);
+                        return;
+                    } catch (Exception e) {
+                        log("CURSOR type=" + type + " err " + e);
+                    }
+                }
+                cursorFailed = true;
+                log("CURSOR failed all types");
+            }
+        });
+    }
+
+    private static WindowManager.LayoutParams cursorParams(int type) {
+        WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                type,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        params.gravity = Gravity.TOP | Gravity.LEFT;
+        return params;
     }
 }
