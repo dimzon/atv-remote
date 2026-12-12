@@ -132,17 +132,22 @@ public final class RemoteTvAdb extends RemoteTV {
             if (!check.contains("ok")) {
                 writeInjectorDex(connection, dex);
             }
-            AdbClient.ShellSession session = connection.openShell(
-                    "shell:CLASSPATH=" + INJECTOR_PATH + " app_process / " + INJECTOR_CLASS);
-            Thread.sleep(300); // app_process с битым dex умирает сразу — успеваем заметить
-            if (session.isClosed()) {
-                log.log("ADB injector: process exited at start, falling back to shell");
-                return false;
+            for (int attempt = 0; attempt < 3; attempt++) {
+                AdbClient.ShellSession session = connection.openShell(
+                        "shell:CLASSPATH=" + INJECTOR_PATH + " app_process / " + INJECTOR_CLASS);
+                Thread.sleep(300); // app_process с битым dex умирает сразу — успеваем заметить
+                if (!session.isClosed()) {
+                    injector = session;
+                    startKeepAlive();
+                    log.log("ADB injector started");
+                    return true;
+                }
+                log.log("ADB injector: process exited at start (attempt " + (attempt + 1) + ")");
+                session.close();
+                Thread.sleep(350);
             }
-            injector = session;
-            startKeepAlive();
-            log.log("ADB injector started");
-            return true;
+            log.log("ADB injector unavailable after retries, falling back to shell");
+            return false;
         } catch (Exception e) {
             log.log("ADB injector unavailable (" + e.getMessage() + "), falling back to shell");
             injector = null;
@@ -192,8 +197,12 @@ public final class RemoteTvAdb extends RemoteTV {
             return false;
         }
         try {
+            long ackBefore = inj.ackCount();
             inj.writeLine(line);
-            return true;
+            if (inj.awaitAck(ackBefore, 2000)) {
+                return true;
+            }
+            log.log("ADB injector silent (no ack), restarting");
         } catch (Exception e) {
             log.log("ADB injector died (" + e.getMessage() + "), restarting");
         }
@@ -208,7 +217,11 @@ public final class RemoteTvAdb extends RemoteTV {
             return false;
         }
         try {
+            long ackBefore = restarted.ackCount();
             restarted.writeLine(line);
+            if (!restarted.awaitAck(ackBefore, 2000)) {
+                throw new Exception("ADB: injector silent after restart");
+            }
             return true;
         } catch (Exception e2) {
             log.log("ADB injector write failed after restart (" + e2.getMessage() + ")");

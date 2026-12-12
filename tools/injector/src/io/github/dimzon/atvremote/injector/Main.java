@@ -44,6 +44,7 @@ public final class Main {
 
     public static void main(String[] args) throws Exception {
         log("START");
+        log("STAGE enter");
         // android.os.ServiceManager — hidden API: достаём getService рефлексией (как scrcpy).
         IBinder binder = (IBinder) Class.forName("android.os.ServiceManager")
                 .getMethod("getService", String.class).invoke(null, "input");
@@ -63,12 +64,16 @@ public final class Main {
             throw new IllegalStateException("IInputManager stub not found");
         }
         inputManager = manager;
+        log("STAGE binder ok");
         injectMethod = inputManager.getClass().getMethod("injectInputEvent",
                 InputEvent.class, int.class);
+        log("STAGE method ok");
 
         KeyCharacterMap kcm = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD);
+        log("STAGE kcm ok");
         BufferedReader in = new BufferedReader(
                 new InputStreamReader(System.in, StandardCharsets.UTF_8));
+        log("STAGE loop");
         String line;
         while ((line = in.readLine()) != null) {
             log("LINE '" + line + "'");
@@ -100,7 +105,10 @@ public final class Main {
                 log("ERR " + line + " -> " + e);
                 System.err.println("injector: " + line + " -> " + e);
             }
+            System.out.println("A");
+            System.out.flush();
         }
+        log("EOF exit");
     }
 
     private static void inject(InputEvent event) throws Exception {

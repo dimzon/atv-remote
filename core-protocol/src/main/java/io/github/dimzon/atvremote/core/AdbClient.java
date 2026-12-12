@@ -190,6 +190,8 @@ public final class AdbClient implements Closeable {
         private final int remoteId;
         private final Thread reader;
         private volatile boolean closed;
+        /** Число строк-подтверждений от сервиса (ack на команду; см. инжектор). */
+        private volatile long ackCount;
 
         private ShellSession(AdbClient client, int localId, int remoteId) {
             this.client = client;
@@ -205,6 +207,11 @@ public final class AdbClient implements Closeable {
                 while (true) {
                     Packet packet = client.read();
                     if (packet.command == A_WRTE) {
+                        for (byte b : packet.payload) {
+                            if (b == '\n') {
+                                ackCount++;
+                            }
+                        }
                         client.send(A_OKAY, localId, packet.arg0, new byte[0]);
                     } else if (packet.command == A_CLSE) {
                         break;
@@ -214,6 +221,31 @@ public final class AdbClient implements Closeable {
                 // сокет закрыли — сессия мертва
             }
             closed = true;
+        }
+
+        /** Сколько строк-подтверждений пришло от сервиса за всё время сессии. */
+        public long ackCount() {
+            return ackCount;
+        }
+
+        /** Дождаться роста счётчика подтверждений (таймаут — сессия молчит/мёртва). */
+        public boolean awaitAck(long since, long timeoutMs) {
+            long deadline = System.currentTimeMillis() + timeoutMs;
+            while (System.currentTimeMillis() < deadline) {
+                if (ackCount > since) {
+                    return true;
+                }
+                if (closed) {
+                    return false;
+                }
+                try {
+                    Thread.sleep(10);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            }
+            return ackCount > since;
         }
 
         public synchronized void writeLine(String line) throws IOException {

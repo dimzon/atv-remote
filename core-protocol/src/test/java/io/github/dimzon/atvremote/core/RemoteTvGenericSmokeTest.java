@@ -460,6 +460,8 @@ public class RemoteTvGenericSmokeTest {
                                         if (line.equals("ATV_EOF")) {
                                             dexWritten[0] = true;
                                         }
+                                        sendPkt(out, A_WRTE, deviceLocal, packet.arg0,
+                                                "A\n".getBytes(StandardCharsets.UTF_8));
                                     }
                                 }
                             } else if (p.command == A_CLSE) {

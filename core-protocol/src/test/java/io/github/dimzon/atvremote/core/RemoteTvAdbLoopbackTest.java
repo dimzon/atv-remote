@@ -191,6 +191,8 @@ public class RemoteTvAdbLoopbackTest {
                                         StandardCharsets.UTF_8).split("\n")) {
                                     if (!line.isEmpty()) {
                                         injected.add(line);
+                                        send(out, A_WRTE, deviceLocal, packet.arg0,
+                                                "A\n".getBytes(StandardCharsets.UTF_8));
                                     }
                                 }
                             } else if (p.command == A_CLSE) {
