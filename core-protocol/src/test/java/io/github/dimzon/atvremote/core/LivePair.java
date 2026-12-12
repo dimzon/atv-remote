@@ -13,7 +13,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -43,6 +45,7 @@ public final class LivePair {
     private static final String USAGE =
             "Usage: livePair --host <ip> [--port 6466] [--identity file] [--pin-file file]\n"
             + "                [--pin-timeout 120] [--name name] [--no-pair] [--key keyCode]\n"
+            + "                [--keys csv] [--key-delay ms]\n"
             + "                [--swipe dx,dy] [--mouse dx,dy] [--click] [--wheel n] [--interactive] [--hold seconds]\n"
             + "                [--voice [--voice-wav file.wav]] [--compose text] [--protocol v1|v2|ugoos|cetus|zank|adb|droidmote]";
 
@@ -93,9 +96,21 @@ public final class LivePair {
             System.exit(1);
         }
 
+        List<Integer> keyCodes = new ArrayList<>();
         String key = args.get("--key");
         if (key != null) {
-            int keyCode = Integer.parseInt(key.trim());
+            keyCodes.add(Integer.parseInt(key.trim()));
+        }
+        String keysCsv = args.get("--keys");
+        if (keysCsv != null) {
+            for (String part : keysCsv.split(",")) {
+                if (!part.trim().isEmpty()) {
+                    keyCodes.add(Integer.parseInt(part.trim()));
+                }
+            }
+        }
+        long keyDelayMs = Long.parseLong(args.getOrDefault("--key-delay", "300"));
+        for (int keyCode : keyCodes) {
             RemoteKey remoteKey = RemoteKey.fromAndroidCode(keyCode);
             if (remoteKey != null) {
                 tv.pressKey(remoteKey);
@@ -104,7 +119,10 @@ public final class LivePair {
                 tv.sendKeyEvent(RemoteTV.ACTION_DOWN, keyCode);
                 tv.sendKeyEvent(RemoteTV.ACTION_UP, keyCode);
             }
-            System.out.println("KEY sent: " + key.trim());
+            System.out.println("KEY sent: " + keyCode);
+            if (keyDelayMs > 0) {
+                Thread.sleep(keyDelayMs);
+            }
         }
         int[] swipe = swipe(args.get("--swipe"));
         if (swipe != null) {

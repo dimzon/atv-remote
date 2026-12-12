@@ -68,6 +68,14 @@ final class InputLog {
                 + " tool=" + tool);
     }
 
+    /** Произвольное событие приложения-цели (FOCUS/CLICK/HOVER) с теми же часовыми метками. */
+    static void tagged(Context context, String tag, String details) {
+        line(context, tag + " seq=" + SEQ.incrementAndGet()
+                + " uptime=" + SystemClock.uptimeMillis()
+                + " wall=" + System.currentTimeMillis()
+                + " " + details);
+    }
+
     static void marker(Context context, String tag) {
         line(context, tag + " uptime=" + SystemClock.uptimeMillis()
                 + " wall=" + System.currentTimeMillis());
