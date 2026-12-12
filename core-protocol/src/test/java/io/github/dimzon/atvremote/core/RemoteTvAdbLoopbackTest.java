@@ -117,16 +117,28 @@ public class RemoteTvAdbLoopbackTest {
             tv.connect();
             assertTrue("CONNECTED (injector)", connected.await(10, TimeUnit.SECONDS));
 
+            assertTrue("mouse supported with injector", tv.supportsMouse());
+            assertTrue("voice search supported with injector", tv.supportsVoiceSearch());
             tv.pressKey(RemoteKey.DPAD_RIGHT);
             tv.releaseKey(RemoteKey.DPAD_RIGHT);
             tv.commitText("hi", 1);
+            tv.mouseMove(0.25f, -0.5f);
+            tv.mouseClick();
+            tv.mouseWheel(2);
+            tv.launchAssistant();
             long deadline = System.currentTimeMillis() + 5000;
-            while (!injected.contains("XaGk=") && System.currentTimeMillis() < deadline) {
+            while ((!injected.contains("PaGk=") || !injected.contains("K219D"))
+                    && System.currentTimeMillis() < deadline) {
                 Thread.sleep(20);
             }
             assertTrue("key down line: " + injected, injected.contains("K22D"));
             assertTrue("key up line: " + injected, injected.contains("K22U"));
-            assertTrue("text line: " + injected, injected.contains("XaGk="));
+            assertTrue("text line: " + injected, injected.contains("PaGk="));
+            assertTrue("mouse move line: " + injected, injected.contains("M0.25,-0.5"));
+            assertTrue("mouse click line: " + injected, injected.contains("B"));
+            assertTrue("mouse wheel line: " + injected, injected.contains("W2"));
+            assertTrue("assist lines: " + injected,
+                    injected.contains("K219D") && injected.contains("K219U"));
             assertFalse("no input shell spawn on injector path: " + shellCommands,
                     shellCommands.contains("input keyevent 22"));
             assertTrue("dex delivered via printf|base64 shell command",

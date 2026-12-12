@@ -35,6 +35,7 @@
     <string name="voice_search">Голосовий пошук: утримуйте і говоріть</string>
     <string name="mic_denied">Без доступу до мікрофона голосовий пошук не працює</string>
     <string name="mic_unavailable">Мікрофон недоступний</string>
+    <string name="voice_speak_prompt">Скажіть запит</string>
     <string name="ime_active">Введення на ТБ: %1$s</string>
     <string name="desc_play_pause">Відтворення/пауза</string>
     <string name="desc_up">Вгору</string>

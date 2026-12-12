@@ -210,6 +210,15 @@ public abstract class RemoteTV implements AutoCloseable {
     }
 
     /**
+     * Голосовой поиск с распознаванием на телефоне: протокол умеет доставить
+     * распознанный текст на ТВ (и открыть ассистента). UI показывает кнопку
+     * микрофона и у таких протоколов, хотя PCM-голоса ({@link #supportsVoice}) у них нет.
+     */
+    public boolean supportsVoiceSearch() {
+        return false;
+    }
+
+    /**
      * Умеет ли протокол трекпад/указатель (motion). UI скрывает вкладку трекпада, если нет.
      */
     public boolean supportsTouchpad() {
@@ -573,6 +582,21 @@ public abstract class RemoteTV implements AutoCloseable {
     /** Закончить голосовой поиск: пользователь передумал или микрофон недоступен. */
     public final void stopVoiceSearch() {
         onThread(this::stopVoice);
+    }
+
+    /** Открыть ассистента (голосовой поиск) на ТВ — KEYCODE_ASSIST обычным клавишным путём. */
+    public final void launchAssistant() {
+        onThread(() -> {
+            if (state == State.CONNECTED) {
+                sendAssistant();
+            }
+        });
+    }
+
+    /** Ассистент на ТВ; протоколы могут переопределить открытие под себя. */
+    protected void sendAssistant() {
+        sendKey(ACTION_DOWN, RemoteKey.ASSIST.androidCode);
+        sendKey(ACTION_UP, RemoteKey.ASSIST.androidCode);
     }
 
     /** Порция звука в формате {@link #voiceFormat()} — уходит ТВ, пока микрофон открыт. */

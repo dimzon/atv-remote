@@ -7,6 +7,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.ProgressDialog;
+import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -16,6 +17,7 @@ import android.content.ServiceConnection;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.speech.RecognizerIntent;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.text.Editable;
@@ -32,11 +34,14 @@ import android.widget.TextView;
 import android.widget.Toast;
 import io.github.dimzon.atvremote.core.ImeInfo;
 import java.io.File;
+import java.util.ArrayList;
+import java.util.Locale;
 import io.github.dimzon.atvremote.core.RemoteKey;
 import io.github.dimzon.atvremote.core.RemoteTV;
 
 public final class RemoteActivity extends Activity {
     private static final int REQUEST_MIC = 1;
+    private static final int REQUEST_VOICE_RECOGNIZE = 2;
 
     private ConnectionService service;
     private Device current;
@@ -97,7 +102,8 @@ public final class RemoteActivity extends Activity {
             RemoteTV tv = tv();
             if (tv != null) {
                 // У Cetus/Ugoos/Zank нет голосового канала.
-                voiceButton.setVisibility(tv.supportsVoice() ? View.VISIBLE : View.GONE);
+                voiceButton.setVisibility(tv.supportsVoice() || tv.supportsVoiceSearch()
+                        ? View.VISIBLE : View.GONE);
                 // Трекпад виден всем: где ТВ разбирает жесты сам (supportsTouchpad) — шлём
                 // сырые motion, иначе (v2) — трекпад локальный: жест → клавиша.
                 wireTrackpad(tv);
@@ -669,6 +675,10 @@ public final class RemoteActivity extends Activity {
         if (tv == null) {
             return;
         }
+        if (!tv.supportsVoice() && tv.supportsVoiceSearch()) {
+            startPhoneVoiceSearch();
+            return;
+        }
         if (tv.isVoiceActive()) {
             tv.stopVoiceSearch();
         } else if (tv.state() == RemoteTV.State.CONNECTED) {
@@ -687,12 +697,70 @@ public final class RemoteActivity extends Activity {
         if (tv == null || tv.state() != RemoteTV.State.CONNECTED || tv.isVoiceActive()) {
             return;
         }
+        if (!tv.supportsVoice() && tv.supportsVoiceSearch()) {
+            startPhoneVoiceSearch();
+            return;
+        }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             tv.startVoiceSearch();
         } else {
             voicePermissionFromHold = true;
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQUEST_MIC);
         }
+    }
+
+    /**
+     * Голосовой поиск без PCM-канала (ADB): распознаёт системный распознаватель
+     * на телефоне (UI Google), распознанный текст уходит на ТВ запросом ассистенту.
+     */
+    private void startPhoneVoiceSearch() {
+        RemoteTV tv = tv();
+        if (tv == null || tv.state() != RemoteTV.State.CONNECTED) {
+            return;
+        }
+        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toString());
+        intent.putExtra(RecognizerIntent.EXTRA_PROMPT, getString(R.string.voice_speak_prompt));
+        try {
+            startActivityForResult(intent, REQUEST_VOICE_RECOGNIZE);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, R.string.mic_unavailable, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_VOICE_RECOGNIZE || resultCode != RESULT_OK || data == null) {
+            return;
+        }
+        ArrayList<String> results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+        if (results == null || results.isEmpty()) {
+            return;
+        }
+        String text = results.get(0);
+        if (text != null && !text.trim().isEmpty()) {
+            deliverVoiceQuery(text.trim());
+        }
+    }
+
+    /** Распознанный запрос: открываем ассистента на ТВ и кладём текст в его поле. */
+    private void deliverVoiceQuery(String text) {
+        RemoteTV tv = tv();
+        if (tv == null || tv.state() != RemoteTV.State.CONNECTED) {
+            return;
+        }
+        tv.launchAssistant();
+        // Полю ассистента нужно время появиться, иначе текст уйдёт в предыдущее окно.
+        voiceButton.postDelayed(() -> {
+            RemoteTV current = tv();
+            if (current != null && current.state() == RemoteTV.State.CONNECTED) {
+                current.commitText(text, 1);
+                current.performEditorAction(6);
+            }
+        }, 700);
     }
 
     /** Палец отпущен/жест отменён: закрываем микрофон и отдаём фразу на распознавание. */

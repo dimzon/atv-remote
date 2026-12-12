@@ -35,6 +35,7 @@
     <string name="voice_search">Voice search: hold and speak</string>
     <string name="mic_denied">Voice search needs microphone permission</string>
     <string name="mic_unavailable">Microphone unavailable</string>
+    <string name="voice_speak_prompt">Say your request</string>
     <string name="ime_active">Typing on TV: %1$s</string>
     <string name="desc_play_pause">Play/pause</string>
     <string name="desc_up">Up</string>

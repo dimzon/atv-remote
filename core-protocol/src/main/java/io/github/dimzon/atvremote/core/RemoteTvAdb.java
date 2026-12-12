@@ -6,9 +6,11 @@ package io.github.dimzon.atvremote.core;
 /**
  * Шестой протокол: управление боксом по сетевому ADB (TCP 5555).
  *
- * <p>Клавиши — {@code input keyevent N} (полное нажатие на ТВ, поэтому на ACTION_UP ничего
- * не шлём); текст — {@code input text}; D-pad-шаги с нашего трекпада приходят как обычные
- * клавиши. Первое подключение: на экране ТВ всплывает «Разрешить отладку?» — подтвердить
+ * <p>Без инжектора: клавиши — {@code input keyevent N} (полное нажатие на ТВ, поэтому
+ * на ACTION_UP ничего не шлём), текст — {@code input text}. С инжектором (app_process на боксе)
+ * клавиши/текст/мышь уходят строками его loopback-сокету за миллисекунды (см. startInjector).
+ * D-pad-шаги с нашего трекпада приходят как обычные клавиши. Первое подключение: на экране ТВ
+ * всплывает «Разрешить отладку?» — подтвердить
  * физическим пультом один раз, дальше ключ запоминается самим ТВ. Сопряжения в смысле
  * v1 (код с экрана) здесь нет — это и есть авторизация.
  */
@@ -111,7 +113,7 @@ public final class RemoteTvAdb extends RemoteTV {
 
     /**
      * Инжектор ввода на боксе (app_process, dex из приложения): ставится один раз,
-     * дальше клавиши и текст уходят строками в его stdin — событие за миллисекунды
+     * дальше клавиши, текст и мышь уходят строками его loopback-сокету — событие за миллисекунды
      * вместо ~800 мс спавна `input` на слабом боксе. Любой сбой — тихий фолбэк
      * на shell_once в этой же сессии подключения (инжектор просто не взлетит).
      */
@@ -312,7 +314,8 @@ public final class RemoteTvAdb extends RemoteTV {
             return;
         }
         if (injector != null) {
-            injectLine("X" + base64(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            // P — буфер обмена + Ctrl+V в инжекторе: getEvents кириллицу не маппит (проверено на .24).
+            injectLine("P" + base64(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
             return;
         }
         // input text: %s — пробел; кавычки экранируем под shell.
@@ -366,6 +369,27 @@ public final class RemoteTvAdb extends RemoteTV {
     }
 
     @Override
+    protected void sendMouseMove(float dx, float dy) {
+        if (injector != null) {
+            injectLine("M" + dx + "," + dy);
+        }
+    }
+
+    @Override
+    protected void sendMouseClick() {
+        if (injector != null) {
+            injectLine("B");
+        }
+    }
+
+    @Override
+    protected void sendMouseWheel(int steps) {
+        if (injector != null && steps != 0) {
+            injectLine("W" + steps);
+        }
+    }
+
+    @Override
     protected void requestVoice() {
     }
 
@@ -389,6 +413,16 @@ public final class RemoteTvAdb extends RemoteTV {
     @Override
     public boolean supportsTouchpad() {
         return false; // жестов нет — UI гонит тапы/свайпы как клавиши
+    }
+
+    @Override
+    public boolean supportsMouse() {
+        return injector != null; // курсор умеет только инжектор (MotionEvent SOURCE_MOUSE)
+    }
+
+    @Override
+    public boolean supportsVoiceSearch() {
+        return injector != null; // распознаёт телефон, текст доставляет инжектор (буфер+Ctrl+V)
     }
 
     private void shell(final String command) {

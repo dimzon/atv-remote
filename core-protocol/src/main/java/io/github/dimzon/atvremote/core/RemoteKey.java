@@ -15,6 +15,7 @@ public enum RemoteKey {
     POWER(26),
     MENU(82),
     SEARCH(84),
+    ASSIST(219),
     DPAD_UP(19),
     DPAD_DOWN(20),
     DPAD_LEFT(21),

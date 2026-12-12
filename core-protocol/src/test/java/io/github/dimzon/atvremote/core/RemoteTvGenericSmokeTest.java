@@ -235,6 +235,11 @@ public class RemoteTvGenericSmokeTest {
         tv.mouseWheel(-2);
         expected.add("mouse-wheel -2");
 
+        // Ассистент: базовая реализация — пара ASSIST обычным клавишным путём.
+        tv.launchAssistant();
+        expected.add("key " + RemoteTV.ACTION_DOWN + " " + RemoteKey.ASSIST.androidCode);
+        expected.add("key " + RemoteTV.ACTION_UP + " " + RemoteKey.ASSIST.androidCode);
+
         awaitCount(tv, expected.size());
         assertEquals(label + ": full dispatch sequence",
                 expected, tv.snapshot().subList(0, expected.size()));
@@ -511,8 +516,12 @@ public class RemoteTvGenericSmokeTest {
         try {
             assertFalse(tv.supportsVoice());
             assertFalse(tv.supportsTouchpad());
+            assertFalse("mouse only with injector", tv.supportsMouse());
+            assertFalse("voice search only with injector", tv.supportsVoiceSearch());
             tv.connect();
             assertTrue("CONNECTED", connected.await(10, TimeUnit.SECONDS));
+            assertTrue("injector up: mouse supported", tv.supportsMouse());
+            assertTrue("injector up: voice search supported", tv.supportsVoiceSearch());
 
             // press+release по enum: у ADB исполняется только DOWN (input = полное нажатие).
             for (RemoteKey key : RemoteKey.values()) {
@@ -525,13 +534,16 @@ public class RemoteTvGenericSmokeTest {
             tv.performEditorAction(6);
             tv.motion(RemoteTV.ACTION_DOWN, new int[] {1},
                     new Touch(1, new float[] {1}, new float[] {1}));
-            tv.mouseMove(0.5f, 0.5f); // у ADB мыши нет — no-op
+            tv.mouseMove(0.5f, 0.5f);
+            tv.mouseClick();
+            tv.mouseWheel(-2);
+            tv.launchAssistant();
             tv.startVoiceSearch();
             assertFalse(tv.isVoiceActive());
 
             int keyCount = RemoteKey.values().length;
             // Клавиши, текст, delete и editor ушли инжектору строками; shell_once — только служебные test-s.
-            int expectedInjected = 2 * keyCount + 1 + 3 + 1; // + текст, + delete×3, + editor
+            int expectedInjected = 2 * keyCount + 1 + 3 + 1 + 3 + 2; // +текст,+delete×3,+editor,+мышь×3,+ассистент
             awaitTrue("adb injected lines", () -> injected.size() >= expectedInjected);
             synchronized (injected) {
                 for (int i = 0; i < keyCount; i++) {
@@ -540,18 +552,23 @@ public class RemoteTvGenericSmokeTest {
                     assertEquals("K" + code + "U", injected.get(2 * i + 1));
                 }
                 assertTrue("text line: " + injected.get(2 * keyCount),
-                        injected.get(2 * keyCount).startsWith("XaGk"));
+                        injected.get(2 * keyCount).startsWith("PaGk"));
                 assertEquals("K67T", injected.get(2 * keyCount + 1));
                 assertEquals("K67T", injected.get(2 * keyCount + 2));
                 assertEquals("K67T", injected.get(2 * keyCount + 3));
                 assertEquals("K66T", injected.get(2 * keyCount + 4));
+                assertEquals("M0.5,0.5", injected.get(2 * keyCount + 5));
+                assertEquals("B", injected.get(2 * keyCount + 6));
+                assertEquals("W-2", injected.get(2 * keyCount + 7));
+                assertEquals("K219D", injected.get(2 * keyCount + 8));
+                assertEquals("K219U", injected.get(2 * keyCount + 9));
             }
             synchronized (commands) {
                 assertFalse("no input spawns on injector path: " + commands,
                         commands.stream().anyMatch(c -> c.startsWith("input keyevent")));
             }
             Thread.sleep(400);
-            assertEquals("adb motion/mouse/voice/composing added no commands",
+            assertEquals("adb motion/voice/composing added no commands",
                     expectedInjected, injected.size());
 
             // Удержание: репит цепочкой, release останавливает без хвоста.

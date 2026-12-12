@@ -35,6 +35,7 @@
     <string name="voice_search">Галасавы пошук: утрымлівайце і гаварыце</string>
     <string name="mic_denied">Без доступу да мікрафона галасавы пошук не працуе</string>
     <string name="mic_unavailable">Мікрафон недаступны</string>
+    <string name="voice_speak_prompt">Скажыце запыт</string>
     <string name="ime_active">Увод на ТБ: %1$s</string>
     <string name="desc_play_pause">Прайграванне/паўза</string>
     <string name="desc_up">Уверх</string>
