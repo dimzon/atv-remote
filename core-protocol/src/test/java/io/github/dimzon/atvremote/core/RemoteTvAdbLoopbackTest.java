@@ -126,9 +126,9 @@ public class RemoteTvAdbLoopbackTest {
             tv.mouseClick();
             tv.mouseWheel(2);
             tv.launchAssistant();
+            // K219U идёт последним: дождавшись его, знаем, что пришли все строки выше.
             long deadline = System.currentTimeMillis() + 5000;
-            while ((!injected.contains("PaGk=") || !injected.contains("K219D"))
-                    && System.currentTimeMillis() < deadline) {
+            while (!injected.contains("K219U") && System.currentTimeMillis() < deadline) {
                 Thread.sleep(20);
             }
             assertTrue("key down line: " + injected, injected.contains("K22D"));
