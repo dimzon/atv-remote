@@ -61,6 +61,13 @@ Google TV Remote SDK (`VoiceInput.java`): он работает по своем�
 3. `packet(2081, keyCode, 1|2, null)` — клавиша; `0` — полное нажатие.
 4. `packet(2113, floatBits(dx), floatBits(dy), null)` — свайп; `packet(2114, 0, 0, null)` — тап.
 
+На живом сервере `.24` свайп/тап (2113/2114) активный бэкенд роняет: в декомпиле
+wkhelper обработчики этих команд пусты при `g()==false` — трекпад на ТВ не работает
+(фокус свайпом не двигается). Наш клиент поэтому трекпад CetusPlay эмулирует клавишами
+на телефоне (`supportsTouchpad=false` в `RemoteTvCetus`), а мышь (2088) работает:
+сервер рисует собственный оверлей-курсор (`CursorView`, окно типа 2006, позиция
+копится долями экрана, автоскрытие 3 с), клик — 2114 по позиции курсора.
+
 Код в `core-protocol`: `CetusClient` (чистый Java), `RemoteTvCetus` (обёртка над `RemoteTV`),
 золотые байты и обмен с поддельным UDP-сервером — `CetusClientTest`, `CetusEndToEndTest`;
 живой прогон — `:core-protocol:cetusLive`.
