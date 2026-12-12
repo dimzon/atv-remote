@@ -24,7 +24,9 @@ public final class RemoteTvAdb extends RemoteTV {
     private final ProtocolLog log;
     private AdbClient client;
     /** Живой инжектор на боксе; null — работаем через shell_once (`input ...`). */
-    private AdbClient.ShellSession injector;
+    private volatile AdbClient.ShellSession injector;
+    /** Shell-сессия, удерживающая процесс инжектора (фон через & при CLSE сразу умирает). */
+    private volatile AdbClient.ShellSession injectorShell;
     /** Кэш dex инжектора из classpath-ресурса; пустой массив = ресурса нет (фолбэк). */
     private byte[] injectorDex;
 
@@ -96,20 +98,11 @@ public final class RemoteTvAdb extends RemoteTV {
     @Override
     protected void closeLink() {
         stopKeepAlive();
-        AdbClient.ShellSession inj;
+        closeInjectorSessions();
         AdbClient old;
         synchronized (this) {
-            inj = injector;
-            injector = null;
             old = client;
             client = null;
-        }
-        if (inj != null) {
-            try {
-                inj.writeLine("Q");
-            } catch (Exception ignored) {
-            }
-            inj.close();
         }
         if (old != null) {
             old.close();
@@ -134,8 +127,9 @@ public final class RemoteTvAdb extends RemoteTV {
             }
             // Инжектор слушает loopback-сокет и пишет порт в inj.port; stdin его не используем:
             // PTY shell-службы на ряде прошивок молча теряет ввод (проверено на Ugoos X3).
-            connection.shell("CLASSPATH=" + INJECTOR_PATH + " app_process / " + INJECTOR_CLASS
-                    + " >/dev/null 2>&1 &");
+            // Процесс держит открытая shell-сессия: фон через & умирает при CLSE shell_once.
+            injectorShell = connection.openShell(
+                    "shell:CLASSPATH=" + INJECTOR_PATH + " app_process / " + INJECTOR_CLASS);
             String portText = "";
             for (int i = 0; i < 10 && portText.trim().isEmpty(); i++) {
                 portText = connection.shell("cat /data/local/tmp/inj.port 2>/dev/null");
@@ -148,6 +142,7 @@ public final class RemoteTvAdb extends RemoteTV {
             if (!session.awaitAck(0, 2000)) {
                 log.log("ADB injector: no greeting from injector socket");
                 session.close();
+                closeInjectorSessions();
                 return false;
             }
             injector = session;
@@ -156,8 +151,25 @@ public final class RemoteTvAdb extends RemoteTV {
             return true;
         } catch (Exception e) {
             log.log("ADB injector unavailable (" + e.getMessage() + "), falling back to shell");
-            injector = null;
+            closeInjectorSessions();
             return false;
+        }
+    }
+
+    private void closeInjectorSessions() {
+        AdbClient.ShellSession inj = injector;
+        injector = null;
+        if (inj != null) {
+            try {
+                inj.writeLine("Q");
+            } catch (Exception ignored) {
+            }
+            inj.close();
+        }
+        AdbClient.ShellSession holder = injectorShell;
+        injectorShell = null;
+        if (holder != null) {
+            holder.close();
         }
     }
 
@@ -212,8 +224,7 @@ public final class RemoteTvAdb extends RemoteTV {
         } catch (Exception e) {
             log.log("ADB injector died (" + e.getMessage() + "), restarting");
         }
-        injector = null;
-        stopKeepAlive();
+        closeInjectorSessions();
         AdbClient conn = client;
         if (conn != null) {
             startInjector(conn);
@@ -231,8 +242,7 @@ public final class RemoteTvAdb extends RemoteTV {
             return true;
         } catch (Exception e2) {
             log.log("ADB injector write failed after restart (" + e2.getMessage() + ")");
-            injector = null;
-            stopKeepAlive();
+            closeInjectorSessions();
             linkLost("ADB injector died");
             return false;
         }
