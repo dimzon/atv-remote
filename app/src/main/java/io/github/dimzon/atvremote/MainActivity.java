@@ -33,7 +33,10 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import io.github.dimzon.atvremote.core.CetusClient;
+import io.github.dimzon.atvremote.core.DroidMoteClient;
 import io.github.dimzon.atvremote.core.IdentityStore;
+import io.github.dimzon.atvremote.core.RemoteTvAdb;
+import io.github.dimzon.atvremote.core.RemoteTvUgoos;
 import io.github.dimzon.atvremote.core.ZankClient;
 import io.github.dimzon.atvremote.core.ProtocolLog;
 import java.net.InetAddress;
@@ -340,22 +343,71 @@ public final class MainActivity extends ListActivity {
         setFill(fill, bar, 0);
         status.setText(R.string.scanning);
         workers.execute(() -> {
-            for (int last = 1; last <= 254 && !scanCancelled; last++) {
-                String host = base + "." + last;
-                if (!isActiveEndpoint(host, 6466) && isAlive(host, 6466)) {
-                    scanQueue.enqueue(host, 6466, host, "scan");
-                } else if (!isActiveEndpoint(host, CetusClient.PORT) && isCetusAlive(host)) {
-                    // CetusPlay живёт только в UDP: TCP-порт 6466 у такого бокса закрыт.
-                    scanQueue.enqueue(host, CetusClient.PORT, host, "scan");
-                } else if (!isActiveEndpoint(host, ZankClient.PORT) && isZankAlive(host)) {
-                    scanQueue.enqueue(host, ZankClient.PORT, host, "scan");
-                }
-                final int done = last;
-                ui.post(() -> {
-                    setFill(fill, bar, done);
-                    status.setText(getString(R.string.scan_progress, done, 254,
-                            repository.forNetwork(networkHash).size()));
+            // Префильтр — параллельно по хостам (пул на 32 потока): последовательно 254 хоста
+            // с таймаутами на мёртвых адресах тянулись минутами, а очередь проб отставала
+            // от полосы так, что найденное выглядело отсутствующим.
+            java.util.concurrent.atomic.AtomicInteger finished =
+                    new java.util.concurrent.atomic.AtomicInteger();
+            java.util.concurrent.CountDownLatch probed = new java.util.concurrent.CountDownLatch(254);
+            for (int last = 1; last <= 254; last++) {
+                final int hostLast = last;
+                workers.execute(() -> {
+                    String host = base + "." + hostLast;
+                    if (!scanCancelled) {
+                        // TCP-порты проверяем независимо: бокс держит сразу несколько протоколов
+                        // (6466 у него открыт — не значит, что нет adbd на 5555 или Kryonet на 54555).
+                        boolean anyTcp = false;
+                        if (!isActiveEndpoint(host, 6466) && isAlive(host, 6466)) {
+                            scanQueue.enqueue(host, 6466, host, "scan");
+                            anyTcp = true;
+                        }
+                        if (!isActiveEndpoint(host, RemoteTvAdb.DEFAULT_PORT)
+                                && isAlive(host, RemoteTvAdb.DEFAULT_PORT)) {
+                            scanQueue.enqueue(host, RemoteTvAdb.DEFAULT_PORT, host, "scan");
+                            anyTcp = true;
+                        }
+                        if (!isActiveEndpoint(host, DroidMoteClient.PORT)
+                                && isAlive(host, DroidMoteClient.PORT)) {
+                            scanQueue.enqueue(host, DroidMoteClient.PORT, host, "scan");
+                            anyTcp = true;
+                        }
+                        if (!isActiveEndpoint(host, RemoteTvUgoos.TCP_PORT)
+                                && isAlive(host, RemoteTvUgoos.TCP_PORT)) {
+                            scanQueue.enqueue(host, RemoteTvUgoos.TCP_PORT, host, "scan");
+                            anyTcp = true;
+                        }
+                        if (!anyTcp && !isActiveEndpoint(host, CetusClient.PORT) && isCetusAlive(host)) {
+                            // CetusPlay живёт только в UDP: TCP-порты у такого бокса закрыты.
+                            scanQueue.enqueue(host, CetusClient.PORT, host, "scan");
+                        } else if (!anyTcp && !isActiveEndpoint(host, ZankClient.PORT)
+                                && isZankAlive(host)) {
+                            scanQueue.enqueue(host, ZankClient.PORT, host, "scan");
+                        }
+                    }
+                    int done = finished.incrementAndGet();
+                    probed.countDown();
+                    ui.post(() -> {
+                        setFill(fill, bar, done);
+                        status.setText(getString(R.string.scan_progress, done, 254,
+                                repository.forNetwork(networkHash).size()));
+                    });
                 });
+            }
+            try {
+                probed.await();
+            } catch (InterruptedException ignored) {
+            }
+            // Цикл по IP завершён, но очередь ещё разбирает кандидатов: «готово» показываем
+            // только когда она осушится (или по отмене/таймауту), иначе результат запаздывает.
+            long deadline = System.currentTimeMillis() + 180_000;
+            while (!scanCancelled && !scanQueue.isIdle() && System.currentTimeMillis() < deadline) {
+                try {
+                    Thread.sleep(250);
+                } catch (InterruptedException e) {
+                    break;
+                }
+                ui.post(() -> status.setText(getString(R.string.scan_progress, 254, 254,
+                        repository.forNetwork(networkHash).size())));
             }
             ui.post(() -> {
                 scanning = false;

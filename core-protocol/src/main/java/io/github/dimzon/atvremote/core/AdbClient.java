@@ -85,6 +85,37 @@ public final class AdbClient implements Closeable {
         }
     }
 
+    /**
+     * Лёгкая CNXN-проба для сканера подсети: настоящий adbd отвечает на наш CNXN пакетом
+     * AUTH (токен, когда ключ ещё не разрешён) или CNXN с баннером (авторизация не требуется).
+     * Ничего не подписываем — состояние ТВ не меняется, только удостоверяемся, что на адресе adbd.
+     */
+    public static boolean probe(String host, int port, int timeoutMs, ProtocolLog log) {
+        Socket socket = new Socket();
+        try {
+            socket.connect(new InetSocketAddress(host, port), timeoutMs);
+            socket.setSoTimeout(timeoutMs);
+            AdbClient client = new AdbClient(socket, log);
+            try {
+                client.send(A_CNXN, VERSION, MAX_DATA, "host::\0".getBytes(StandardCharsets.UTF_8));
+                Packet packet = client.read();
+                boolean adb = packet.command == A_AUTH || packet.command == A_CNXN;
+                if (log != null) {
+                    log.log("adb probe " + host + ":" + port + " -> "
+                            + (adb ? "adbd" : "packet 0x" + Integer.toHexString(packet.command)));
+                }
+                return adb;
+            } finally {
+                client.close();
+            }
+        } catch (Exception e) {
+            if (log != null) {
+                log.log("adb probe " + host + ":" + port + " failed: " + e.getMessage());
+            }
+            return false;
+        }
+    }
+
     private void handshake(KeyPair keyPair) throws IOException {
         log.log("ADB: CNXN");
         send(A_CNXN, VERSION, MAX_DATA, "host::\0".getBytes(StandardCharsets.UTF_8));

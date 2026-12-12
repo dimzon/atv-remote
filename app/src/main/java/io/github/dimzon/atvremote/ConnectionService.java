@@ -110,7 +110,13 @@ public final class ConnectionService extends Service {
     private IdentityStore identity;
     /** Меняется на главном потоке, а читается и потоком записи. */
     private volatile RemoteTV remote;
+    /** Активное устройство («текущее», галочка в списке). Становится активным только после
+     *  успешного CONNECTED — сначала сопряжение, потом подключение, потом активация. */
     private Device current;
+    /** Кандидат: подключаемся/сопрягаемся с ним, но активным он станет лишь по CONNECTED. */
+    private Device candidate;
+    /** Активное устройство на время попытки кандидата: вернуть при отмене/провале. */
+    private Device previous;
     private boolean active;
     private RemoteTV.State state = RemoteTV.State.DISCONNECTED;
     private String stateText;
@@ -208,19 +214,26 @@ public final class ConnectionService extends Service {
         }
     }
 
-    /** Подключиться к ТВ (и переподключаться при обрывах, пока не выбран другой). */
+    /**
+     * Подключиться к устройству (и переподключаться при обрывах). Устройство НЕ становится
+     * активным сразу: оно кандидат (при необходимости сначала сопрягаемся), активным его
+     * сделает CONNECTED; прежнее активное на это время сохраняется в {@link #previous}.
+     */
     public void connect(Device device) {
-        current = device;
-        handler.post(this::openRemote);
+        if (device == null) {
+            return;
+        }
+        previous = current;
+        candidate = device;
+        handler.post(() -> openRemote(device));
     }
 
-    private void openRemote() {
+    private void openRemote(Device device) {
         RemoteTV old = remote;
         remote = null;
         if (old != null) {
             old.close();
         }
-        Device device = current;
         if (device == null || identity == null) {
             publish(RemoteTV.State.DISCONNECTED, "", 0);
             return;
@@ -243,9 +256,14 @@ public final class ConnectionService extends Service {
                     public void onState(RemoteTV.State state, String detail) {
                         final int seconds = me[0].reconnectInSeconds();
                         ui(() -> {
+                            if (state == RemoteTV.State.CONNECTED) {
+                                promoteCandidate(); // сопряжение+подключение удались — кандидат активен
+                            }
                             publish(state, detail, seconds);
                             if (state == RemoteTV.State.CONNECTED) {
                                 rememberDevice();
+                            } else if (state == RemoteTV.State.FAILED) {
+                                abandonCandidate(); // терминальный отказ: вернуть прежнее активное
                             }
                         });
                     }
@@ -339,8 +357,55 @@ public final class ConnectionService extends Service {
         return device == null ? null : device.uiKey();
     }
 
+    /** Ключ устройства, с которым сервис сейчас работает (кандидат или активное): экран пульта
+     *  по нему решает, не перезапускать ли уже идущее подключение/сопряжение. */
+    public String targetUiKey() {
+        Device device = candidate != null ? candidate : current;
+        return device == null ? null : device.uiKey();
+    }
+
+    /** Кандидат успешно сопряжён и подключён: становится активным, прежнее активное забыто. */
+    private void promoteCandidate() {
+        if (candidate != null) {
+            current = candidate;
+            candidate = null;
+            previous = null;
+        }
+    }
+
+    /** Попытка с кандидатом отменена/провалена: кандидат снят, прежнее активное возвращаем
+     *  (переподключением); если активного не было — просто закрываем связь. Идемпотентно. */
+    private void abandonCandidate() {
+        if (candidate == null) {
+            return;
+        }
+        candidate = null;
+        current = previous;
+        previous = null;
+        handler.post(this::restoreRemote);
+    }
+
+    private void restoreRemote() {
+        if (candidate != null) {
+            return; // уже стартовала новая попытка — восстановление не нужно
+        }
+        Device device = current;
+        if (device != null && identity != null) {
+            openRemote(device);
+            return;
+        }
+        RemoteTV old = remote;
+        remote = null;
+        if (old != null) {
+            old.close();
+        }
+        publish(RemoteTV.State.DISCONNECTED, "", 0);
+    }
+
     public void disconnect() {
         current = null;
+        candidate = null;
+        previous = null;
         handler.post(() -> {
             RemoteTV old = remote;
             remote = null;
@@ -402,12 +467,17 @@ public final class ConnectionService extends Service {
                 || tv.state() == RemoteTV.State.PAIRING_REQUIRED);
     }
 
-    /** Отмена сопряжения: прерываем сессию и закрываем связь с ТВ. */
+    /** Отмена сопряжения кандидата: прерываем сессию и возвращаем прежнее активное устройство
+     *  (кандидат активным так и не стал — сначала сопряжение, потом подключение, потом активное). */
     public void cancelPairing() {
+        if (candidate == null) {
+            return;
+        }
         RemoteTV tv = remote;
         if (tv != null) {
             tv.disconnect();
         }
+        abandonCandidate();
     }
 
     public void register(Callback callback) {

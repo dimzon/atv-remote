@@ -52,6 +52,8 @@ final class ScanQueue {
     private final LinkedHashMap<String, Candidate> pending = new LinkedHashMap<>();
     private final Map<String, Long> recent = new HashMap<>();
     private boolean active;
+    /** Идёт проверка кандидата (очередь ещё не осушилась). */
+    private boolean probing;
 
     ScanQueue(Sink sink) {
         this.sink = sink;
@@ -71,6 +73,14 @@ final class ScanQueue {
                 pending.clear();
             }
             lock.notifyAll();
+        }
+    }
+
+    /** Очередь пуста и проверка не идёт: скан подсети ждёт этого, прежде чем сказать «готово» —
+     *  иначе полоса завершается, а кандидаты ещё разбираются, и найденное выглядит отсутствующим. */
+    boolean isIdle() {
+        synchronized (lock) {
+            return pending.isEmpty() && !probing;
         }
     }
 
@@ -115,8 +125,16 @@ final class ScanQueue {
                     continue; // пока стоял в очереди — стали активным эндпойнтом
                 }
                 recent.put(entry.getKey(), System.currentTimeMillis());
+                probing = true;
             }
-            sink.scan(candidate);
+            try {
+                sink.scan(candidate);
+            } finally {
+                synchronized (lock) {
+                    probing = false;
+                    lock.notifyAll();
+                }
+            }
         }
     }
 }

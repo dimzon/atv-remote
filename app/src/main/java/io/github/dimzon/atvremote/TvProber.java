@@ -3,6 +3,7 @@
  */
 package io.github.dimzon.atvremote;
 
+import io.github.dimzon.atvremote.core.AdbClient;
 import io.github.dimzon.atvremote.core.CetusClient;
 import io.github.dimzon.atvremote.core.IdentityStore;
 import io.github.dimzon.atvremote.core.ZankClient;
@@ -52,8 +53,16 @@ public final class TvProber {
         if (host == null) {
             return results;
         }
-        // ADB (шестой протокол) — пробуем только когда порт задан явно (5555): на каждом
-        // хосте подсети долбить 5555 дорого, а авто-скан его не ищет.
+        // Специфичный порт протокола (5555 ADB, 2302 DroidMote, 54555 Ugoos, 12305 Cetus,
+        // 1028 Zank) — пробуем только его: полная проба всех протоколов на каждый такой
+        // кандидат душила очередь скана таймаутами по 900 мс, и ADB-строки запаздывали
+        // на минуты. Полный обход — только для «google-портов» (6466 и прочих): там
+        // Cetus/Zank/Ugoos находятся попутно.
+        boolean specific = port == RemoteTvAdb.DEFAULT_PORT || port == DroidMoteClient.PORT
+                || port == RemoteTvUgoos.TCP_PORT || port == CetusClient.PORT
+                || port == ZankClient.PORT;
+        // ADB (шестой протокол) — пробуем, когда порт адреса 5555: ручное добавление с явным
+        // портом или скан подсети (префильтр ставит хост в очередь именно с портом 5555).
         if (port == RemoteTvAdb.DEFAULT_PORT) {
             Result adb = new Result();
             if (tryAdb(host, port, fallbackName, log, adb)) {
@@ -72,38 +81,41 @@ public final class TvProber {
         // CetusPlay (четвёртый протокол) — UDP 12305; discovery тихий: без toast на ТВ
         // и без регистрации клиента. На боксах без сервера просто таймаут.
         Result cetus = new Result();
-        if (tryCetus(host, fallbackName, log, cetus)) {
+        if ((!specific || port == CetusClient.PORT) && tryCetus(host, fallbackName, log, cetus)) {
             cetus.port = CetusClient.PORT;
             results.add(cetus);
         }
         // Zank Remote (пятый протокол) — UDP 1028, тоже без сопряжения.
         Result zank = new Result();
-        if (tryZank(host, fallbackName, log, zank)) {
+        if ((!specific || port == ZankClient.PORT) && tryZank(host, fallbackName, log, zank)) {
             zank.port = ZankClient.PORT;
             results.add(zank);
         }
         // Ugoos (третий протокол) — свой Kryonet-порт; на не-Ugoos боксах connect
         // мгновенно отказывает.
         Result ugoos = new Result();
-        if (tryUgoos(host, identity, fallbackName, log, ugoos)) {
+        if ((!specific || port == RemoteTvUgoos.TCP_PORT)
+                && tryUgoos(host, identity, fallbackName, log, ugoos)) {
             ugoos.port = RemoteTvUgoos.TCP_PORT;
             results.add(ugoos);
         }
-        // Контрольный порт: v2 определяется «читаем первым», иначе пробуем v1-CONFIGURE.
-        Result google = new Result();
-        boolean tv = tryControl(host, port, identity, fallbackName, log, google);
-        if (!tv) {
-            // Контрольный порт не подтвердил ТВ (handshake fail у неспаренного, или не ТВ):
-            // порт сопряжения принимает любые клиентские сертификаты — там различаем протоколы
-            // ответом ТВ на v2 pairing_request (v1 ждёт Polo JSON и молчит).
-            google = new Result();
-            tv = tryPairing(host, port + 1, identity, fallbackName, log, google);
-            google.paired = false;
-        }
-        if (tv) {
-            google.tv = true;
-            google.port = port;
-            results.add(google);
+        if (!specific) {
+            // Контрольный порт: v2 определяется «читаем первым», иначе пробуем v1-CONFIGURE.
+            Result google = new Result();
+            boolean tv = tryControl(host, port, identity, fallbackName, log, google);
+            if (!tv) {
+                // Контрольный порт не подтвердил ТВ (handshake fail у неспаренного, или не ТВ):
+                // порт сопряжения принимает любые клиентские сертификаты — там различаем протоколы
+                // ответом ТВ на v2 pairing_request (v1 ждёт Polo JSON и молчит).
+                google = new Result();
+                tv = tryPairing(host, port + 1, identity, fallbackName, log, google);
+                google.paired = false;
+            }
+            if (tv) {
+                google.tv = true;
+                google.port = port;
+                results.add(google);
+            }
         }
         return results;
     }
@@ -150,65 +162,18 @@ public final class TvProber {
         }
     }
 
-    private static final int A_CNXN = 0x4e584e43;
-    private static final int A_AUTH = 0x48545541;
-
-    /** ADB: CNXN → ждём AUTH/CNXN-пакет — так adbd представляется на сетевом порту. */
+    /** ADB: CNXN-проба ядра ({@link AdbClient#probe}) — AUTH/CNXN-ответ значит adbd. */
     private static boolean tryAdb(String host, int port, String name, ProtocolLog log,
                                   Result result) {
-        java.net.Socket socket = new java.net.Socket();
-        try {
-            socket.connect(new java.net.InetSocketAddress(host, port), 900);
-            socket.setSoTimeout(900);
-            java.io.DataOutputStream out = new java.io.DataOutputStream(socket.getOutputStream());
-            byte[] payload = ("host::" + (char) 0)
-                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            java.util.zip.CRC32 crc = new java.util.zip.CRC32();
-            crc.update(payload);
-            java.nio.ByteBuffer packet = java.nio.ByteBuffer.allocate(24 + payload.length)
-                    .order(java.nio.ByteOrder.LITTLE_ENDIAN);
-            int command = A_CNXN;
-            packet.putInt(command);
-            packet.putInt(0x01000001);
-            packet.putInt(256 * 1024);
-            packet.putInt(payload.length);
-            packet.putInt((int) crc.getValue());
-            packet.putInt(command ^ 0xFFFFFFFF);
-            packet.put(payload);
-            out.write(packet.array());
-            out.flush();
-            byte[] header = new byte[24];
-            new java.io.DataInputStream(socket.getInputStream()).readFully(header);
-            java.nio.ByteBuffer buffer = java.nio.ByteBuffer.wrap(header)
-                    .order(java.nio.ByteOrder.LITTLE_ENDIAN);
-            int received = buffer.getInt();
-            buffer.getInt();
-            buffer.getInt();
-            buffer.getInt();
-            buffer.getInt();
-            int magic = buffer.getInt();
-            if (magic != (received ^ 0xFFFFFFFF)) {
-                return false;
-            }
-            if (received != A_AUTH && received != A_CNXN) {
-                return false;
-            }
-            log.log("probe " + host + ":" + port + " adb detected");
-            result.tv = true;
-            result.protocol = RemoteTV.ADB;
-            result.paired = false;
-            result.fingerprint = "adb:" + host;
-            result.name = name == null || name.isEmpty() ? host : name;
-            return true;
-        } catch (Exception e) {
-            log.log("adb probe " + host + ":" + port + " failed: " + e.getMessage());
+        if (!AdbClient.probe(host, port, 900, log)) {
             return false;
-        } finally {
-            try {
-                socket.close();
-            } catch (Exception ignored) {
-            }
         }
+        result.tv = true;
+        result.protocol = RemoteTV.ADB;
+        result.paired = false;
+        result.fingerprint = "adb:" + host;
+        result.name = name == null || name.isEmpty() ? host : name;
+        return true;
     }
 
     private static boolean tryZank(String host, String name, ProtocolLog log, Result result) {

@@ -197,6 +197,18 @@ final class AddDeviceFlow {
                 return;
             }
         }
+        // «host:port» в поле адреса (порт отдельно не задан): режем числовой суффикс.
+        if (port == 0) {
+            int colon = hostText.indexOf(':');
+            if (colon > 0 && colon == hostText.lastIndexOf(':') && colon < hostText.length() - 1) {
+                try {
+                    port = Integer.parseInt(hostText.substring(colon + 1));
+                    hostText = hostText.substring(0, colon);
+                } catch (NumberFormatException ignored) {
+                    // не порт — IPv6-литерал целиком в поле адреса, оставляем как есть
+                }
+            }
+        }
         final String h = hostText;
         final int p = port;
         final String name = nameField.getText().toString().trim();
@@ -223,6 +235,10 @@ final class AddDeviceFlow {
                     break;
                 }
             }
+        }
+        if (explicitPort != 0 && chosen == null) {
+            failProbe(R.string.tv_not_found); // явный порт не ответил — чужой протокол не подставляем
+            return;
         }
         if (chosen == null) {
             for (TvProber.Result result : results) {
@@ -274,6 +290,7 @@ final class AddDeviceFlow {
         }
         pinField.setVisibility(View.VISIBLE);
         action.setText(R.string.pair);
+        action.setEnabled(true); // connect() кнопку выключил — без этого «Сопрячь» мёртвая
         setStatus(activity.getString(R.string.state_pairing_required));
         pinField.requestFocus();
         pinField.post(() -> {
@@ -301,6 +318,8 @@ final class AddDeviceFlow {
 
     private void failProbe(int message) {
         action.setEnabled(true);
+        action.setText(R.string.connect);
+        pinField.setVisibility(View.GONE);
         setAddressEnabled(true);
         setStatus(activity.getString(message));
     }
@@ -313,7 +332,7 @@ final class AddDeviceFlow {
         session = false;
         pairStarted = false;
         if (service != null) {
-            service.disconnect();
+            service.cancelPairing(); // кандидат отменён — прежнее активное устройство восстановится
             service.unregister(callback);
         }
         action.setEnabled(true);
@@ -338,7 +357,7 @@ final class AddDeviceFlow {
 
     private void cancel() {
         if (connecting && service != null) {
-            service.disconnect();
+            service.cancelPairing(); // кандидат отменён — прежнее активное устройство восстановится
         }
         connecting = false;
         if (service != null) {
