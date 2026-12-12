@@ -101,7 +101,8 @@ public class RemoteTvAdbLoopbackTest {
         final CountDownLatch connected = new CountDownLatch(1);
         RemoteTV tv = RemoteTV.create(RemoteTV.ADB,
                 InetAddress.getLoopbackAddress().getHostAddress(), server.getLocalPort(),
-                "Test phone", identity, message -> { }, new RemoteTV.Listener() {
+                "Test phone", identity, message -> System.out.println("[inj] " + message),
+                new RemoteTV.Listener() {
                     @Override public void onState(RemoteTV.State state, String detail) {
                         if (state == RemoteTV.State.CONNECTED) {
                             connected.countDown();
@@ -182,7 +183,9 @@ public class RemoteTvAdbLoopbackTest {
                                 break;
                             }
                         }
-                    } else if (service.startsWith("shell:CLASSPATH=")) {
+                    } else if (service.startsWith("tcp:")) {
+                        send(out, A_WRTE, deviceLocal, packet.arg0,
+                                "R\n".getBytes(StandardCharsets.UTF_8));
                         // инжектор: строки команд до CLSE/разрыва
                         while (true) {
                             Packet p = read(in);
@@ -207,7 +210,9 @@ public class RemoteTvAdbLoopbackTest {
                             dexWritten[0] = true;
                         }
                         shellCommands.add(command);
-                        byte[] reply = command.startsWith("test -s") && dexWritten[0]
+                        byte[] reply = command.startsWith("cat /data/local/tmp/inj.port")
+                                ? "37123\n".getBytes(StandardCharsets.UTF_8)
+                                : command.startsWith("test -s") && dexWritten[0]
                                 ? "ok\n".getBytes(StandardCharsets.UTF_8) : new byte[0];
                         send(out, A_WRTE, deviceLocal, hostLocal, reply);
                         send(out, A_CLSE, deviceLocal, hostLocal, new byte[0]);

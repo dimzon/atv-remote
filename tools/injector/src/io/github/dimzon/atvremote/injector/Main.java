@@ -9,33 +9,39 @@ import android.view.KeyEvent;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.io.PrintWriter;
 import java.lang.reflect.Method;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 
 /**
  * Минимальный инжектор ввода протокола ADB нашего пульта (по образцу scrcpy-server,
- * только без видео/аудио): живёт процессом app_process на боксе, читает текстовые
- * команды со stdin и инжектит события через InputManager.injectInputEvent (ASYNC) —
- * микросекунды на событие против ~800 мс спавна `input keyevent`.
+ * только без видео/аудио): живёт процессом app_process на боксе, слушает loopback-сокет
+ * (порт пишет в /data/local/tmp/inj.port) и инжектит события через
+ * InputManager.injectInputEvent (ASYNC) — микросекунды на событие против ~800 мс
+ * спавна `input keyevent`. Сокет вместо stdin: PTY shell-службы на ряде прошивок
+ * молча теряет ввод (проверено на Ugoos X3).
  *
- * Команды (строка на команду):
+ * Команды (строка на команду), на каждую — ответ "A"; при коннекте — приветствие "R":
  *   K<code>D / K<code>U / K<code>T — DOWN/UP/тап Android keyCode
- *   X<base64 UTF-8>               — текст посимвольно (KeyCharacterMap.getKeyEvents)
- *   Q                             — выход
- * Ответов в stdout нет (fire-and-forget); ошибки — в stderr.
+ *   X<base64 UTF-8>               — текст посимвольно (KeyCharacterMap.getEvents)
+ *   Q                             — закрыть соединение (процесс продолжает слушать)
  */
 public final class Main {
+    private static final String LOG_PATH = "/data/local/tmp/inj.log";
+    private static final String PORT_PATH = "/data/local/tmp/inj.port";
+
     private static Object inputManager;
     private static Method injectMethod;
 
     private Main() {
     }
 
-    private static final String LOG_PATH = "/data/local/tmp/inj.log";
-
     private static synchronized void log(String text) {
-        try (java.io.PrintWriter out = new java.io.PrintWriter(
+        try (PrintWriter out = new PrintWriter(
                 new java.io.FileWriter(LOG_PATH, true), true)) {
             out.println(SystemClock.uptimeMillis() + " " + text);
         } catch (Exception ignored) {
@@ -44,7 +50,6 @@ public final class Main {
 
     public static void main(String[] args) throws Exception {
         log("START");
-        log("STAGE enter");
         // android.os.ServiceManager — hidden API: достаём getService рефлексией (как scrcpy).
         IBinder binder = (IBinder) Class.forName("android.os.ServiceManager")
                 .getMethod("getService", String.class).invoke(null, "input");
@@ -71,42 +76,57 @@ public final class Main {
 
         KeyCharacterMap kcm = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD);
         log("STAGE kcm ok");
+
+        ServerSocket server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+        int port = server.getLocalPort();
+        java.nio.file.Files.write(java.nio.file.Paths.get(PORT_PATH),
+                Integer.toString(port).getBytes(StandardCharsets.UTF_8));
+        log("PORT " + port);
+        while (true) {
+            try (Socket conn = server.accept()) {
+                log("ACCEPT");
+                serve(conn, kcm);
+            } catch (Exception e) {
+                log("ACCEPT_ERR " + e);
+            }
+        }
+    }
+
+    private static void serve(Socket conn, KeyCharacterMap kcm) throws Exception {
         BufferedReader in = new BufferedReader(
-                new InputStreamReader(System.in, StandardCharsets.UTF_8));
-        log("STAGE loop");
+                new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+        PrintWriter out = new PrintWriter(conn.getOutputStream(), true);
+        out.println("R");
         String line;
         while ((line = in.readLine()) != null) {
             log("LINE '" + line + "'");
-            line = line.trim();
-            if (line.isEmpty()) {
-                continue;
-            }
-            try {
-                if (line.equals("Q")) {
+            String trimmed = line.trim();
+            if (!trimmed.isEmpty()) {
+                if (trimmed.equals("Q")) {
                     break;
                 }
-                if (line.startsWith("K") && line.length() > 2) {
-                    char kind = line.charAt(line.length() - 1);
-                    int code = Integer.parseInt(line.substring(1, line.length() - 1));
-                    if (kind == 'D') {
-                        injectKey(code, KeyEvent.ACTION_DOWN, kcm);
-                    } else if (kind == 'U') {
-                        injectKey(code, KeyEvent.ACTION_UP, kcm);
-                    } else if (kind == 'T') {
-                        injectKey(code, KeyEvent.ACTION_DOWN, kcm);
-                        injectKey(code, KeyEvent.ACTION_UP, kcm);
+                try {
+                    if (trimmed.startsWith("K") && trimmed.length() > 2) {
+                        char kind = trimmed.charAt(trimmed.length() - 1);
+                        int code = Integer.parseInt(trimmed.substring(1, trimmed.length() - 1));
+                        if (kind == 'D') {
+                            injectKey(code, KeyEvent.ACTION_DOWN, kcm);
+                        } else if (kind == 'U') {
+                            injectKey(code, KeyEvent.ACTION_UP, kcm);
+                        } else if (kind == 'T') {
+                            injectKey(code, KeyEvent.ACTION_DOWN, kcm);
+                            injectKey(code, KeyEvent.ACTION_UP, kcm);
+                        }
+                    } else if (trimmed.startsWith("X")) {
+                        String text = new String(Base64.getDecoder().decode(trimmed.substring(1)),
+                                StandardCharsets.UTF_8);
+                        injectText(text, kcm);
                     }
-                } else if (line.startsWith("X")) {
-                    String text = new String(Base64.getDecoder().decode(line.substring(1)),
-                            StandardCharsets.UTF_8);
-                    injectText(text, kcm);
+                } catch (Exception e) {
+                    log("ERR " + trimmed + " -> " + e);
                 }
-            } catch (Exception e) {
-                log("ERR " + line + " -> " + e);
-                System.err.println("injector: " + line + " -> " + e);
+                out.println("A");
             }
-            System.out.println("A");
-            System.out.flush();
         }
         log("EOF exit");
     }

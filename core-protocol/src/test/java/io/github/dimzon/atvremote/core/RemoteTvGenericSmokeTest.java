@@ -448,8 +448,12 @@ public class RemoteTvGenericSmokeTest {
                             .replace("\0", "");
                     int deviceLocal = nextDeviceLocal++;
                     sendPkt(out, A_OKAY, deviceLocal, packet.arg0, new byte[0]);
-                    if (service.equals("shell:") || service.startsWith("shell:CLASSPATH=")) {
+                    if (service.equals("shell:") || service.startsWith("tcp:")) {
                         List<String> sink = service.equals("shell:") ? commands : injected;
+                        if (service.startsWith("tcp:")) {
+                            sendPkt(out, A_WRTE, deviceLocal, packet.arg0,
+                                    "R\n".getBytes(StandardCharsets.UTF_8));
+                        }
                         while (true) {
                             Pkt p = readPkt(in);
                             if (p.command == A_WRTE) {
@@ -476,7 +480,9 @@ public class RemoteTvGenericSmokeTest {
                             dexWritten[0] = true;
                         }
                         commands.add(command);
-                        byte[] reply = command.startsWith("test -s") && dexWritten[0]
+                        byte[] reply = command.startsWith("cat /data/local/tmp/inj.port")
+                                ? "37123\n".getBytes(StandardCharsets.UTF_8)
+                                : command.startsWith("test -s") && dexWritten[0]
                                 ? "ok\n".getBytes(StandardCharsets.UTF_8) : new byte[0];
                         sendPkt(out, A_WRTE, deviceLocal, packet.arg0, reply);
                         sendPkt(out, A_CLSE, deviceLocal, packet.arg0, new byte[0]);

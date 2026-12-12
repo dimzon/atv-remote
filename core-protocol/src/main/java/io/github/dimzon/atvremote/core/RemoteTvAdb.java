@@ -132,22 +132,28 @@ public final class RemoteTvAdb extends RemoteTV {
             if (!check.contains("ok")) {
                 writeInjectorDex(connection, dex);
             }
-            for (int attempt = 0; attempt < 3; attempt++) {
-                AdbClient.ShellSession session = connection.openShell(
-                        "shell:CLASSPATH=" + INJECTOR_PATH + " app_process / " + INJECTOR_CLASS);
-                Thread.sleep(300); // app_process с битым dex умирает сразу — успеваем заметить
-                if (!session.isClosed()) {
-                    injector = session;
-                    startKeepAlive();
-                    log.log("ADB injector started");
-                    return true;
+            // Инжектор слушает loopback-сокет и пишет порт в inj.port; stdin его не используем:
+            // PTY shell-службы на ряде прошивок молча теряет ввод (проверено на Ugoos X3).
+            connection.shell("CLASSPATH=" + INJECTOR_PATH + " app_process / " + INJECTOR_CLASS
+                    + " >/dev/null 2>&1 &");
+            String portText = "";
+            for (int i = 0; i < 10 && portText.trim().isEmpty(); i++) {
+                portText = connection.shell("cat /data/local/tmp/inj.port 2>/dev/null");
+                if (portText.trim().isEmpty()) {
+                    Thread.sleep(300);
                 }
-                log.log("ADB injector: process exited at start (attempt " + (attempt + 1) + ")");
-                session.close();
-                Thread.sleep(350);
             }
-            log.log("ADB injector unavailable after retries, falling back to shell");
-            return false;
+            int port = Integer.parseInt(portText.trim());
+            AdbClient.ShellSession session = connection.openStream("tcp:" + port);
+            if (!session.awaitAck(0, 2000)) {
+                log.log("ADB injector: no greeting from injector socket");
+                session.close();
+                return false;
+            }
+            injector = session;
+            startKeepAlive();
+            log.log("ADB injector started");
+            return true;
         } catch (Exception e) {
             log.log("ADB injector unavailable (" + e.getMessage() + "), falling back to shell");
             injector = null;

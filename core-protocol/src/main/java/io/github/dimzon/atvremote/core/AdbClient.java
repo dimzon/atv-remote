@@ -287,6 +287,11 @@ public final class AdbClient implements Closeable {
      * пока та не остыла, — повторяем с паузой, прежде чем сдаться.
      */
     public ShellSession openShell(String service) throws IOException {
+        return openStream(service);
+    }
+
+    /** Открыть любой долгоживущий стрим-сервис (shell|tcp|...): retry как у shell. */
+    public ShellSession openStream(String service) throws IOException {
         for (int attempt = 0; attempt < 6; attempt++) {
             int localId = nextLocalId++;
             send(A_OPEN, localId, 0, (service + "\0").getBytes(StandardCharsets.UTF_8));
@@ -392,7 +397,9 @@ public final class AdbClient implements Closeable {
         return out;
     }
 
-    private void send(int command, int arg0, int arg1, byte[] payload) throws IOException {
+    // synchronized: заголовок и payload должны уйти одним куском — читатель сессии
+    // шлёт OKAY-подтверждения с другого потока, без атомарности пакеты перемешиваются.
+    private synchronized void send(int command, int arg0, int arg1, byte[] payload) throws IOException {
         int length = payload.length;
         int checksum = (int) crc32(payload);
         ByteBuffer header = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN);
