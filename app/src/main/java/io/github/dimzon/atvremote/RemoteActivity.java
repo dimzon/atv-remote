@@ -710,6 +710,25 @@ public final class RemoteActivity extends Activity {
     }
 
     /**
+     * Язык распознавания: локаль телефона; но на аппаратах региона RU/BY/UA
+     * с английской локалью (частый случай) спрашиваем по-русски, иначе запрос
+     * уходит английским вразрез с ожиданиями.
+     */
+    private static String voiceLanguageTag() {
+        Locale def = Locale.getDefault();
+        String country = def.getCountry();
+        String language = def.getLanguage();
+        boolean eastSlavicRegion = "RU".equals(country) || "BY".equals(country)
+                || "UA".equals(country);
+        boolean eastSlavicLanguage = "ru".equals(language) || "be".equals(language)
+                || "uk".equals(language);
+        if (eastSlavicRegion && !eastSlavicLanguage) {
+            return "ru-RU";
+        }
+        return def.toString();
+    }
+
+    /**
      * Голосовой поиск без PCM-канала (ADB): распознаёт системный распознаватель
      * на телефоне (UI Google), распознанный текст уходит на ТВ запросом ассистенту.
      */
@@ -721,7 +740,7 @@ public final class RemoteActivity extends Activity {
         Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toString());
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, voiceLanguageTag());
         intent.putExtra(RecognizerIntent.EXTRA_PROMPT, getString(R.string.voice_speak_prompt));
         try {
             startActivityForResult(intent, REQUEST_VOICE_RECOGNIZE);
