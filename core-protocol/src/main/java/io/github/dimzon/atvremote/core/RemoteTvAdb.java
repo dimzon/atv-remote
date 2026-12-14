@@ -6,9 +6,9 @@ package io.github.dimzon.atvremote.core;
 /**
  * Шестой протокол: управление боксом по сетевому ADB (TCP 5555).
  *
- * <p>Без инжектора: клавиши — {@code input keyevent N} (полное нажатие на ТВ, поэтому
- * на ACTION_UP ничего не шлём), текст — {@code input text}. С инжектором (app_process на боксе)
- * клавиши/текст/мышь уходят строками его loopback-сокету за миллисекунды (см. startInjector).
+ * <p>Инжектор (app_process на боксе) обязателен: клавиши/текст/мышь уходят строками
+ * его loopback-сокету за миллисекунды (см. startInjector); shell-фолбэка нет —
+ * не поднялся инжектор, соединение переподнимается с нуля.
  * D-pad-шаги с нашего трекпада приходят как обычные клавиши. Первое подключение: на экране ТВ
  * всплывает «Разрешить отладку?» — подтвердить
  * физическим пультом один раз, дальше ключ запоминается самим ТВ. Сопряжения в смысле
@@ -83,7 +83,15 @@ public final class RemoteTvAdb extends RemoteTV {
             synchronized (this) {
                 client = connection;
             }
-            startInjector(connection);
+            if (!startInjector(connection)) {
+                // Инжектор обязателен (shell-фолбэк убран): переподключение с нуля надёжнее полуживой сессии.
+                connection.close();
+                synchronized (this) {
+                    client = null;
+                }
+                linkLost("ADB injector unavailable");
+                return;
+            }
             ready();
         } catch (Exception e) {
             if (connection != null) {
@@ -114,8 +122,9 @@ public final class RemoteTvAdb extends RemoteTV {
     /**
      * Инжектор ввода на боксе (app_process, dex из приложения): ставится один раз,
      * дальше клавиши, текст и мышь уходят строками его loopback-сокету — событие за миллисекунды
-     * вместо ~800 мс спавна `input` на слабом боксе. Любой сбой — тихий фолбэк
-     * на shell_once в этой же сессии подключения (инжектор просто не взлетит).
+     * вместо ~800 мс спавна `input` на слабом боксе. Инжектор обязателен: не поднялся —
+     * {@code linkLost} и переподключение с нуля (shell-фолбэк убран сознательно:
+     * полуживая сессия хуже честного переподключения и клинит очередь команд).
      */
     private boolean startInjector(AdbClient connection) {
         byte[] dex = injectorDex();
@@ -234,8 +243,9 @@ public final class RemoteTvAdb extends RemoteTV {
     protected void runPairing(PinSupplier code) {
     }
 
-    /** Строка инжектору; false — писать некуда (сессия умерла, соединение переподнимаем:
-     *  читатель сессии владеет сокетом, shell_once рядом с ним не встанет). */
+    /** Строка инжектору. Живой ack — миллисекунды; таймаут короткий, дальше ОДИН рестарт
+     *  инжектора в этой же сессии, не вышло — {@code linkLost} (переподключение с нуля
+     *  надёжнее полуживой сессии и не клинит очередь команд на минуты). */
     private boolean injectLine(String line) {
         AdbClient.ShellSession inj = injector;
         if (inj == null) {
@@ -244,7 +254,7 @@ public final class RemoteTvAdb extends RemoteTV {
         try {
             long ackBefore = inj.ackCount();
             inj.writeLine(line);
-            if (inj.awaitAck(ackBefore, 2000)) {
+            if (inj.awaitAck(ackBefore, 800)) {
                 return true;
             }
             log.log("ADB injector silent (no ack), restarting");
@@ -258,12 +268,13 @@ public final class RemoteTvAdb extends RemoteTV {
         }
         AdbClient.ShellSession restarted = injector;
         if (restarted == null) {
+            linkLost("ADB injector died");
             return false;
         }
         try {
             long ackBefore = restarted.ackCount();
             restarted.writeLine(line);
-            if (!restarted.awaitAck(ackBefore, 2000)) {
+            if (!restarted.awaitAck(ackBefore, 800)) {
                 throw new Exception("ADB: injector silent after restart");
             }
             return true;
@@ -300,28 +311,17 @@ public final class RemoteTvAdb extends RemoteTV {
     protected void sendKey(int action, int keyCode) {
         if (injector != null) {
             injectLine("K" + keyCode + (action == ACTION_DOWN ? "D" : "U"));
-            return;
         }
-        if (action != ACTION_DOWN) {
-            return; // input keyevent — уже полное нажатие
-        }
-        shell("input keyevent " + keyCode);
+        // Без инжектора команды молча роняем: сессия будет переподнята (linkLost в injectLine/openLink).
     }
 
     @Override
     protected void sendCommitText(String text, int newCursorPosition) {
-        if (text == null || text.isEmpty()) {
+        if (text == null || text.isEmpty() || injector == null) {
             return;
         }
-        if (injector != null) {
-            // P — буфер обмена + Ctrl+V в инжекторе: getEvents кириллицу не маппит (проверено на .24).
-            injectLine("P" + base64(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-            return;
-        }
-        // input text: %s — пробел; кавычки экранируем под shell.
-        String escaped = text.replace("%", "\\%").replace(" ", "%s")
-                .replace("'", "'\\''").replace("\"", "\\\"");
-        shell("input text '" + escaped + "'");
+        // P — буфер обмена + Ctrl+V в инжекторе: getEvents кириллицу не маппит (проверено на .24).
+        injectLine("P" + base64(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
     }
 
     @Override
@@ -333,28 +333,19 @@ public final class RemoteTvAdb extends RemoteTV {
     protected void sendEditorAction(int action) {
         if (injector != null) {
             injectLine("K66T"); // KEYCODE_ENTER
-            return;
         }
-        shell("input keyevent 66"); // KEYCODE_ENTER
     }
 
     @Override
     protected void sendDeleteSurroundingText(int beforeLength, int afterLength) {
-        int count = Math.max(beforeLength, 0) + Math.max(afterLength, 0);
-        if (injector != null) {
-            for (int i = 0; i < count; i++) {
-                if (!injectLine("K67T")) { // KEYCODE_DEL
-                    return;
-                }
-            }
+        if (injector == null) {
             return;
         }
-        StringBuilder command = new StringBuilder();
+        int count = Math.max(beforeLength, 0) + Math.max(afterLength, 0);
         for (int i = 0; i < count; i++) {
-            command.append("input keyevent 67; "); // KEYCODE_DEL
-        }
-        if (command.length() > 0) {
-            shell(command.toString());
+            if (!injectLine("K67T")) { // KEYCODE_DEL
+                return;
+            }
         }
     }
 
@@ -425,18 +416,4 @@ public final class RemoteTvAdb extends RemoteTV {
         return injector != null; // распознаёт телефон, текст доставляет инжектор (буфер+Ctrl+V)
     }
 
-    private void shell(final String command) {
-        final AdbClient current;
-        synchronized (this) {
-            current = client;
-        }
-        if (current == null) {
-            return;
-        }
-        try {
-            current.shell(command);
-        } catch (Exception e) {
-            linkLost(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
-        }
-    }
 }

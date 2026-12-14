@@ -163,10 +163,14 @@ public final class AdbClient implements Closeable {
             while (true) {
                 Packet packet;
                 try {
-                    packet = session.takePacket();
+                    // Без таймаута зависший стрим клинит поток команд навсегда (жалобы на «виснет до переподключения»).
+                    packet = session.pollPacket(5000);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw new IOException("ADB: interrupted shell");
+                }
+                if (packet == null) {
+                    throw new IOException("ADB: shell timeout: " + command);
                 }
                 if (packet.command == A_CLSE) {
                     return output.toString();
@@ -235,6 +239,10 @@ public final class AdbClient implements Closeable {
 
         Packet takePacket() throws InterruptedException {
             return inbox.take();
+        }
+
+        Packet pollPacket(long timeoutMs) throws InterruptedException {
+            return inbox.poll(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
         }
 
         /** Сколько строк-подтверждений пришло от сервиса за всё время сессии. */

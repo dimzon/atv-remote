@@ -636,8 +636,10 @@ public class RemoteTvGenericSmokeTest {
             }
             tv.mouseMove(0.1f, -0.05f);
             tv.mouseClick();
+            tv.commitText("hi", 1);
             tv.mouseWheel(1);
             tv.startVoiceSearch();
+            assertTrue("droidmote: голосовой поиск с телефона", tv.supportsVoiceSearch());
             assertFalse(tv.isVoiceActive());
 
             final int expectedMapped = mapped;
@@ -652,6 +654,7 @@ public class RemoteTvGenericSmokeTest {
             assertTrue(lines.contains("uke106"));
             assertTrue(lines.contains("dke28"));  // DPAD_CENTER -> linux 28
             assertTrue(lines.contains("x160y-80")); // mouseMove: относительные единицы
+            assertTrue(lines.contains("uke35") && lines.contains("dke35")); // текст "hi" клавишами
             assertTrue(lines.contains("r0"));       // mouseWheel
 
             // Удержание: повторы uke106 (DOWN у демона) идут, после release встают.

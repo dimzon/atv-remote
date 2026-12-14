@@ -39,21 +39,28 @@ public class RemoteTvAdbLoopbackTest {
     private static final int A_CLSE = 0x45534c43;
 
     @Test
-    public void createsConnectsAndPressesKeyOnce() throws Exception {
+    public void withoutInjectorNoConnectAndNoShellFallback() throws Exception {
         IdentityStore identity = IdentityStore.generate("Phone");
         ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
         final List<String> commands = Collections.synchronizedList(new ArrayList<>());
         ExecutorService pool = Executors.newSingleThreadExecutor();
         pool.submit(() -> fakeAdbd(server, commands));
 
-        final CountDownLatch connected = new CountDownLatch(1);
+        final CountDownLatch reconnecting = new CountDownLatch(1);
+        final java.util.concurrent.atomic.AtomicBoolean connectedSeen =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
         ProtocolLog log = message -> System.out.println("[test] " + message);
         RemoteTV tv = RemoteTV.create(RemoteTV.ADB,
                 InetAddress.getLoopbackAddress().getHostAddress(), server.getLocalPort(),
                 "Test phone", identity, log, new RemoteTV.Listener() {
                     @Override public void onState(RemoteTV.State state, String detail) {
                         if (state == RemoteTV.State.CONNECTED) {
-                            connected.countDown();
+                            connectedSeen.set(true);
+                        }
+                        if (state == RemoteTV.State.RECONNECTING
+                                || state == RemoteTV.State.DISCONNECTED
+                                || state == RemoteTV.State.CONNECTION_LOST) {
+                            reconnecting.countDown();
                         }
                     }
                     @Override public void onIdentityChanged() { }
@@ -64,19 +71,18 @@ public class RemoteTvAdbLoopbackTest {
         try {
             assertFalse(tv.supportsVoice());
             assertFalse("трекпад гонится клавишами", tv.supportsTouchpad());
+            assertFalse("мышь только с инжектором", tv.supportsMouse());
+            assertFalse("голос только с инжектором", tv.supportsVoiceSearch());
             tv.connect();
-            assertTrue("должны подключиться к фальшивому adbd",
-                    connected.await(10, TimeUnit.SECONDS));
+            assertTrue("без инжектора — linkLost (переподключение), а не CONNECTED на фолбэке",
+                    reconnecting.await(15, TimeUnit.SECONDS));
+            assertFalse("CONNECTED быть не должно", connectedSeen.get());
 
-            tv.pressKey(RemoteKey.DPAD_RIGHT); // DPAD_RIGHT
-            tv.releaseKey(RemoteKey.DPAD_RIGHT);
-            long deadline = System.currentTimeMillis() + 5000;
-            while (!commands.contains("input keyevent 22")
-                    && System.currentTimeMillis() < deadline) {
-                Thread.sleep(20);
-            }
-            assertEquals("одно нажатие = одна shell-команда (UP не дублирует)",
-                    1, commands.stream().filter("input keyevent 22"::equals).count());
+            tv.pressKey(RemoteKey.DPAD_RIGHT);
+            tv.commitText("hi", 1);
+            Thread.sleep(300);
+            assertFalse("shell-фолбэка нет: " + commands,
+                    commands.stream().anyMatch(c -> c.startsWith("input ")));
         } finally {
             tv.close();
             pool.shutdownNow();

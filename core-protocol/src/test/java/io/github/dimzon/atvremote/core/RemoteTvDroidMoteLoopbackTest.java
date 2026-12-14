@@ -81,7 +81,7 @@ public class RemoteTvDroidMoteLoopbackTest {
             assertTrue("должны пройти парольную авторизацию",
                     connected.await(10, TimeUnit.SECONDS));
 
-            tv.pressKey(RemoteKey.DPAD_CENTER); // DPAD_CENTER → dke28 + uke28
+            tv.pressKey(RemoteKey.DPAD_CENTER); // DPAD_CENTER → uke28 (нажатие) + dke28
             tv.releaseKey(RemoteKey.DPAD_CENTER);
             long deadline = System.currentTimeMillis() + 5000;
             while (!lines.contains("uke28") && System.currentTimeMillis() < deadline) {
@@ -91,10 +91,11 @@ public class RemoteTvDroidMoteLoopbackTest {
             assertTrue(lines.contains("uke28"));
             assertEquals("passwg:password", lines.get(0));
 
-            // Мышь: абсолютный курсор от центра 50/50 + клик BTN_LEFT + колесо.
+            // Мышь: относительный курсор + клик BTN_LEFT + колесо; текст — клавишами US.
             tv.mouseMove(0.1f, -0.05f);
             tv.mouseMove(10f, 10f); // большой относительный сдвиг
             tv.mouseClick();
+            tv.commitText("Hi1", 1);
             tv.mouseWheel(1);
             deadline = System.currentTimeMillis() + 5000;
             while (!lines.contains("r0") && System.currentTimeMillis() < deadline) {
@@ -106,6 +107,16 @@ public class RemoteTvDroidMoteLoopbackTest {
             assertTrue(clickAt >= 0);
             assertEquals("uke272", lines.get(clickAt + 1));
             assertEquals("dke272", lines.get(clickAt + 2));
+            // Текст "Hi1": H=Shift+h(35), i=23, 1=2 — порядок и пары нажатие/отпускание.
+            int textAt = lines.indexOf("uke42");
+            assertTrue("shift для H: " + lines, textAt >= 0);
+            assertEquals("uke35", lines.get(textAt + 1));
+            assertEquals("dke35", lines.get(textAt + 2));
+            assertEquals("dke42", lines.get(textAt + 3));
+            assertEquals("uke23", lines.get(textAt + 4));
+            assertEquals("dke23", lines.get(textAt + 5));
+            assertEquals("uke2", lines.get(textAt + 6));
+            assertEquals("dke2", lines.get(textAt + 7));
             assertTrue(lines.contains("r0"));
         } finally {
             tv.close();

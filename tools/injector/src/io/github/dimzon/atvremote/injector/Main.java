@@ -261,6 +261,30 @@ public final class Main {
                 log("CTX systemMain err " + e);
             }
             try {
+                // Запасной путь для прошивок, где getSystemContext недоступен рефлексией:
+                // контекст приложения собираем из mBoundApplication после attach.
+                Object thread = activityThread.getMethod("currentActivityThread").invoke(null);
+                java.lang.reflect.Field boundField = thread.getClass()
+                        .getDeclaredField("mBoundApplication");
+                boundField.setAccessible(true);
+                Object boundApp = boundField.get(thread);
+                java.lang.reflect.Field appInfoField = boundApp.getClass()
+                        .getDeclaredField("appInfo");
+                appInfoField.setAccessible(true);
+                Object appInfo = appInfoField.get(boundApp);
+                Class<?> contextImpl = Class.forName("android.app.ContextImpl");
+                java.lang.reflect.Method create = contextImpl.getMethod("createAppContext",
+                        activityThread, Class.forName("android.content.pm.ApplicationInfo"));
+                create.setAccessible(true);
+                Object context = create.invoke(null, thread, appInfo);
+                if (context instanceof Context) {
+                    return (Context) context;
+                }
+                log("CTX createAppContext null");
+            } catch (Exception e) {
+                log("CTX createAppContext err " + e);
+            }
+            try {
                 Object thread = activityThread.getMethod("currentActivityThread").invoke(null);
                 java.lang.reflect.Field field = thread.getClass()
                         .getDeclaredField("mSystemContext");
