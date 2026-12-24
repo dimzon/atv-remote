@@ -79,7 +79,7 @@ mDNS tvQA не объявляет (только их ADB-discovery `_adb-tls-con
 
 ### Дополнительные эндпоинты и параметры (по декомпилу 3.10; сверено с tvQaGPL/docs)
 
-Источник: `C:\Work	vQaGPL\docs\protocol-tvqa-15000.md` (разбор вызовов tvQA 3.10 из того же
+Источник: `C:\Work\tvQaGPL\docs\protocol-tvqa-15000.md` (разбор вызовов tvQA 3.10 из того же
 декомпила; проект-потребитель — GPL-аналог tvQaGPL). На живом демоне 3.7 (.21) из этого списка
 проверены `/keyevent`, `/text`, `/touch`, `/swipe`, `/adb`.
 
