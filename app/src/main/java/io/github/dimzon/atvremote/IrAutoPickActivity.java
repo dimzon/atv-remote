@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
  * Auto-pick wizard: groups current filtered TV candidates by their visible test
@@ -180,6 +181,9 @@ public final class IrAutoPickActivity extends Activity {
                 select(position));
         test.setOnClickListener(v -> {
             if (signalReady && currentSignal != null && !showingResults) {
+                if (emitter.isAvailable()) {
+                    v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                }
                 emitter.send(currentSignal);
                 probeTried = true;
                 setButtonEnabled(yes, true);
@@ -188,6 +192,7 @@ public final class IrAutoPickActivity extends Activity {
         });
         yes.setOnClickListener(v -> onYes());
         no.setOnClickListener(v -> onNo());
+        findViewById(R.id.ir_wizard_close).setOnClickListener(v -> closeWizard());
         undoButton.setOnClickListener(v -> undoStep());
         stopButton.setOnClickListener(v -> onStopOrContinue());
         scanButton.setOnClickListener(v -> startAutoScan());
@@ -211,7 +216,11 @@ public final class IrAutoPickActivity extends Activity {
                         opened.loadTestCandidates(query);
                 ui.post(() -> {
                     if (destroyed) {
-                        io.execute(opened::close);
+                        try {
+                            io.execute(opened::close);
+                        } catch (RejectedExecutionException ignored) {
+                            opened.close();
+                        }
                         return;
                     }
                     catalog = opened;
@@ -258,6 +267,11 @@ public final class IrAutoPickActivity extends Activity {
 
     private static List<Map.Entry<Integer, List<IrCatalog.TestCandidate>>> groupCandidates(
             List<IrCatalog.TestCandidate> pool) {
+        return groupCandidates(pool, true);
+    }
+
+    private static List<Map.Entry<Integer, List<IrCatalog.TestCandidate>>> groupCandidates(
+            List<IrCatalog.TestCandidate> pool, boolean ranked) {
         Map<Integer, List<IrCatalog.TestCandidate>> bySig = new LinkedHashMap<>();
         for (IrCatalog.TestCandidate c : pool) {
             List<IrCatalog.TestCandidate> g = bySig.get(c.testSigId);
@@ -269,15 +283,32 @@ public final class IrAutoPickActivity extends Activity {
         }
         List<Map.Entry<Integer, List<IrCatalog.TestCandidate>>> groups =
                 new ArrayList<>(bySig.entrySet());
-        Collections.sort(groups, (a, b) -> {
-            boolean pa = isPowerGroup(a.getValue());
-            boolean pb = isPowerGroup(b.getValue());
-            if (pa != pb) {
-                return pa ? -1 : 1;
-            }
-            return Integer.compare(b.getValue().size(), a.getValue().size());
-        });
+        if (ranked) {
+            Collections.sort(groups, (a, b) -> {
+                boolean pa = isPowerGroup(a.getValue());
+                boolean pb = isPowerGroup(b.getValue());
+                if (pa != pb) {
+                    return pa ? -1 : 1;
+                }
+                int wa = groupWeight(a.getValue());
+                int wb = groupWeight(b.getValue());
+                if (wa != wb) {
+                    return Integer.compare(wb, wa);
+                }
+                return Integer.compare(b.getValue().size(), a.getValue().size());
+            });
+        }
         return groups;
+    }
+
+    private static int groupWeight(List<IrCatalog.TestCandidate> group) {
+        int sum = 0;
+        if (group != null) {
+            for (IrCatalog.TestCandidate c : group) {
+                sum += c.weight;
+            }
+        }
+        return sum;
     }
 
     private static boolean isPowerGroup(List<IrCatalog.TestCandidate> group) {
@@ -293,8 +324,10 @@ public final class IrAutoPickActivity extends Activity {
     }
 
     private void setupReducedPool(List<IrCatalog.TestCandidate> pool) {
+        // Keep reverse chronological scan order: the latest scanned signals are
+        // the most likely cause of the reaction (human response delay).
         List<Map.Entry<Integer, List<IrCatalog.TestCandidate>>> groups =
-                groupCandidates(pool);
+                groupCandidates(pool, false);
         allGroups = groups;
         totalGroups = groups.size();
         totalCandidates = pool.size();
@@ -434,6 +467,24 @@ public final class IrAutoPickActivity extends Activity {
         loadProbeSignal(currentSignalId);
     }
 
+    /** Explicit exit from any wizard state (cancel scan, no undo, back to catalog). */
+    private void closeWizard() {
+        destroyed = true;
+        scanGeneration++;
+        scanning = false;
+        scanAwaiting = false;
+        scanStopRequested = false;
+        removeGraceTask();
+        setKeepScreenOn(false);
+        probeGeneration++;
+        currentSignal = null;
+        signalReady = false;
+        if (emitter != null) {
+            emitter.shutdown();
+        }
+        finish();
+    }
+
     private void onScanLoopEnded(List<ScanEntry> entries) {
         if (scanStopRequested) {
             finishScanWindow(entries, scanStopTime);
@@ -486,7 +537,10 @@ public final class IrAutoPickActivity extends Activity {
         long windowStart = anchorMs - SCAN_WINDOW_MS;
         Map<Integer, IrCatalog.TestCandidate> poolMap = new LinkedHashMap<>();
         int windowGroups = 0;
-        for (ScanEntry e : entries) {
+        // Newest signals first: the TV most likely reacted to one of the last
+        // transmitted signals (human reaction delay).
+        for (int i = entries.size() - 1; i >= 0; i--) {
+            ScanEntry e = entries.get(i);
             if (!e.ok || e.endMs < windowStart) {
                 continue;
             }

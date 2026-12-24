@@ -13,15 +13,27 @@ public final class IrRemote {
     public final String brand;
     public final String model;
     public final String deviceType;
+    /** Template variant id (e.g. TV-03) fixed at first save; baseline for reset. */
+    public final String templateId;
+    /** Catalog tv_search.remote_id this remote came from (0 if unknown). */
+    public final int catalogRemoteId;
     public final Map<String, IrSignal> buttons;
 
     public IrRemote(String uid, String name, String brand, String model,
                     String deviceType, Map<String, IrSignal> buttons) {
+        this(uid, name, brand, model, deviceType, buttons, null, 0);
+    }
+
+    public IrRemote(String uid, String name, String brand, String model,
+                    String deviceType, Map<String, IrSignal> buttons,
+                    String templateId, int catalogRemoteId) {
         this.uid = uid;
         this.name = name == null ? "" : name;
         this.brand = brand == null ? "" : brand;
         this.model = model == null ? "" : model;
         this.deviceType = deviceType == null ? "" : deviceType;
+        this.templateId = templateId;
+        this.catalogRemoteId = catalogRemoteId;
         this.buttons = buttons == null ? new LinkedHashMap<>() : new LinkedHashMap<>(buttons);
     }
 

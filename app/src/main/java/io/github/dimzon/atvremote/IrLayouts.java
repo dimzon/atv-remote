@@ -1,0 +1,223 @@
+/*
+ * ATV Remote — SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.dimzon.atvremote;
+
+import android.content.Context;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/**
+ * Bundled layout templates (assets/ir/layouts.json): parsing, template
+ * selection (stable template_id lookup) and building the baseline grid.
+ */
+public final class IrLayouts {
+    public static final class Slot {
+        public final String key;
+        public final int span;
+        public final boolean spacer;
+
+        Slot(String key, int span, boolean spacer) {
+            this.key = key;
+            this.span = span;
+            this.spacer = spacer;
+        }
+    }
+
+    public static final class Variant {
+        public final String id;
+        public final List<String> keys;
+        public final List<List<Slot>> rows;
+
+        Variant(String id, List<String> keys, List<List<Slot>> rows) {
+            this.id = id;
+            this.keys = keys;
+            this.rows = rows;
+        }
+    }
+
+    private static volatile IrLayouts cached;
+    private final Map<String, List<Variant>> byType;
+
+    private IrLayouts(Map<String, List<Variant>> byType) {
+        this.byType = byType;
+    }
+
+    public static IrLayouts get(Context context) {
+        IrLayouts local = cached;
+        if (local == null) {
+            synchronized (IrLayouts.class) {
+                local = cached;
+                if (local == null) {
+                    local = load(context.getApplicationContext());
+                    cached = local;
+                }
+            }
+        }
+        return local;
+    }
+
+    private static IrLayouts load(Context context) {
+        try (InputStream in = context.getAssets().open(IrCatalogUnpacker.ASSET_LAYOUTS)) {
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            int n;
+            while ((n = in.read(chunk)) > 0) {
+                buf.write(chunk, 0, n);
+            }
+            return parse(new String(buf.toByteArray(), StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            return new IrLayouts(Collections.<String, List<Variant>>emptyMap());
+        }
+    }
+
+    static IrLayouts parse(String text) throws Exception {
+        JSONObject root = new JSONObject(text);
+        JSONObject types = root.getJSONObject("types");
+        Map<String, List<Variant>> map = new HashMap<>();
+        Iterator<String> typeIt = types.keys();
+        while (typeIt.hasNext()) {
+            String typeName = typeIt.next();
+            JSONObject typeObj = types.getJSONObject(typeName);
+            JSONArray variantsArr = typeObj.optJSONArray("variants");
+            List<Variant> variants = new ArrayList<>();
+            if (variantsArr != null) {
+                for (int i = 0; i < variantsArr.length(); i++) {
+                    JSONObject vo = variantsArr.getJSONObject(i);
+                    String id = vo.optString("id", "");
+                    List<String> keys = new ArrayList<>();
+                    JSONArray keysArr = vo.optJSONArray("keys");
+                    if (keysArr != null) {
+                        for (int k = 0; k < keysArr.length(); k++) {
+                            keys.add(keysArr.getString(k));
+                        }
+                    }
+                    List<List<Slot>> rows = new ArrayList<>();
+                    JSONArray rowsArr = vo.optJSONArray("rows");
+                    if (rowsArr != null) {
+                        for (int r = 0; r < rowsArr.length(); r++) {
+                            JSONArray rowArr = rowsArr.getJSONArray(r);
+                            List<Slot> row = new ArrayList<>();
+                            for (int s = 0; s < rowArr.length(); s++) {
+                                JSONObject so = rowArr.getJSONObject(s);
+                                boolean spacer = so.optBoolean("spacer", false);
+                                String key = spacer ? null : so.optString("key", null);
+                                if (key != null && key.isEmpty()) {
+                                    key = null;
+                                }
+                                row.add(new Slot(key, so.optInt("span", 4), spacer));
+                            }
+                            rows.add(row);
+                        }
+                    }
+                    variants.add(new Variant(id, keys, rows));
+                }
+            }
+            map.put(typeName, variants);
+        }
+        return new IrLayouts(map);
+    }
+
+    public List<Variant> variants(String deviceType) {
+        List<Variant> list = deviceType == null ? null : byType.get(deviceType);
+        if (list == null) {
+            list = byType.get("TV");
+        }
+        return list == null ? Collections.<Variant>emptyList() : list;
+    }
+
+    /** Same best-cover choice as the original full-remote renderer. */
+    public Variant select(String deviceType, Set<String> availableKeys) {
+        Variant best = null;
+        int bestCover = -1;
+        int bestSize = Integer.MAX_VALUE;
+        for (Variant v : variants(deviceType)) {
+            int cover = 0;
+            for (String key : v.keys) {
+                if (availableKeys.contains(key)) {
+                    cover++;
+                }
+            }
+            if (cover > bestCover || (cover == bestCover && v.keys.size() < bestSize)) {
+                bestCover = cover;
+                bestSize = v.keys.size();
+                best = v;
+            }
+        }
+        return best;
+    }
+
+    public Variant select(String deviceType, IrRemote remote) {
+        return select(deviceType, remote.buttons.keySet());
+    }
+
+    public Variant byId(String deviceType, String templateId) {
+        if (templateId == null || templateId.isEmpty()) {
+            return null;
+        }
+        for (Variant v : variants(deviceType)) {
+            if (templateId.equals(v.id)) {
+                return v;
+            }
+        }
+        for (List<Variant> list : byType.values()) {
+            for (Variant v : list) {
+                if (templateId.equals(v.id)) {
+                    return v;
+                }
+            }
+        }
+        return null;
+    }
+
+    public IrLayout baseline(IrRemote remote) {
+        if (remote == null) {
+            return new IrLayout();
+        }
+        Variant variant = byId(remote.deviceType, remote.templateId);
+        if (variant == null) {
+            variant = select(remote.deviceType, remote.buttons.keySet());
+        }
+        return baseline(variant, remote.buttons.keySet());
+    }
+
+    public IrLayout baseline(Variant variant, Set<String> availableKeys) {
+        IrLayout layout = new IrLayout();
+        if (variant == null) {
+            return layout;
+        }
+        Set<String> seen = new HashSet<>();
+        for (List<Slot> rowSlots : variant.rows) {
+            IrLayout.Row row = new IrLayout.Row();
+            int remaining = IrLayout.COLUMNS;
+            for (Slot slot : rowSlots) {
+                if (remaining <= 0) {
+                    break;
+                }
+                int span = Math.max(1, Math.min(slot.span, remaining));
+                String key = slot.key;
+                if (slot.spacer || key == null || !availableKeys.contains(key) || !seen.add(key)) {
+                    key = null;
+                }
+                row.cells.add(new IrLayout.Cell(key, span));
+                remaining -= span;
+            }
+            if (row.cells.isEmpty()) {
+                row.cells.addAll(IrLayout.Row.empty().cells);
+            }
+            layout.rows().add(row);
+        }
+        return layout;
+    }
+}

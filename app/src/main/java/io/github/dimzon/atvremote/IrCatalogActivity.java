@@ -118,15 +118,19 @@ public final class IrCatalogActivity extends Activity {
         io.execute(() -> {
             List<IrCatalog.Item> found;
             int total;
+            int testTotal;
             try {
                 found = catalog.searchTv(q, 150);
                 total = catalog.countTv(q);
+                testTotal = total > 0 ? catalog.countTestCandidates(q) : 0;
             } catch (RuntimeException e) {
                 found = new ArrayList<>();
                 total = 0;
+                testTotal = 0;
             }
             final List<IrCatalog.Item> result = found;
             final int totalCount = total;
+            final int testCount = testTotal;
             ui.post(() -> {
                 if (destroyed || gen != generation) {
                     return;
@@ -136,7 +140,7 @@ public final class IrCatalogActivity extends Activity {
                 if (totalCount > 0) {
                     items.add(new IrCatalog.Item(-1,
                             getString(R.string.ir_autopick_title),
-                            getString(R.string.ir_autopick_subtitle, totalCount), 0));
+                            getString(R.string.ir_autopick_subtitle, testCount), 0));
                 }
                 items.addAll(result);
                 adapter.notifyDataSetChanged();

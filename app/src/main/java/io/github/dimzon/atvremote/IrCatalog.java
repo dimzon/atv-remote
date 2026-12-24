@@ -8,11 +8,15 @@ import android.database.sqlite.SQLiteDatabase;
 import java.io.File;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /** Read-only access to the unpacked catalog cache (TV remotes for the trial MVP). */
 public final class IrCatalog {
@@ -30,21 +34,35 @@ public final class IrCatalog {
         }
     }
 
+    public static final class SimilarRemote {
+        public final Item item;
+        public final int sharedSignals;
+
+        SimilarRemote(Item item, int sharedSignals) {
+            this.item = item;
+            this.sharedSignals = sharedSignals;
+        }
+    }
+
     public static final class TestCandidate {
         public final Item item;
         public final String testKey;
         public final int testSigId;
         public final Map<String, Integer> signals;
+        /** Raw number of matching TV attributions (popularity prior for groups). */
+        public final int weight;
 
         TestCandidate(Item item, String testKey, int testSigId,
-                      Map<String, Integer> signals) {
+                      Map<String, Integer> signals, int weight) {
             this.item = item;
             this.testKey = testKey;
             this.testSigId = testSigId;
             this.signals = signals;
+            this.weight = weight;
         }
     }
 
+    private static final Object INDEX_LOCK = new Object();
     private final SQLiteDatabase db;
 
     public IrCatalog(File file) {
@@ -71,8 +89,13 @@ public final class IrCatalog {
      * test button per remote (power/off preferred, then menu/input/channel/...).
      * Remotes without any test key are omitted.
      */
+    private static final String[] TEST_PRIORITY = {
+            "power", "power_off", "menu", "input", "ch_up",
+            "ok", "mute", "vol_up", "vol_down", "back", "exit"
+    };
+
     public List<TestCandidate> loadTestCandidates(String query) {
-        List<Item> items = searchTv(query, 10000);
+        List<Item> items = searchAllTv(query);
         if (items.isEmpty()) {
             return new ArrayList<>();
         }
@@ -80,10 +103,7 @@ public final class IrCatalog {
         for (Item item : items) {
             byId.put(item.remoteId, item);
         }
-        final String[] priority = {
-                "power", "power_off", "menu", "input", "ch_up",
-                "ok", "mute", "vol_up", "vol_down", "back", "exit"
-        };
+        final String[] priority = TEST_PRIORITY;
         StringBuilder in = new StringBuilder();
         for (int i = 0; i < priority.length; i++) {
             if (i > 0) {
@@ -121,6 +141,7 @@ public final class IrCatalog {
                 }
             }
         }
+        Map<Integer, Integer> weights = loadAttributionWeights(qLower);
         List<TestCandidate> out = new ArrayList<>();
         for (Item item : items) {
             Map<String, Integer> m = sigs.get(item.remoteId);
@@ -137,12 +158,52 @@ public final class IrCatalog {
                             copy.put(k, s);
                         }
                     }
-                    out.add(new TestCandidate(item, key, sig, copy));
+                    Integer w = weights.get(item.remoteId);
+                    out.add(new TestCandidate(item, key, sig, copy, w == null ? 0 : w));
                     break;
                 }
             }
         }
         return out;
+    }
+
+    /**
+     * Raw attribution counts per TV remote (no normalization): for an empty query
+     * all TV attributions, for a query only attributions matching the query.
+     */
+    private Map<Integer, Integer> loadAttributionWeights(String qLower) {
+        Map<Integer, Integer> weights = new LinkedHashMap<>();
+        if (qLower.isEmpty()) {
+            String sql = "SELECT a.remote_id, COUNT(*) FROM attributions a "
+                    + "JOIN device_types d ON d.id=a.device_type_id "
+                    + "WHERE d.name='TV' GROUP BY a.remote_id";
+            try (Cursor c = db.rawQuery(sql, null)) {
+                while (c.moveToNext()) {
+                    weights.put(c.getInt(0), c.getInt(1));
+                }
+            }
+            return weights;
+        }
+        String like = "%" + escapeLike(qLower) + "%";
+        String sql = "SELECT a.remote_id, b.name, m.name FROM attributions a "
+                + "JOIN device_types d ON d.id=a.device_type_id "
+                + "JOIN brands b ON b.id=a.brand_id "
+                + "JOIN models m ON m.id=a.model_id "
+                + "JOIN tv_search ts ON ts.remote_id=a.remote_id "
+                + "WHERE d.name='TV' AND ts.search LIKE ? ESCAPE '\\'";
+        try (Cursor c = db.rawQuery(sql, new String[]{like})) {
+            while (c.moveToNext()) {
+                String brand = c.getString(1) == null ? "" : c.getString(1);
+                String model = c.getString(2) == null ? "" : c.getString(2);
+                String combined = (brand + " " + model).toLowerCase(Locale.ROOT);
+                if (combined.contains(qLower)) {
+                    int rid = c.getInt(0);
+                    Integer old = weights.get(rid);
+                    weights.put(rid, old == null ? 1 : old + 1);
+                }
+            }
+        }
+        return weights;
     }
 
     public IrSignal loadSignal(int sigId) {
@@ -157,6 +218,15 @@ public final class IrCatalog {
     }
 
     public List<Item> searchTv(String query, int limit) {
+        return searchTvInternal(query, limit);
+    }
+
+    /** All matching TV remotes, without any display/defensive row limit. */
+    public List<Item> searchAllTv(String query) {
+        return searchTvInternal(query, 0);
+    }
+
+    private List<Item> searchTvInternal(String query, int limit) {
         String q = query == null ? "" : query.trim();
         String qLower = q.toLowerCase(Locale.ROOT);
         String like = "%" + escapeLike(qLower) + "%";
@@ -165,11 +235,13 @@ public final class IrCatalog {
                 + "WHERE search LIKE ? ESCAPE '\\' "
                 + "ORDER BY CASE WHEN model = ? COLLATE NOCASE THEN 0 ELSE 1 END, "
                 + "CASE WHEN (brand || ' ' || model) = ? COLLATE NOCASE THEN 0 ELSE 1 END, "
-                + "buttons_count DESC, brand COLLATE NOCASE, model COLLATE NOCASE "
-                + "LIMIT ?";
+                + "buttons_count DESC, brand COLLATE NOCASE, model COLLATE NOCASE"
+                + (limit > 0 ? " LIMIT ?" : "");
+        String[] args = limit > 0
+                ? new String[]{like, q, q, String.valueOf(limit)}
+                : new String[]{like, q, q};
         List<Item> out = new ArrayList<>();
-        try (Cursor c = db.rawQuery(sql,
-                new String[]{like, q, q, String.valueOf(limit)})) {
+        try (Cursor c = db.rawQuery(sql, args)) {
             while (c.moveToNext()) {
                 int remoteId = c.getInt(0);
                 String[] display = displayIdentity(c.getString(1), c.getString(2),
@@ -178,6 +250,30 @@ public final class IrCatalog {
             }
         }
         return out;
+    }
+
+    /** Number of TV remotes matching the query that have a testable button. */
+    public int countTestCandidates(String query) {
+        StringBuilder in = new StringBuilder();
+        for (int i = 0; i < TEST_PRIORITY.length; i++) {
+            if (i > 0) {
+                in.append(',');
+            }
+            in.append('?');
+        }
+        String qLower = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        String like = "%" + escapeLike(qLower) + "%";
+        String sql = "SELECT COUNT(*) FROM tv_search ts "
+                + "WHERE ts.search LIKE ? ESCAPE '\\' AND EXISTS ("
+                + "SELECT 1 FROM remote_buttons rb "
+                + "JOIN buttons b ON b.id=rb.button_id "
+                + "WHERE rb.remote_id=ts.remote_id AND b.button_key IN (" + in + "))";
+        String[] args = new String[TEST_PRIORITY.length + 1];
+        args[0] = like;
+        System.arraycopy(TEST_PRIORITY, 0, args, 1, TEST_PRIORITY.length);
+        try (Cursor c = db.rawQuery(sql, args)) {
+            return c.moveToFirst() ? c.getInt(0) : 0;
+        }
     }
 
     /**
@@ -246,7 +342,8 @@ public final class IrCatalog {
         if (name.isEmpty()) {
             name = "TV";
         }
-        return new IrRemote(uid, name, item.brand, item.model, "TV", buttons);
+        return new IrRemote(uid, name, item.brand, item.model, "TV", buttons,
+                null, item.remoteId);
     }
 
     private static String computeUid(Map<String, Integer> sigIds) {
@@ -269,6 +366,167 @@ public final class IrCatalog {
             return hex.toString();
         } catch (Exception e) {
             throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Finds TV remotes whose actual signals (freq+wide+pattern, ignoring
+     * button labels) intersect with the local remote's signals.
+     */
+    public List<SimilarRemote> findSimilar(File catalogFile, Collection<IrSignal> localSignals,
+                                           int excludeRemoteId) {
+        List<SimilarRemote> out = new ArrayList<>();
+        if (localSignals == null || localSignals.isEmpty() || catalogFile == null) {
+            return out;
+        }
+        List<IrSignal> unique = new ArrayList<>();
+        Set<SigKey> seen = new HashSet<>();
+        for (IrSignal s : localSignals) {
+            if (s == null) {
+                continue;
+            }
+            SigKey key = new SigKey(s.freq, s.wide, s.rawPattern());
+            if (seen.add(key)) {
+                unique.add(s);
+            }
+        }
+        if (unique.isEmpty()) {
+            return out;
+        }
+        IrSignalHashIndex index = ensureSignalIndex(catalogFile);
+        List<Integer> matchedIds = new ArrayList<>();
+        Set<Integer> matchedSet = new HashSet<>();
+        for (IrSignal s : unique) {
+            byte[] pattern = s.rawPattern();
+            long hash = IrSignalHashIndex.hash(s.freq, s.wide, pattern);
+            int pos = index.lowerBound(hash);
+            for (int i = pos; i < index.size() && index.hashEquals(i, hash); i++) {
+                int sid = index.idAt(i);
+                if (matchedSet.contains(sid)) {
+                    continue;
+                }
+                if (signalMatches(sid, s.freq, s.wide, pattern)) {
+                    matchedSet.add(sid);
+                    matchedIds.add(sid);
+                }
+            }
+        }
+        if (matchedIds.isEmpty()) {
+            return out;
+        }
+        // Keep SQLite variable count under the 999 limit.
+        if (matchedIds.size() > 900) {
+            matchedIds = matchedIds.subList(0, 900);
+        }
+        StringBuilder in = new StringBuilder();
+        for (int i = 0; i < matchedIds.size(); i++) {
+            if (i > 0) {
+                in.append(',');
+            }
+            in.append('?');
+        }
+        String sql = "SELECT ts.remote_id, ts.brand, ts.model, ts.buttons_count, ts.aliases, "
+                + "COUNT(DISTINCT rb.sig_id) AS shared "
+                + "FROM remote_buttons rb "
+                + "JOIN tv_search ts ON ts.remote_id=rb.remote_id "
+                + "WHERE rb.sig_id IN (" + in + ")"
+                + (excludeRemoteId > 0 ? " AND ts.remote_id != ?" : "") + " "
+                + "GROUP BY ts.remote_id "
+                + "ORDER BY shared DESC, ts.buttons_count DESC, "
+                + "ts.brand COLLATE NOCASE, ts.model COLLATE NOCASE";
+        String[] args = new String[matchedIds.size() + (excludeRemoteId > 0 ? 1 : 0)];
+        for (int i = 0; i < matchedIds.size(); i++) {
+            args[i] = String.valueOf(matchedIds.get(i));
+        }
+        if (excludeRemoteId > 0) {
+            args[matchedIds.size()] = String.valueOf(excludeRemoteId);
+        }
+        try (Cursor c = db.rawQuery(sql, args)) {
+            while (c.moveToNext()) {
+                int rid = c.getInt(0);
+                if (rid == excludeRemoteId) {
+                    continue;
+                }
+                String[] display = displayIdentity(c.getString(1), c.getString(2),
+                        c.getString(4), "");
+                out.add(new SimilarRemote(
+                        new Item(rid, display[0], display[1], c.getInt(3)),
+                        c.getInt(5)));
+            }
+        }
+        return out;
+    }
+
+    private boolean signalMatches(int sigId, int freq, int wide, byte[] pattern) {
+        try (Cursor c = db.rawQuery("SELECT freq, wide, pattern FROM signals WHERE id=?",
+                new String[]{String.valueOf(sigId)})) {
+            if (c.moveToFirst()) {
+                return c.getInt(0) == freq && c.getInt(1) == wide
+                        && Arrays.equals(c.getBlob(2), pattern);
+            }
+        }
+        return false;
+    }
+
+    private IrSignalHashIndex ensureSignalIndex(File catalogFile) {
+        File indexFile = new File(catalogFile.getParentFile(), "signal_hashes.bin");
+        synchronized (INDEX_LOCK) {
+            IrSignalHashIndex index = IrSignalHashIndex.read(
+                    indexFile, IrCatalogUnpacker.CATALOG_VERSION);
+            if (index != null) {
+                return index;
+            }
+            int count = 0;
+            try (Cursor c = db.rawQuery("SELECT COUNT(*) FROM signals", null)) {
+                if (c.moveToFirst()) {
+                    count = c.getInt(0);
+                }
+            }
+            long[] hashes = new long[count];
+            int[] ids = new int[count];
+            int n = 0;
+            try (Cursor c = db.rawQuery("SELECT id, freq, wide, pattern FROM signals", null)) {
+                while (c.moveToNext() && n < count) {
+                    ids[n] = c.getInt(0);
+                    hashes[n] = IrSignalHashIndex.hash(c.getInt(1), c.getInt(2), c.getBlob(3));
+                    n++;
+                }
+            }
+            if (n != count) {
+                hashes = Arrays.copyOf(hashes, n);
+                ids = Arrays.copyOf(ids, n);
+            }
+            IrSignalHashIndex.sort(hashes, ids);
+            IrSignalHashIndex.write(indexFile, IrCatalogUnpacker.CATALOG_VERSION, hashes, ids);
+            return new IrSignalHashIndex(hashes, ids);
+        }
+    }
+
+    private static final class SigKey {
+        final int freq;
+        final int wide;
+        final byte[] pattern;
+
+        SigKey(int freq, int wide, byte[] pattern) {
+            this.freq = freq;
+            this.wide = wide;
+            this.pattern = pattern == null ? new byte[0] : pattern;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (!(o instanceof SigKey)) {
+                return false;
+            }
+            SigKey other = (SigKey) o;
+            return freq == other.freq && wide == other.wide
+                    && Arrays.equals(pattern, other.pattern);
+        }
+
+        @Override
+        public int hashCode() {
+            int h = 31 * freq + wide;
+            return 31 * h + Arrays.hashCode(pattern);
         }
     }
 

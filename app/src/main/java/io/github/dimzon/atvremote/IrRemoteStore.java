@@ -20,7 +20,7 @@ import java.util.Map;
  */
 public final class IrRemoteStore {
     private static final String DB_NAME = "atv-ir.db";
-    private static final int DB_VERSION = 3;
+    private static final int DB_VERSION = 4;
 
     public static final class Summary {
         public final String uid;
@@ -38,10 +38,12 @@ public final class IrRemoteStore {
         }
     }
 
+    private final Context context;
     private final Helper helper;
 
     public IrRemoteStore(Context context) {
-        helper = new Helper(context.getApplicationContext());
+        this.context = context.getApplicationContext();
+        helper = new Helper(this.context);
     }
 
     public List<Summary> list() {
@@ -72,8 +74,11 @@ public final class IrRemoteStore {
         String brand;
         String model;
         String deviceType;
+        String templateId;
+        int catalogRemoteId;
         try (Cursor c = db.query("ir_remotes",
-                new String[]{"name", "brand", "model", "device_type"},
+                new String[]{"name", "brand", "model", "device_type",
+                        "template_id", "catalog_remote_id"},
                 "uid=?", new String[]{uid}, null, null, null)) {
             if (!c.moveToFirst()) {
                 return null;
@@ -82,6 +87,8 @@ public final class IrRemoteStore {
             brand = c.getString(1);
             model = c.getString(2);
             deviceType = c.getString(3);
+            templateId = c.isNull(4) ? null : c.getString(4);
+            catalogRemoteId = c.isNull(5) ? 0 : c.getInt(5);
         }
         Map<String, IrSignal> buttons = new LinkedHashMap<>();
         try (Cursor c = db.query("ir_buttons",
@@ -94,7 +101,22 @@ public final class IrRemoteStore {
                 }
             }
         }
-        return new IrRemote(uid, name, brand, model, deviceType, buttons);
+        if (templateId == null || templateId.isEmpty()) {
+            IrLayouts.Variant v = IrLayouts.get(context).select(deviceType, buttons.keySet());
+            if (v != null) {
+                templateId = v.id;
+                IrRemoteStore.this.updateTemplateId(uid, templateId);
+            }
+        }
+        return new IrRemote(uid, name, brand, model, deviceType, buttons,
+                templateId, catalogRemoteId);
+    }
+
+    private void updateTemplateId(String uid, String templateId) {
+        SQLiteDatabase db = helper.getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        cv.put("template_id", templateId);
+        db.update("ir_remotes", cv, "uid=?", new String[]{uid});
     }
 
     /** Saves/updates a remote as a visible entry in the main list. */
@@ -114,6 +136,14 @@ public final class IrRemoteStore {
     }
 
     private void write(IrRemote remote, int saved) {
+        String templateId = remote.templateId;
+        if (templateId == null || templateId.isEmpty()) {
+            IrLayouts.Variant v = IrLayouts.get(context).select(
+                    remote.deviceType, remote.buttons.keySet());
+            if (v != null) {
+                templateId = v.id;
+            }
+        }
         SQLiteDatabase db = helper.getWritableDatabase();
         db.beginTransaction();
         try {
@@ -124,6 +154,12 @@ public final class IrRemoteStore {
             rv.put("brand", remote.brand);
             rv.put("model", remote.model);
             rv.put("device_type", remote.deviceType);
+            rv.put("template_id", templateId);
+            if (remote.catalogRemoteId > 0) {
+                rv.put("catalog_remote_id", remote.catalogRemoteId);
+            } else {
+                rv.putNull("catalog_remote_id");
+            }
             rv.put("saved", saved);
             db.insertWithOnConflict("ir_remotes", null, rv, SQLiteDatabase.CONFLICT_REPLACE);
             for (Map.Entry<String, IrSignal> e : remote.buttons.entrySet()) {
@@ -142,11 +178,37 @@ public final class IrRemoteStore {
         }
     }
 
+    /** Loads the per-remote layout override, or null when using the template. */
+    public IrLayout loadLayout(String uid) {
+        SQLiteDatabase db = helper.getReadableDatabase();
+        try (Cursor c = db.query("ir_layouts", new String[]{"json"},
+                "uid=?", new String[]{uid}, null, null, null)) {
+            if (c.moveToFirst()) {
+                return IrLayout.fromJson(c.getString(0));
+            }
+        }
+        return null;
+    }
+
+    public void saveLayout(String uid, IrLayout layout) {
+        SQLiteDatabase db = helper.getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        cv.put("uid", uid);
+        cv.put("json", layout.toJson());
+        db.insertWithOnConflict("ir_layouts", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    public void removeLayout(String uid) {
+        SQLiteDatabase db = helper.getWritableDatabase();
+        db.delete("ir_layouts", "uid=?", new String[]{uid});
+    }
+
     public void remove(String uid) {
         SQLiteDatabase db = helper.getWritableDatabase();
         db.beginTransaction();
         try {
             db.delete("ir_buttons", "uid=?", new String[]{uid});
+            db.delete("ir_layouts", "uid=?", new String[]{uid});
             db.delete("ir_remotes", "uid=?", new String[]{uid});
             db.setTransactionSuccessful();
         } finally {
@@ -162,6 +224,7 @@ public final class IrRemoteStore {
             int deleted = db.delete("ir_remotes", "uid=? AND saved=0", new String[]{uid});
             if (deleted > 0) {
                 db.delete("ir_buttons", "uid=?", new String[]{uid});
+                db.delete("ir_layouts", "uid=?", new String[]{uid});
             }
             db.setTransactionSuccessful();
         } finally {
@@ -186,6 +249,8 @@ public final class IrRemoteStore {
                     + "brand TEXT, "
                     + "model TEXT, "
                     + "device_type TEXT, "
+                    + "template_id TEXT, "
+                    + "catalog_remote_id INTEGER, "
                     + "saved INTEGER NOT NULL DEFAULT 1)");
             db.execSQL("CREATE TABLE ir_buttons("
                     + "uid TEXT NOT NULL, "
@@ -194,6 +259,9 @@ public final class IrRemoteStore {
                     + "wide INTEGER NOT NULL, "
                     + "pattern BLOB NOT NULL, "
                     + "PRIMARY KEY(uid, button_key))");
+            db.execSQL("CREATE TABLE ir_layouts("
+                    + "uid TEXT PRIMARY KEY, "
+                    + "json TEXT NOT NULL)");
         }
 
         @Override
@@ -202,9 +270,18 @@ public final class IrRemoteStore {
             // Deliberately no migration: old saved remotes are dropped and
             // can be found/saved again from the catalog.
             if (oldVersion < 3) {
+                db.execSQL("DROP TABLE IF EXISTS ir_layouts");
                 db.execSQL("DROP TABLE IF EXISTS ir_buttons");
                 db.execSQL("DROP TABLE IF EXISTS ir_remotes");
                 onCreate(db);
+                return;
+            }
+            if (oldVersion < 4) {
+                db.execSQL("ALTER TABLE ir_remotes ADD COLUMN template_id TEXT");
+                db.execSQL("ALTER TABLE ir_remotes ADD COLUMN catalog_remote_id INTEGER");
+                db.execSQL("CREATE TABLE IF NOT EXISTS ir_layouts("
+                        + "uid TEXT PRIMARY KEY, "
+                        + "json TEXT NOT NULL)");
             }
         }
     }

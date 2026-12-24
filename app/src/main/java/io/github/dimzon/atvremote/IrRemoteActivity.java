@@ -4,12 +4,15 @@
 package io.github.dimzon.atvremote;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.View;
 import android.widget.Button;
@@ -20,13 +23,9 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -36,8 +35,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import org.json.JSONArray;
-import org.json.JSONObject;
 
 /** Minimal / full IR remote screen backed by a self-contained saved remote. */
 public final class IrRemoteActivity extends Activity {
@@ -53,11 +50,18 @@ public final class IrRemoteActivity extends Activity {
     private IrEmitter emitter;
     private IrRemote remote;
     private FrameLayout contentHost;
+    private ScrollView scrollView;
     private LinearLayout container;
     private CandidatePager pager;
     private TextView titleView;
     private Button modeToggle;
     private Button saveButton;
+    private Button similarButton;
+    private ImageButton editButton;
+    private LinearLayout editPanel;
+    private IrLayouts layouts;
+    private IrRemoteEditor editor;
+    private boolean editing;
     private boolean preview;
     private boolean showFull;
     private long lastVolumeRepeat;
@@ -70,7 +74,6 @@ public final class IrRemoteActivity extends Activity {
     private int startSlot;
     private final Map<Integer, IrRemote> candidateRemotes = new HashMap<>();
     private final Set<Integer> loadingCandidates = new HashSet<>();
-    private List<LayoutVariant> tvLayouts;
     private boolean destroyed;
     private IrCatalog catalog;
 
@@ -131,10 +134,16 @@ public final class IrRemoteActivity extends Activity {
         ((TextView) findViewById(R.id.ir_subtitle)).setText(
                 getString(R.string.ir_badge) + " · " + remote.deviceType);
         contentHost = findViewById(R.id.ir_content_host);
+        layouts = IrLayouts.get(this);
         modeToggle = findViewById(R.id.ir_mode_toggle);
         saveButton = findViewById(R.id.ir_save);
+        similarButton = findViewById(R.id.ir_similar);
+        editButton = findViewById(R.id.ir_edit);
+        editPanel = findViewById(R.id.ir_edit_panel);
         saveButton.setOnClickListener(v -> onSaveClicked());
         modeToggle.setOnClickListener(v -> onModeToggle());
+        similarButton.setOnClickListener(v -> openSimilar());
+        editButton.setOnClickListener(v -> enterEditMode());
         if (candidateMode) {
             setupGallery();
         } else {
@@ -169,9 +178,9 @@ public final class IrRemoteActivity extends Activity {
     }
 
     private void setupSingle() {
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setLayoutParams(new FrameLayout.LayoutParams(
+        scrollView = new ScrollView(this);
+        scrollView.setFillViewport(true);
+        scrollView.setLayoutParams(new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
         container = new LinearLayout(this);
@@ -179,8 +188,8 @@ public final class IrRemoteActivity extends Activity {
         container.setLayoutParams(new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT));
-        scroll.addView(container);
-        contentHost.addView(scroll);
+        scrollView.addView(container);
+        contentHost.addView(scrollView);
         renderSingle();
     }
 
@@ -199,6 +208,7 @@ public final class IrRemoteActivity extends Activity {
             buildMini(container, remote);
         }
         updateTitle();
+        updateEditButton();
     }
 
     private void setupGallery() {
@@ -237,6 +247,155 @@ public final class IrRemoteActivity extends Activity {
             modeToggle.setText(showFull ? R.string.ir_mini_remote : R.string.ir_full_remote);
         }
         saveButton.setVisibility(preview ? View.VISIBLE : View.GONE);
+        updateEditButton();
+    }
+
+    private void updateEditButton() {
+        if (editButton == null) {
+            return;
+        }
+        boolean visible = remote != null && !editing && !candidateMode && !preview
+                && showFull && scrollView != null;
+        editButton.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (similarButton != null) {
+            boolean similarVisible = remote != null && !editing && !candidateMode && !preview;
+            similarButton.setVisibility(similarVisible ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void openSimilar() {
+        if (remote == null) {
+            return;
+        }
+        Intent intent = new Intent(this, IrSimilarActivity.class);
+        intent.putExtra("uid", remote.uid);
+        startActivity(intent);
+    }
+
+    private void enterEditMode() {
+        if (editing || remote == null || candidateMode || preview || !showFull
+                || container == null || scrollView == null) {
+            return;
+        }
+        IrLayout layout = store.loadLayout(remote.uid);
+        if (layout == null) {
+            layout = layouts.baseline(remote);
+        } else {
+            layout.sanitize(remote.buttons.keySet());
+        }
+        editing = true;
+        editButton.setVisibility(View.GONE);
+        modeToggle.setVisibility(View.GONE);
+        saveButton.setVisibility(View.GONE);
+        similarButton.setVisibility(View.GONE);
+        editPanel.setVisibility(View.VISIBLE);
+        editor = new IrRemoteEditor(this, scrollView, container, contentHost, remote, layout,
+                new IrRemoteEditor.Listener() {
+                    @Override
+                    public void onLayoutChanged(IrLayout changed) {
+                        if (remote != null) {
+                            store.saveLayout(remote.uid, changed);
+                        }
+                    }
+
+                    @Override
+                    public void onSelectionChanged() {
+                        updateEditPanel();
+                    }
+                });
+        editor.render();
+        updateEditPanel();
+    }
+
+    private void exitEditMode() {
+        if (!editing) {
+            return;
+        }
+        editing = false;
+        if (editor != null) {
+            editor.dispose();
+            editor = null;
+        }
+        editPanel.setVisibility(View.GONE);
+        editPanel.removeAllViews();
+        showFull = true;
+        renderSingle();
+    }
+
+    private Button editPanelButton(int textRes, boolean enabled, Runnable action) {
+        Button b = new Button(this);
+        b.setText(textRes);
+        b.setAllCaps(false);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        b.setTextColor(enabled ? 0xFFE8EAF2 : 0x59E8EAF2);
+        b.setBackgroundResource(R.drawable.glass_outline_chip);
+        b.setEnabled(enabled);
+        b.setPadding(dp(2), 0, dp(2), 0);
+        b.setOnClickListener(v -> action.run());
+        return b;
+    }
+
+    private void updateEditPanel() {
+        if (!editing || editor == null) {
+            return;
+        }
+        editPanel.removeAllViews();
+
+        LinearLayout context = new LinearLayout(this);
+        context.setOrientation(LinearLayout.HORIZONTAL);
+        if (editor.hasCellSelection()) {
+            context.addView(editPanelButton(R.string.ir_editor_width_minus, true,
+                    () -> editor.resizeSelected(-1)), weighted(1, 0));
+            context.addView(editPanelButton(R.string.ir_editor_width_plus, true,
+                    () -> editor.resizeSelected(1)), weighted(1, dp(4)));
+            context.addView(editPanelButton(R.string.ir_editor_to_extra, true,
+                    () -> editor.removeSelectedToExtra()), weighted(1.4f, dp(4)));
+        } else if (editor.hasRowSelection()) {
+            int row = editor.selectedRow();
+            int rows = editor.layout().rows().size();
+            context.addView(editPanelButton(R.string.ir_editor_row_up, row > 0,
+                    () -> editor.moveSelectedRowBy(-1)), weighted(0.6f, 0));
+            context.addView(editPanelButton(R.string.ir_editor_row_down, row < rows - 1,
+                    () -> editor.moveSelectedRowBy(1)), weighted(0.6f, dp(4)));
+            context.addView(editPanelButton(R.string.ir_editor_add_row, true,
+                    () -> editor.insertRowAfterSelected()), weighted(1.3f, dp(4)));
+            context.addView(editPanelButton(R.string.ir_editor_delete_row,
+                    editor.isSelectedRowEmpty(),
+                    () -> editor.deleteSelectedRow()), weighted(1.6f, dp(4)));
+        } else {
+            context.addView(editPanelButton(R.string.ir_editor_add_row, true,
+                    () -> editor.insertRowAfterSelected()), weighted(1, 0));
+        }
+        editPanel.addView(context, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        alp.topMargin = dp(4);
+        actions.addView(editPanelButton(R.string.ir_editor_done, true,
+                this::exitEditMode), weighted(1, 0));
+        actions.addView(editPanelButton(R.string.ir_editor_reset, true,
+                this::confirmResetLayout), weighted(1.4f, dp(4)));
+        editPanel.addView(actions, alp);
+    }
+
+    private void confirmResetLayout() {
+        if (remote == null) {
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.ir_editor_reset_title)
+                .setMessage(R.string.ir_editor_reset_message)
+                .setPositiveButton(R.string.ir_editor_reset_action, (dialog, which) -> {
+                    store.removeLayout(remote.uid);
+                    if (editor != null) {
+                        editor.resetLayout(layouts.baseline(remote));
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
     }
 
     private boolean isPageFull(IrRemote target) {
@@ -456,11 +615,10 @@ public final class IrRemoteActivity extends Activity {
     }
 
     private void buildMini(LinearLayout target, IrRemote targetRemote) {
+        ChannelSwipeLayout swipe = targetRemote.has("ch_up") && targetRemote.has("ch_down")
+                ? new ChannelSwipeLayout(this, 48) : null;
         LinearLayout mini;
-        if (targetRemote.has("ch_up") && targetRemote.has("ch_down")) {
-            ChannelSwipeLayout swipe = new ChannelSwipeLayout(this, 48);
-            swipe.setSwipeListener(direction ->
-                    sendKey(targetRemote, direction > 0 ? "ch_up" : "ch_down"));
+        if (swipe != null) {
             mini = swipe;
         } else {
             mini = new LinearLayout(this);
@@ -520,6 +678,25 @@ public final class IrRemoteActivity extends Activity {
         channels.addView(down, dlp);
         mini.addView(channels);
 
+        if (swipe != null) {
+            final MiniChannelVisual visual = new MiniChannelVisual(up, down);
+            swipe.setSwipeListener(direction -> {
+                visual.flash(direction);
+                sendKey(targetRemote, direction > 0 ? "ch_up" : "ch_down");
+            });
+            swipe.setFeedbackListener(new ChannelSwipeLayout.FeedbackListener() {
+                @Override
+                public void onChannelPreview(int direction) {
+                    visual.preview(direction);
+                }
+
+                @Override
+                public void onChannelEnd() {
+                    visual.end();
+                }
+            });
+        }
+
         TextView channelHint = new TextView(this);
         channelHint.setText(R.string.ir_channel_swipe_hint);
         channelHint.setTextColor(0xFFB0BEC5);
@@ -562,55 +739,40 @@ public final class IrRemoteActivity extends Activity {
         return lp;
     }
 
+    private IrLayout layoutFor(IrRemote target) {
+        if (target == null) {
+            return new IrLayout();
+        }
+        if (editing && editor != null && target == remote) {
+            return editor.layout();
+        }
+        IrLayout override = store.loadLayout(target.uid);
+        if (override != null) {
+            override.sanitize(target.buttons.keySet());
+            return override;
+        }
+        return layouts.baseline(target);
+    }
+
     private void buildFull(LinearLayout target, IrRemote targetRemote) {
-        List<LayoutVariant> variants = getTvLayouts();
-        LayoutVariant best = null;
-        int bestCover = -1;
-        int bestSize = Integer.MAX_VALUE;
-        for (LayoutVariant v : variants) {
-            int cover = 0;
-            for (String key : v.keys) {
-                if (targetRemote.has(key)) {
-                    cover++;
-                }
-            }
-            if (cover > bestCover || (cover == bestCover && v.keys.size() < bestSize)) {
-                bestCover = cover;
-                bestSize = v.keys.size();
-                best = v;
-            }
+        IrLayout layout = layoutFor(targetRemote);
+        for (IrLayout.Row row : layout.rows()) {
+            addLayoutRow(target, targetRemote, row);
         }
-        Set<String> placed = new HashSet<>();
-        if (best != null) {
-            for (String key : best.keys) {
-                placed.add(key);
-            }
-            for (List<LayoutSlot> row : best.rows) {
-                addFullRow(target, targetRemote, row);
-            }
-        }
-        List<String> extra = new ArrayList<>();
-        for (String key : targetRemote.buttons.keySet()) {
-            if (!placed.contains(key)) {
-                extra.add(key);
-            }
-        }
+        List<String> extra = layout.extraKeys(targetRemote.buttons.keySet());
         if (!extra.isEmpty()) {
-            Collections.sort(extra);
-            if (best != null) {
-                TextView header = new TextView(this);
-                header.setText(R.string.ir_extra_buttons);
-                header.setTextColor(0xFFB0BEC5);
-                header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-                header.setGravity(Gravity.CENTER_HORIZONTAL);
-                LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT);
-                hlp.topMargin = dp(14);
-                hlp.bottomMargin = dp(4);
-                header.setLayoutParams(hlp);
-                target.addView(header);
-            }
+            TextView header = new TextView(this);
+            header.setText(R.string.ir_extra_buttons);
+            header.setTextColor(0xFFB0BEC5);
+            header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            header.setGravity(Gravity.CENTER_HORIZONTAL);
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            hlp.topMargin = dp(14);
+            hlp.bottomMargin = dp(4);
+            header.setLayoutParams(hlp);
+            target.addView(header);
             List<LayoutSlot> row = new ArrayList<>();
             int span = 0;
             for (String key : extra) {
@@ -626,6 +788,43 @@ public final class IrRemoteActivity extends Activity {
                 addFullRow(target, targetRemote, row);
             }
         }
+    }
+
+    private void addLayoutRow(LinearLayout target, IrRemote targetRemote, IrLayout.Row layoutRow) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setWeightSum(IrLayout.COLUMNS);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rlp.bottomMargin = dp(4);
+        row.setLayoutParams(rlp);
+        for (IrLayout.Cell cell : layoutRow.cells) {
+            boolean hasButton = cell.hasKey() && targetRemote.has(cell.key);
+            if (hasButton) {
+                Button b = new Button(this);
+                b.setText(labelFor(cell.key));
+                b.setAllCaps(false);
+                b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                b.setTextColor(textColorFor(cell.key));
+                b.setBackgroundResource(R.drawable.glass_outline_chip);
+                b.setPadding(dp(2), 0, dp(2), 0);
+                final String key = cell.key;
+                b.setOnClickListener(v -> sendKey(targetRemote, key));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(50), cell.span);
+                lp.setMarginStart(dp(2));
+                lp.setMarginEnd(dp(2));
+                row.addView(b, lp);
+            } else {
+                View spacer = new View(this);
+                row.addView(spacer, new LinearLayout.LayoutParams(0, dp(50), cell.span));
+            }
+        }
+        int slack = layoutRow.slack();
+        if (slack > 0) {
+            View spacer = new View(this);
+            row.addView(spacer, new LinearLayout.LayoutParams(0, dp(50), slack));
+        }
+        target.addView(row);
     }
 
     private void addFullRow(LinearLayout target, IrRemote targetRemote,
@@ -670,7 +869,7 @@ public final class IrRemoteActivity extends Activity {
         target.addView(row);
     }
 
-    private int textColorFor(String key) {
+    static int textColorFor(String key) {
         switch (key) {
             case "red":
                 return 0xFFFF6B6B;
@@ -689,7 +888,7 @@ public final class IrRemoteActivity extends Activity {
         }
     }
 
-    private String labelFor(String key) {
+    static String labelFor(String key) {
         switch (key) {
             case "power":
                 return "PWR";
@@ -749,6 +948,10 @@ public final class IrRemoteActivity extends Activity {
     }
 
     private void sendKey(IrRemote target, String key) {
+        sendKey(target, key, true);
+    }
+
+    private void sendKey(IrRemote target, String key, boolean haptic) {
         if (target == null || emitter == null) {
             return;
         }
@@ -760,7 +963,136 @@ public final class IrRemoteActivity extends Activity {
             Toast.makeText(this, R.string.ir_no_emitter, Toast.LENGTH_SHORT).show();
             return;
         }
+        if (haptic) {
+            performHaptic();
+        }
         emitter.send(signal);
+    }
+
+    private void performHaptic() {
+        View anchor = contentHost != null ? contentHost : getWindow().getDecorView();
+        if (anchor != null) {
+            anchor.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        }
+    }
+
+    /** Armed highlight while swiping + double-blink when the channel key fires. */
+    private final class MiniChannelVisual {
+        private final Button up;
+        private final Button down;
+        private boolean armedUp;
+        private boolean armedDown;
+        private boolean blinkingUp;
+        private boolean blinkingDown;
+        private int genUp;
+        private int genDown;
+
+        MiniChannelVisual(Button up, Button down) {
+            this.up = up;
+            this.down = down;
+        }
+
+        void preview(int direction) {
+            applyArmed(true, direction > 0, up);
+            applyArmed(false, direction < 0, down);
+        }
+
+        void end() {
+            applyArmed(true, false, up);
+            applyArmed(false, false, down);
+        }
+
+        void flash(int direction) {
+            boolean isUp = direction > 0;
+            Button b = isUp ? up : down;
+            applyArmed(isUp, false, b);
+            int gen = isUp ? ++genUp : ++genDown;
+            if (isUp) {
+                blinkingUp = true;
+            } else {
+                blinkingDown = true;
+            }
+            b.animate().cancel();
+            blinkStage(b, isUp, gen, 0);
+        }
+
+        private void blinkStage(Button b, boolean isUp, int gen, int stage) {
+            if (!stillCurrent(isUp, gen)) {
+                return;
+            }
+            float alpha;
+            float scale;
+            long duration;
+            switch (stage) {
+                case 0:
+                    alpha = 0.35f;
+                    scale = 0.96f;
+                    duration = 55;
+                    break;
+                case 1:
+                    alpha = 1f;
+                    scale = 1f;
+                    duration = 85;
+                    break;
+                case 2:
+                    alpha = 0.4f;
+                    scale = 0.96f;
+                    duration = 55;
+                    break;
+                default:
+                    alpha = 1f;
+                    scale = 1f;
+                    duration = 120;
+                    break;
+            }
+            b.animate().alpha(alpha).scaleX(scale).scaleY(scale).setDuration(duration)
+                    .withEndAction(() -> {
+                        if (stage >= 3) {
+                            finishBlink(b, isUp, gen);
+                        } else {
+                            blinkStage(b, isUp, gen, stage + 1);
+                        }
+                    })
+                    .start();
+        }
+
+        private void finishBlink(Button b, boolean isUp, int gen) {
+            if (!stillCurrent(isUp, gen)) {
+                return;
+            }
+            if (isUp) {
+                blinkingUp = false;
+            } else {
+                blinkingDown = false;
+            }
+            boolean armed = isUp ? armedUp : armedDown;
+            b.setAlpha(armed ? 0.72f : 1f);
+            b.setScaleX(armed ? 0.97f : 1f);
+            b.setScaleY(armed ? 0.97f : 1f);
+        }
+
+        private boolean stillCurrent(boolean isUp, int gen) {
+            return isUp ? gen == genUp : gen == genDown;
+        }
+
+        private void applyArmed(boolean isUp, boolean armed, Button b) {
+            boolean current = isUp ? armedUp : armedDown;
+            if (current == armed) {
+                return;
+            }
+            if (isUp) {
+                armedUp = armed;
+            } else {
+                armedDown = armed;
+            }
+            boolean blinking = isUp ? blinkingUp : blinkingDown;
+            if (blinking) {
+                return;
+            }
+            b.setAlpha(armed ? 0.72f : 1f);
+            b.setScaleX(armed ? 0.97f : 1f);
+            b.setScaleY(armed ? 0.97f : 1f);
+        }
     }
 
     private static boolean isVolumeKey(int keyCode) {
@@ -772,7 +1104,8 @@ public final class IrRemoteActivity extends Activity {
         if (isVolumeKey(keyCode) && remote != null && remote.hasVolumePair()) {
             long now = SystemClock.uptimeMillis();
             if (event.getRepeatCount() == 0 || now - lastVolumeRepeat >= VOLUME_REPEAT_MS) {
-                sendKey(remote, keyCode == KeyEvent.KEYCODE_VOLUME_UP ? "vol_up" : "vol_down");
+                sendKey(remote, keyCode == KeyEvent.KEYCODE_VOLUME_UP ? "vol_up" : "vol_down",
+                        event.getRepeatCount() == 0);
                 lastVolumeRepeat = now;
             }
             return true;
@@ -788,51 +1121,13 @@ public final class IrRemoteActivity extends Activity {
         return super.onKeyUp(keyCode, event);
     }
 
-    private List<LayoutVariant> getTvLayouts() {
-        if (tvLayouts != null) {
-            return tvLayouts;
+    @Override
+    public void onBackPressed() {
+        if (editing) {
+            exitEditMode();
+            return;
         }
-        List<LayoutVariant> out = new ArrayList<>();
-        try (InputStream in = getAssets().open(IrCatalogUnpacker.ASSET_LAYOUTS)) {
-            ByteArrayOutputStream buf = new ByteArrayOutputStream();
-            byte[] chunk = new byte[8192];
-            int n;
-            while ((n = in.read(chunk)) > 0) {
-                buf.write(chunk, 0, n);
-            }
-            JSONObject root = new JSONObject(new String(buf.toByteArray(), StandardCharsets.UTF_8));
-            JSONObject tv = root.getJSONObject("types").getJSONObject("TV");
-            JSONArray variants = tv.getJSONArray("variants");
-            for (int i = 0; i < variants.length(); i++) {
-                JSONObject v = variants.getJSONObject(i);
-                JSONArray keysJson = v.getJSONArray("keys");
-                List<String> keys = new ArrayList<>();
-                for (int k = 0; k < keysJson.length(); k++) {
-                    keys.add(keysJson.getString(k));
-                }
-                JSONArray rowsJson = v.getJSONArray("rows");
-                List<List<LayoutSlot>> rows = new ArrayList<>();
-                for (int r = 0; r < rowsJson.length(); r++) {
-                    JSONArray rowJson = rowsJson.getJSONArray(r);
-                    List<LayoutSlot> row = new ArrayList<>();
-                    for (int s = 0; s < rowJson.length(); s++) {
-                        JSONObject slotJson = rowJson.getJSONObject(s);
-                        int span = slotJson.optInt("span", 4);
-                        if (slotJson.optBoolean("spacer", false)) {
-                            row.add(new LayoutSlot(null, span, true));
-                        } else {
-                            row.add(new LayoutSlot(slotJson.getString("key"), span, false));
-                        }
-                    }
-                    rows.add(row);
-                }
-                out.add(new LayoutVariant(keys, rows));
-            }
-        } catch (Exception ignored) {
-            // Fall back to a plain grid of all buttons.
-        }
-        tvLayouts = out;
-        return tvLayouts;
+        super.onBackPressed();
     }
 
     private int dp(int v) {
@@ -842,6 +1137,10 @@ public final class IrRemoteActivity extends Activity {
     @Override
     protected void onDestroy() {
         destroyed = true;
+        if (editor != null) {
+            editor.dispose();
+            editor = null;
+        }
         if (emitter != null) {
             emitter.shutdown();
         }
@@ -873,13 +1172,4 @@ public final class IrRemoteActivity extends Activity {
         }
     }
 
-    private static final class LayoutVariant {
-        final List<String> keys;
-        final List<List<LayoutSlot>> rows;
-
-        LayoutVariant(List<String> keys, List<List<LayoutSlot>> rows) {
-            this.keys = keys;
-            this.rows = rows;
-        }
-    }
 }

@@ -21,13 +21,23 @@ final class ChannelSwipeLayout extends LinearLayout {
         void onChannelSwipe(int direction);
     }
 
+    /** Optional visual feedback for the mini-remote channel buttons. */
+    interface FeedbackListener {
+        /** Direction being swiped right now: +1 up, -1 down, 0 none. */
+        void onChannelPreview(int direction);
+
+        void onChannelEnd();
+    }
+
     private final int touchSlop;
     private final int stepPx;
     private Listener listener;
+    private FeedbackListener feedback;
     private float downX;
     private float downY;
     private boolean swiping;
     private boolean fired;
+    private int previewDir;
 
     ChannelSwipeLayout(Context context, int stepDp) {
         super(context);
@@ -41,6 +51,10 @@ final class ChannelSwipeLayout extends LinearLayout {
         this.listener = listener;
     }
 
+    void setFeedbackListener(FeedbackListener feedback) {
+        this.feedback = feedback;
+    }
+
     @Override
     public boolean onInterceptTouchEvent(MotionEvent ev) {
         switch (ev.getActionMasked()) {
@@ -49,6 +63,7 @@ final class ChannelSwipeLayout extends LinearLayout {
                 downY = ev.getY();
                 swiping = false;
                 fired = false;
+                previewDir = 0;
                 // Keep an enclosing ScrollView from stealing vertical swipes, but
                 // don't block a gallery pager's horizontal page switching.
                 if (hasScrollingParent() && getParent() != null) {
@@ -63,6 +78,7 @@ final class ChannelSwipeLayout extends LinearLayout {
                 float dy = ev.getY() - downY;
                 if (Math.abs(dy) > touchSlop && Math.abs(dy) > Math.abs(dx)) {
                     swiping = true;
+                    updatePreview(dy);
                     maybeFire(dy);
                     return true;
                 }
@@ -77,10 +93,10 @@ final class ChannelSwipeLayout extends LinearLayout {
                         return true;
                     }
                 }
-                swiping = false;
+                finishGesture();
                 return false;
             case MotionEvent.ACTION_CANCEL:
-                swiping = false;
+                finishGesture();
                 return false;
             default:
                 return false;
@@ -90,22 +106,54 @@ final class ChannelSwipeLayout extends LinearLayout {
     @Override
     public boolean onTouchEvent(MotionEvent ev) {
         switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                downX = ev.getX();
+                downY = ev.getY();
+                return true;
             case MotionEvent.ACTION_MOVE:
+                float dy = ev.getY() - downY;
                 if (!fired) {
-                    maybeFire(ev.getY() - downY);
+                    updatePreview(dy);
+                    maybeFire(dy);
                 }
                 return true;
             case MotionEvent.ACTION_UP:
                 if (!fired) {
                     maybeFire(ev.getY() - downY);
                 }
-                swiping = false;
+                finishGesture();
                 return true;
             case MotionEvent.ACTION_CANCEL:
-                swiping = false;
+                finishGesture();
                 return true;
             default:
                 return true;
+        }
+    }
+
+    private void updatePreview(float dy) {
+        int dir = 0;
+        if (Math.abs(dy) > touchSlop) {
+            dir = dy < 0 ? 1 : -1;
+        }
+        if (dir != previewDir) {
+            previewDir = dir;
+            if (feedback != null) {
+                feedback.onChannelPreview(dir);
+            }
+        }
+    }
+
+    private void finishGesture() {
+        swiping = false;
+        if (previewDir != 0) {
+            previewDir = 0;
+            if (feedback != null) {
+                feedback.onChannelPreview(0);
+            }
+        }
+        if (feedback != null) {
+            feedback.onChannelEnd();
         }
     }
 
@@ -125,6 +173,12 @@ final class ChannelSwipeLayout extends LinearLayout {
             return;
         }
         fired = true;
+        if (previewDir != 0) {
+            previewDir = 0;
+            if (feedback != null) {
+                feedback.onChannelPreview(0);
+            }
+        }
         if (listener != null) {
             listener.onChannelSwipe(dy < 0 ? 1 : -1);
         }
