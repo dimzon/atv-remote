@@ -120,4 +120,12 @@
     <string name="ir_save_remote">Захаваць у спіс</string>
     <string name="ir_remote_saved">Пульт захаваны</string>
     <string name="ir_candidate_title">%1$s · %2$d/%3$d</string>
+    <string name="ir_wizard_group_status">Група %1$d з %2$d · у групе: %3$d · засталося пультів: %4$d</string>
+    <string name="ir_wizard_refine_status">Удакладненне па гучнасці · тэст «%1$s» · пультоў: %2$d (так: %3$d / не: %4$d)</string>
+    <string name="ir_wizard_signal_vol_up">Гучнасць +</string>
+    <string name="ir_wizard_signal_vol_down">Гучнасць −</string>
+    <string name="ir_wizard_signal_mute">Mute</string>
+    <string name="ir_wizard_undo">Крок назад</string>
+    <string name="ir_wizard_stop">Спыніць</string>
+    <string name="ir_wizard_continue">Працягнуць</string>
 </resources>

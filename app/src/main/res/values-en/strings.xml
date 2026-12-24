@@ -120,4 +120,12 @@
     <string name="ir_save_remote">Save to list</string>
     <string name="ir_remote_saved">Remote saved</string>
     <string name="ir_candidate_title">%1$s · %2$d/%3$d</string>
+    <string name="ir_wizard_group_status">Group %1$d of %2$d · in group: %3$d · remotes left: %4$d</string>
+    <string name="ir_wizard_refine_status">Refining by volume · test “%1$s” · remotes: %2$d (yes: %3$d / no: %4$d)</string>
+    <string name="ir_wizard_signal_vol_up">Volume +</string>
+    <string name="ir_wizard_signal_vol_down">Volume −</string>
+    <string name="ir_wizard_signal_mute">Mute</string>
+    <string name="ir_wizard_undo">Undo step</string>
+    <string name="ir_wizard_stop">Stop</string>
+    <string name="ir_wizard_continue">Continue</string>
 </resources>

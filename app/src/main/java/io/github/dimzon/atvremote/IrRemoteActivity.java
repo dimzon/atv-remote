@@ -65,6 +65,9 @@ public final class IrRemoteActivity extends Activity {
     private String candidateQuery = "";
     private int candidateIndex;
     private boolean candidateMode;
+    private boolean cyclic;
+    private int pageSlotCount;
+    private int startSlot;
     private final Map<Integer, IrRemote> candidateRemotes = new HashMap<>();
     private final Set<Integer> loadingCandidates = new HashSet<>();
     private List<LayoutVariant> tvLayouts;
@@ -105,6 +108,21 @@ public final class IrRemoteActivity extends Activity {
             candidateIndex = 0;
         }
         candidateMode = candidateIds != null;
+        if (candidateMode) {
+            int n = candidateIds.length;
+            cyclic = n > 1;
+            if (cyclic) {
+                int cycles = Math.max(3, (200 + n - 1) / n);
+                if ((cycles & 1) == 0) {
+                    cycles++;
+                }
+                pageSlotCount = cycles * n;
+                startSlot = (cycles / 2) * n + candidateIndex;
+            } else {
+                pageSlotCount = n;
+                startSlot = candidateIndex;
+            }
+        }
 
         emitter = new IrEmitter(this);
         preview = !store.isSaved(uid);
@@ -188,14 +206,22 @@ public final class IrRemoteActivity extends Activity {
         pager.setLayoutParams(new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
-        pager.setPageCount(candidateIds.length);
-        pager.setListener(this::onGalleryPageSelected);
+        pager.setPageCount(pageSlotCount);
+        pager.setListener(this::onGallerySlotSelected);
         contentHost.addView(pager);
         showFull = true;
         updateControls();
         updateTitle();
-        pager.setCurrentPage(candidateIndex);
+        pager.setCurrentPage(startSlot);
         updateGalleryWindow();
+    }
+
+    private int logicalOfSlot(int slot) {
+        if (!cyclic || candidateIds == null) {
+            return slot;
+        }
+        int n = candidateIds.length;
+        return ((slot % n) + n) % n;
     }
 
     private void updateControls() {
@@ -242,22 +268,27 @@ public final class IrRemoteActivity extends Activity {
         if (pager == null || candidateIds == null) {
             return;
         }
-        int start = Math.max(0, candidateIndex - 1);
-        int end = Math.min(candidateIds.length - 1, candidateIndex + 1);
+        int slot = pager.getCurrentPage();
+        int start = Math.max(0, slot - 1);
+        int end = Math.min(pageSlotCount - 1, slot + 1);
         pager.retainPages(start, end);
+        Set<Integer> windowLogical = new HashSet<>();
+        for (int s = start; s <= end; s++) {
+            windowLogical.add(logicalOfSlot(s));
+        }
         Iterator<Integer> it = candidateRemotes.keySet().iterator();
         while (it.hasNext()) {
-            int key = it.next();
-            if (key < start || key > end) {
+            if (!windowLogical.contains(it.next())) {
                 it.remove();
             }
         }
-        for (int i = start; i <= end; i++) {
-            IrRemote cached = candidateRemotes.get(i);
+        for (int s = start; s <= end; s++) {
+            int logical = logicalOfSlot(s);
+            IrRemote cached = candidateRemotes.get(logical);
             if (cached == null) {
-                loadCandidateRemote(i);
-            } else if (!pager.hasPage(i)) {
-                pager.setPage(i, buildPageView(cached, isPageFull(cached)));
+                loadCandidateRemote(logical);
+            } else if (!pager.hasPage(s)) {
+                pager.setPage(s, buildPageView(cached, isPageFull(cached)));
             }
         }
     }
@@ -270,9 +301,19 @@ public final class IrRemoteActivity extends Activity {
         updateGalleryWindow();
     }
 
-    private boolean isInGalleryWindow(int index) {
-        return index >= Math.max(0, candidateIndex - 1)
-                && index <= Math.min(candidateIds.length - 1, candidateIndex + 1);
+    private boolean isLogicalInGalleryWindow(int logical) {
+        if (pager == null || candidateIds == null) {
+            return false;
+        }
+        int slot = pager.getCurrentPage();
+        int start = Math.max(0, slot - 1);
+        int end = Math.min(pageSlotCount - 1, slot + 1);
+        for (int s = start; s <= end; s++) {
+            if (logicalOfSlot(s) == logical) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void loadCandidateRemote(int index) {
@@ -308,12 +349,19 @@ public final class IrRemoteActivity extends Activity {
                     }
                     return;
                 }
-                if (!isInGalleryWindow(index)) {
+                if (!isLogicalInGalleryWindow(index)) {
                     return;
                 }
                 candidateRemotes.put(index, result);
-                if (pager != null && !pager.hasPage(index)) {
-                    pager.setPage(index, buildPageView(result, isPageFull(result)));
+                if (pager != null) {
+                    int slot = pager.getCurrentPage();
+                    int start = Math.max(0, slot - 1);
+                    int end = Math.min(pageSlotCount - 1, slot + 1);
+                    for (int s = start; s <= end; s++) {
+                        if (logicalOfSlot(s) == index && !pager.hasPage(s)) {
+                            pager.setPage(s, buildPageView(result, isPageFull(result)));
+                        }
+                    }
                 }
                 if (index == candidateIndex) {
                     applyActiveCandidate(index, result);
@@ -322,19 +370,20 @@ public final class IrRemoteActivity extends Activity {
         });
     }
 
-    private void onGalleryPageSelected(int index) {
-        if (candidateIds == null || index < 0 || index >= candidateIds.length) {
+    private void onGallerySlotSelected(int slot) {
+        if (candidateIds == null || slot < 0 || slot >= pageSlotCount) {
             return;
         }
-        candidateIndex = index;
-        IrRemote next = candidateRemotes.get(index);
+        int logical = logicalOfSlot(slot);
+        candidateIndex = logical;
+        IrRemote next = candidateRemotes.get(logical);
         if (next == null) {
             titleView.setText(getString(R.string.ir_candidate_title,
-                    "…", index + 1, candidateIds.length));
+                    "…", logical + 1, candidateIds.length));
             updateGalleryWindow();
             return;
         }
-        applyActiveCandidate(index, next);
+        applyActiveCandidate(logical, next);
         updateGalleryWindow();
     }
 

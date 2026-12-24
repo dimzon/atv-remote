@@ -45,6 +45,23 @@
             android:background="@drawable/glass_outline_chip" />
     </LinearLayout>
 
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:layout_marginTop="8dp">
+        <Button android:id="@+id/ir_wizard_undo"
+            android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:text="@string/ir_wizard_undo"
+            android:textSize="14sp" android:textColor="#FFE8EAF2"
+            android:background="@drawable/glass_outline_chip"
+            android:visibility="gone" />
+        <Button android:id="@+id/ir_wizard_stop"
+            android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:text="@string/ir_wizard_stop"
+            android:layout_marginStart="8dp" android:textSize="14sp"
+            android:textColor="#FFE8EAF2"
+            android:background="@drawable/glass_outline_chip"
+            android:visibility="gone" />
+    </LinearLayout>
+
     <ListView android:id="@+id/ir_wizard_list"
         android:layout_width="match_parent" android:layout_height="0dp"
         android:layout_weight="1" android:layout_marginTop="8dp"

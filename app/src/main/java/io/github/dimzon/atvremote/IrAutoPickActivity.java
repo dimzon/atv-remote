@@ -34,6 +34,7 @@ public final class IrAutoPickActivity extends Activity {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final List<IrCatalog.Item> resultItems = new ArrayList<>();
+    private final List<StepState> history = new ArrayList<>();
     private IrRemoteStore store;
     private IrEmitter emitter;
     private IrCatalog catalog;
@@ -44,17 +45,63 @@ public final class IrAutoPickActivity extends Activity {
     private Button test;
     private Button yes;
     private Button no;
+    private Button undoButton;
+    private Button stopButton;
     private ListView list;
     private ArrayAdapter<IrCatalog.Item> adapter;
-    private List<Map.Entry<Integer, List<IrCatalog.TestCandidate>>> groups = new ArrayList<>();
+
+    /** Immutable groups sorted by size at wizard start; index == group ordinal. */
+    private List<Map.Entry<Integer, List<IrCatalog.TestCandidate>>> allGroups =
+            new ArrayList<>();
+    private int totalGroups;
+    private int totalCandidates;
+    private int groupPos;
+    private int remaining;
+    private boolean refining;
+    private List<IrCatalog.TestCandidate> refinePool;
     private List<IrCatalog.TestCandidate> currentGroup;
     private List<IrCatalog.TestCandidate> currentNoSet;
-    private List<IrCatalog.TestCandidate> refinePool;
-    private boolean refining;
+    private String refineKey;
+    private int currentSignalId;
     private IrSignal currentSignal;
-    private int remaining;
+    private boolean signalReady;
+    private boolean probeTried;
+    private int probeGeneration;
+    private boolean showingResults;
+    private boolean continueAvailable;
     private boolean destroyed;
     private boolean selecting;
+
+    private static final class StepState {
+        final boolean refining;
+        final int groupPos;
+        final int remaining;
+        final List<IrCatalog.TestCandidate> refinePool;
+        final List<IrCatalog.TestCandidate> currentGroup;
+        final List<IrCatalog.TestCandidate> currentNoSet;
+        final String refineKey;
+        final int currentSignalId;
+
+        StepState(boolean refining, int groupPos, int remaining,
+                  List<IrCatalog.TestCandidate> refinePool,
+                  List<IrCatalog.TestCandidate> currentGroup,
+                  List<IrCatalog.TestCandidate> currentNoSet,
+                  String refineKey, int currentSignalId) {
+            this.refining = refining;
+            this.groupPos = groupPos;
+            this.remaining = remaining;
+            this.refinePool = copy(refinePool);
+            this.currentGroup = copy(currentGroup);
+            this.currentNoSet = copy(currentNoSet);
+            this.refineKey = refineKey;
+            this.currentSignalId = currentSignalId;
+        }
+
+        private static List<IrCatalog.TestCandidate> copy(
+                List<IrCatalog.TestCandidate> src) {
+            return src == null ? null : new ArrayList<>(src);
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -73,6 +120,8 @@ public final class IrAutoPickActivity extends Activity {
         test = findViewById(R.id.ir_wizard_test);
         yes = findViewById(R.id.ir_wizard_yes);
         no = findViewById(R.id.ir_wizard_no);
+        undoButton = findViewById(R.id.ir_wizard_undo);
+        stopButton = findViewById(R.id.ir_wizard_stop);
         list = findViewById(R.id.ir_wizard_list);
         adapter = new ArrayAdapter<IrCatalog.Item>(this, R.layout.item_ir_remote, resultItems) {
             @Override
@@ -89,14 +138,17 @@ public final class IrAutoPickActivity extends Activity {
         list.setOnItemClickListener((parent, view, position, id) ->
                 select(position));
         test.setOnClickListener(v -> {
-            if (currentSignal != null) {
+            if (signalReady && currentSignal != null && !showingResults) {
                 emitter.send(currentSignal);
+                probeTried = true;
                 yes.setEnabled(true);
                 no.setEnabled(true);
             }
         });
         yes.setOnClickListener(v -> onYes());
         no.setOnClickListener(v -> onNo());
+        undoButton.setOnClickListener(v -> undoStep());
+        stopButton.setOnClickListener(v -> onStopOrContinue());
         io.execute(() -> {
             try {
                 File file = IrCatalogUnpacker.ensureCatalog(this);
@@ -141,33 +193,102 @@ public final class IrAutoPickActivity extends Activity {
             }
             g.add(c);
         }
-        groups = new ArrayList<>(bySig.entrySet());
+        List<Map.Entry<Integer, List<IrCatalog.TestCandidate>>> groups =
+                new ArrayList<>(bySig.entrySet());
         Collections.sort(groups, (a, b) ->
                 Integer.compare(b.getValue().size(), a.getValue().size()));
+        allGroups = groups;
+        totalGroups = groups.size();
+        totalCandidates = candidates.size();
+        groupPos = 0;
         remaining = candidates.size();
-        hint.setVisibility(candidates.size() > 500 ? View.VISIBLE : View.GONE);
-        nextGroup();
-    }
-
-    private void nextGroup() {
         refining = false;
         refinePool = null;
         currentGroup = null;
         currentNoSet = null;
-        currentSignal = null;
-        test.setEnabled(false);
-        yes.setEnabled(false);
-        no.setEnabled(false);
-        help.setText(R.string.ir_wizard_help);
-        help.setVisibility(View.VISIBLE);
-        if (groups.isEmpty()) {
+        refineKey = null;
+        history.clear();
+        showingResults = false;
+        continueAvailable = false;
+        startPrimaryGroup();
+    }
+
+    private void startPrimaryGroup() {
+        if (groupPos < 0 || groupPos >= allGroups.size()) {
             showNotFound();
             return;
         }
-        Map.Entry<Integer, List<IrCatalog.TestCandidate>> entry = groups.remove(0);
-        final int sigId = entry.getKey();
-        currentGroup = entry.getValue();
-        status.setText(getString(R.string.ir_wizard_candidates, remaining));
+        refining = false;
+        refinePool = null;
+        refineKey = null;
+        currentNoSet = null;
+        currentGroup = new ArrayList<>(allGroups.get(groupPos).getValue());
+        currentSignalId = allGroups.get(groupPos).getKey();
+        showingResults = false;
+        continueAvailable = false;
+        resultItems.clear();
+        adapter.notifyDataSetChanged();
+        showQuestionUi();
+        loadProbeSignal(currentSignalId);
+    }
+
+    private void showQuestionUi() {
+        showingResults = false;
+        list.setVisibility(View.GONE);
+        test.setVisibility(View.VISIBLE);
+        yes.setVisibility(View.VISIBLE);
+        no.setVisibility(View.VISIBLE);
+        help.setVisibility(View.VISIBLE);
+        hint.setVisibility(!refining && totalCandidates > 500 ? View.VISIBLE : View.GONE);
+        undoButton.setVisibility(View.VISIBLE);
+        undoButton.setEnabled(!history.isEmpty());
+        stopButton.setVisibility(View.VISIBLE);
+        stopButton.setText(R.string.ir_wizard_stop);
+        probeTried = false;
+        test.setEnabled(false);
+        yes.setEnabled(false);
+        no.setEnabled(false);
+        if (refining) {
+            help.setText(R.string.ir_wizard_refine_help);
+            int n = refinePool != null ? refinePool.size() : 0;
+            int yesCount = currentGroup != null ? currentGroup.size() : 0;
+            int noCount = currentNoSet != null ? currentNoSet.size() : 0;
+            status.setText(getString(R.string.ir_wizard_refine_status,
+                    signalLabel(refineKey), n, yesCount, noCount));
+        } else {
+            help.setText(R.string.ir_wizard_help);
+            int groupSize = currentGroup != null ? currentGroup.size() : 0;
+            status.setText(getString(R.string.ir_wizard_group_status,
+                    Math.max(0, groupPos) + 1, Math.max(1, totalGroups),
+                    groupSize, remaining));
+        }
+    }
+
+    private String signalLabel(String key) {
+        if ("vol_up".equals(key)) {
+            return getString(R.string.ir_wizard_signal_vol_up);
+        }
+        if ("vol_down".equals(key)) {
+            return getString(R.string.ir_wizard_signal_vol_down);
+        }
+        if ("mute".equals(key)) {
+            return getString(R.string.ir_wizard_signal_mute);
+        }
+        return key == null ? "" : key;
+    }
+
+    private void disableQuestionButtons() {
+        test.setEnabled(false);
+        yes.setEnabled(false);
+        no.setEnabled(false);
+    }
+
+    private void loadProbeSignal(int sigId) {
+        final int gen = ++probeGeneration;
+        signalReady = false;
+        probeTried = false;
+        currentSignal = null;
+        disableQuestionButtons();
         io.execute(() -> {
             IrSignal sig = null;
             try {
@@ -176,110 +297,118 @@ public final class IrAutoPickActivity extends Activity {
             }
             final IrSignal loaded = sig;
             ui.post(() -> {
-                if (destroyed) {
+                if (destroyed || gen != probeGeneration) {
                     return;
                 }
                 currentSignal = loaded;
                 if (loaded == null) {
-                    // Cannot transmit this group's signal; skip it.
-                    remaining -= currentGroup.size();
-                    currentGroup = null;
-                    nextGroup();
+                    handleProbeLoadFailed();
                     return;
                 }
-                test.setEnabled(true);
+                signalReady = true;
+                if (!showingResults) {
+                    test.setEnabled(true);
+                }
             });
         });
     }
 
+    private void handleProbeLoadFailed() {
+        if (refining) {
+            List<IrCatalog.TestCandidate> fallback = currentNoSet;
+            currentGroup = null;
+            currentNoSet = null;
+            currentSignalId = 0;
+            if (fallback == null || !startRefinePool(fallback)) {
+                showResults(fallback == null ? new ArrayList<>() : fallback, true);
+            }
+        } else {
+            remaining -= currentGroup != null ? currentGroup.size() : 0;
+            currentGroup = null;
+            groupPos++;
+            if (groupPos < allGroups.size()) {
+                startPrimaryGroup();
+            } else {
+                showNotFound();
+            }
+        }
+    }
+
+    private StepState snapshot() {
+        return new StepState(refining, groupPos, remaining, refinePool,
+                currentGroup, currentNoSet, refineKey, currentSignalId);
+    }
+
     private void onNo() {
-        if (currentGroup == null) {
+        if (showingResults || currentGroup == null || !probeTried) {
             return;
         }
+        disableQuestionButtons();
+        history.add(snapshot());
+        currentSignal = null;
+        signalReady = false;
         if (!refining) {
             remaining -= currentGroup.size();
             currentGroup = null;
-            currentNoSet = null;
-            currentSignal = null;
-            nextGroup();
+            groupPos++;
+            if (groupPos < allGroups.size()) {
+                startPrimaryGroup();
+            } else {
+                showNotFound();
+            }
             return;
         }
-        refinePool = currentNoSet;
+        List<IrCatalog.TestCandidate> nextPool = currentNoSet;
         currentGroup = null;
         currentNoSet = null;
-        currentSignal = null;
-        test.setEnabled(false);
-        yes.setEnabled(false);
-        no.setEnabled(false);
-        if (!nextRefineProbe()) {
-            showResults(refinePool);
+        if (!startRefinePool(nextPool)) {
+            showResults(nextPool == null ? new ArrayList<>() : nextPool, true);
         }
     }
 
     private void onYes() {
-        if (currentGroup == null) {
+        if (showingResults || currentGroup == null || !probeTried) {
             return;
         }
+        disableQuestionButtons();
+        history.add(snapshot());
+        currentSignal = null;
+        signalReady = false;
         if (!refining) {
             List<IrCatalog.TestCandidate> matched = new ArrayList<>(currentGroup);
             currentGroup = null;
             currentNoSet = null;
-            currentSignal = null;
-            test.setEnabled(false);
-            yes.setEnabled(false);
-            no.setEnabled(false);
-            if (!beginRefine(matched)) {
-                showResults(matched);
+            if (!startRefinePool(matched)) {
+                showResults(matched, true);
             }
             return;
         }
-        refinePool = new ArrayList<>(currentGroup);
+        List<IrCatalog.TestCandidate> nextPool = currentGroup;
         currentGroup = null;
         currentNoSet = null;
-        currentSignal = null;
-        test.setEnabled(false);
-        yes.setEnabled(false);
-        no.setEnabled(false);
-        if (!nextRefineProbe()) {
-            showResults(refinePool);
+        if (!startRefinePool(nextPool)) {
+            showResults(nextPool == null ? new ArrayList<>() : nextPool, true);
         }
     }
 
     /**
-     * Bisection refinement: after the primary test hit, use volume/mute signals
-     * to split the candidate set as close to half as possible on each step.
+     * Starts a refinement probe on the given pool, choosing the vol/mute key
+     * whose split is closest to half. Returns false when no split is possible.
      */
-    private boolean beginRefine(List<IrCatalog.TestCandidate> pool) {
-        if (pool.size() <= 1) {
-            refining = false;
-            return false;
-        }
+    private boolean startRefinePool(List<IrCatalog.TestCandidate> pool) {
         refining = true;
-        refinePool = new ArrayList<>(pool);
-        help.setText(R.string.ir_wizard_refine_help);
-        help.setVisibility(View.VISIBLE);
-        hint.setVisibility(View.GONE);
-        if (!nextRefineProbe()) {
-            refining = false;
-            return false;
-        }
-        return true;
-    }
-
-    private boolean nextRefineProbe() {
+        refinePool = pool == null ? new ArrayList<>() : new ArrayList<>(pool);
         currentGroup = null;
         currentNoSet = null;
-        currentSignal = null;
-        test.setEnabled(false);
-        yes.setEnabled(false);
-        no.setEnabled(false);
-        if (refinePool == null || refinePool.size() <= 1) {
-            refining = false;
+        refineKey = null;
+        currentSignalId = 0;
+        if (refinePool.size() <= 1) {
             return false;
         }
         int n = refinePool.size();
         int bestMin = 0;
         int bestSig = -1;
+        String bestKey = null;
         List<IrCatalog.TestCandidate> bestYes = null;
         List<IrCatalog.TestCandidate> bestNo = null;
         for (String key : new String[]{"vol_up", "vol_down", "mute"}) {
@@ -312,51 +441,86 @@ public final class IrAutoPickActivity extends Activity {
                 }
                 bestMin = mn;
                 bestSig = sig;
+                bestKey = key;
                 bestYes = yesSet;
                 bestNo = noSet;
             }
         }
         if (bestYes == null || bestNo == null) {
-            refining = false;
             return false;
         }
-        final int sigId = bestSig;
         currentGroup = bestYes;
         currentNoSet = bestNo;
-        status.setText(getString(R.string.ir_wizard_refine_candidates, n));
-        io.execute(() -> {
-            IrSignal sig = null;
-            try {
-                sig = catalog.loadSignal(sigId);
-            } catch (RuntimeException ignored) {
-            }
-            final IrSignal loaded = sig;
-            ui.post(() -> {
-                if (destroyed) {
-                    return;
-                }
-                currentSignal = loaded;
-                if (loaded == null) {
-                    refinePool = currentNoSet;
-                    currentGroup = null;
-                    currentNoSet = null;
-                    if (!nextRefineProbe()) {
-                        showResults(refinePool);
-                    }
-                    return;
-                }
-                test.setEnabled(true);
-            });
-        });
+        refineKey = bestKey;
+        currentSignalId = bestSig;
+        showingResults = false;
+        continueAvailable = false;
+        resultItems.clear();
+        adapter.notifyDataSetChanged();
+        showQuestionUi();
+        loadProbeSignal(bestSig);
         return true;
     }
 
-    private void showResults(List<IrCatalog.TestCandidate> pool) {
-        refining = false;
-        refinePool = null;
-        currentGroup = null;
-        currentNoSet = null;
+    private void undoStep() {
+        if (history.isEmpty()) {
+            return;
+        }
+        StepState s = history.remove(history.size() - 1);
+        refining = s.refining;
+        groupPos = s.groupPos;
+        remaining = s.remaining;
+        refinePool = StepState.copy(s.refinePool);
+        currentGroup = StepState.copy(s.currentGroup);
+        currentNoSet = StepState.copy(s.currentNoSet);
+        refineKey = s.refineKey;
+        currentSignalId = s.currentSignalId;
+        showingResults = false;
+        continueAvailable = false;
         currentSignal = null;
+        signalReady = false;
+        resultItems.clear();
+        adapter.notifyDataSetChanged();
+        showQuestionUi();
+        loadProbeSignal(currentSignalId);
+    }
+
+    private void onStopOrContinue() {
+        if (showingResults) {
+            if (continueAvailable) {
+                continueWizard();
+            }
+            return;
+        }
+        List<IrCatalog.TestCandidate> pool = currentPoolForStop();
+        showResults(pool, false);
+    }
+
+    private List<IrCatalog.TestCandidate> currentPoolForStop() {
+        if (refining) {
+            return refinePool == null ? new ArrayList<>() : new ArrayList<>(refinePool);
+        }
+        List<IrCatalog.TestCandidate> pool = new ArrayList<>();
+        for (int i = Math.max(0, groupPos); i < allGroups.size(); i++) {
+            pool.addAll(allGroups.get(i).getValue());
+        }
+        return pool;
+    }
+
+    private void continueWizard() {
+        if (!continueAvailable) {
+            return;
+        }
+        continueAvailable = false;
+        showQuestionUi();
+        if (signalReady && currentSignal != null) {
+            test.setEnabled(true);
+        }
+    }
+
+    private void showResults(List<IrCatalog.TestCandidate> pool, boolean terminal) {
+        showingResults = true;
+        continueAvailable = !terminal;
         List<IrCatalog.Item> matched = new ArrayList<>();
         for (IrCatalog.TestCandidate c : pool) {
             matched.add(c.item);
@@ -379,17 +543,34 @@ public final class IrAutoPickActivity extends Activity {
         hint.setVisibility(View.GONE);
         list.setVisibility(View.VISIBLE);
         adapter.notifyDataSetChanged();
+        undoButton.setVisibility(View.VISIBLE);
+        undoButton.setEnabled(!history.isEmpty());
+        if (continueAvailable) {
+            stopButton.setVisibility(View.VISIBLE);
+            stopButton.setText(R.string.ir_wizard_continue);
+        } else {
+            stopButton.setVisibility(View.GONE);
+        }
     }
 
     private void showNotFound() {
-        refining = false;
+        showingResults = false;
+        continueAvailable = false;
         refinePool = null;
         currentGroup = null;
         currentNoSet = null;
         currentSignal = null;
-        test.setEnabled(false);
-        yes.setEnabled(false);
-        no.setEnabled(false);
+        signalReady = false;
+        probeTried = false;
+        list.setVisibility(View.GONE);
+        hint.setVisibility(View.GONE);
+        test.setVisibility(View.VISIBLE);
+        yes.setVisibility(View.VISIBLE);
+        no.setVisibility(View.VISIBLE);
+        disableQuestionButtons();
+        undoButton.setVisibility(View.VISIBLE);
+        undoButton.setEnabled(!history.isEmpty());
+        stopButton.setVisibility(View.GONE);
         status.setText(R.string.ir_wizard_not_found);
     }
 
@@ -443,8 +624,22 @@ public final class IrAutoPickActivity extends Activity {
     }
 
     @Override
+    public void onBackPressed() {
+        if (showingResults && continueAvailable) {
+            continueWizard();
+            return;
+        }
+        if (!history.isEmpty()) {
+            undoStep();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
     protected void onDestroy() {
         destroyed = true;
+        probeGeneration++;
         if (emitter != null) {
             emitter.shutdown();
         }
