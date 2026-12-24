@@ -77,6 +77,36 @@ mDNS tvQA не объявляет (только их ADB-discovery `_adb-tls-con
 Держать в уме: `/adb` — это shell от shell-UID; используем только для диагностики
 (если вообще используем), в обычной работе пульта он не нужен.
 
+### Дополнительные эндпоинты и параметры (по декомпилу 3.10; сверено с tvQaGPL/docs)
+
+Источник: `C:\Work	vQaGPL\docs\protocol-tvqa-15000.md` (разбор вызовов tvQA 3.10 из того же
+декомпила; проект-потребитель — GPL-аналог tvQaGPL). На живом демоне 3.7 (.21) из этого списка
+проверены `/keyevent`, `/text`, `/touch`, `/swipe`, `/adb`.
+
+- **`/swipe` — расширенные параметры** (вызовы из `CursorLayout`, `GamepadService`, `AdbLibService`):
+  `ax`, `ay` (оси стика/курсора), `exp` (кривая ускорения), `scroll` (значение колеса,
+  AXIS_VSCROLL/HSCROLL), `cam=1` (режим камеры: `action=0&id&x&y&x2&y2&ax&ay`),
+  `source` (по умолчанию touchscreen 4098; `8194` = SOURCE_MOUSE — см. живые результаты ниже),
+  `button`, `meta`, `type`, `long`, `delay`.
+  Примеры вызовов tvQA: `?action&x&y&x2&y2&id&dur`; `?id&x&y&x2&y2&exp&dur&scroll`;
+  `?x&y&ax=0.0&ay=0.0&action&id=0` (CursorLayout — движение виртуального курсора);
+  `?x&y&ax&ay&action&id` (GamepadService — стик);
+  `?cam=1&action=0&id&x&y&x2&y2&ax&ay` (камера).
+- **`/gamepad`** — кнопки геймпада:
+  `?action=<DOWN|UP>&keycode=<int>&meta=<int>&source=769&long=<int>&delay=50`
+  (source 769 = SOURCE_GAMEPAD).
+- **`/native`** — `?injectUinput=<bool>&path=<urlencoded>` (инжект через uinput / файл).
+- **`/task`** — служебные команды: `sendBinder=1000|5000` (IBinder-мост),
+  `screenState=<0..4>`, `monitorOverlay=0|1`, `stopAllEvents=0` (сброс всех событий),
+  `tcpClientOff=<ip>` (отключение TCP-клиента 3.7-пульта), `stopAllEvents`.
+- **`/dream`** — без параметров (Dream/screensaver).
+- **`/exit?adb=false`** — остановка сервера (`nativeControl(4)`; `adb=false` — не трогать ADB).
+
+Замечание к доку: там сказано «только loopback» — но это по URL клиента, а не по bind.
+Живьём проверено: демон 3.7 слушает все интерфейсы (с ПК ходили на 192.168.1.21:15000),
+и сам tvQA 3.7 зовёт чужие боксы по LAN; в 3.10 Java-акцептор `new ServerSocket(15000, 128)`
+тоже на все интерфейсы (см. «HTTP API v2»).
+
 ## REST API (3.10, JSON; часть с POST/PUT/DELETE)
 
 Роутер `C0570s2.J0(method, path, body, query)`. Полный набор путей из роутера:
