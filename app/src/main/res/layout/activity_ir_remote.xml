@@ -23,12 +23,9 @@
         android:textSize="12sp" android:textColor="#FFB0BEC5"
         android:paddingBottom="8dp" />
 
-    <ScrollView android:layout_width="match_parent" android:layout_height="0dp"
-        android:layout_weight="1" android:fillViewport="true">
-        <LinearLayout android:id="@+id/ir_container"
-            android:orientation="vertical" android:layout_width="match_parent"
-            android:layout_height="wrap_content" />
-    </ScrollView>
+    <FrameLayout android:id="@+id/ir_content_host"
+        android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" />
 
     <Button android:id="@+id/ir_save"
         android:layout_width="match_parent" android:layout_height="wrap_content"
