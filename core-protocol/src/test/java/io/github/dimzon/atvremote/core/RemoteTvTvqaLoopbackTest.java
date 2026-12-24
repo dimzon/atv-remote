@@ -1,0 +1,153 @@
+/*
+ * ATV Remote — собственный пульт для старого протокола Android TV Remote.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.dimzon.atvremote.core;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import org.junit.Test;
+
+/**
+ * tvQuickActions против мок-сервера 15000: health-проверка при подключении, клавиши
+ * {@code /keyevent?keycode=&action=} (0 нажатие, 1 отпускание), {@code /task?screenState=},
+ * shell через {@code /adb?cmd=}. Форматы — docs/protocol-tvqa.md + живой daemon .21.
+ */
+public class RemoteTvTvqaLoopbackTest {
+    /** Мок-демон: отвечает как живой (.21), копит path+query каждого запроса. */
+    private static HttpServer startMock(List<String> requests) throws Exception {
+        HttpServer server = HttpServer.create(
+                new java.net.InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", (HttpExchange ex) -> {
+            String target = ex.getRequestURI().getRawPath()
+                    + (ex.getRequestURI().getRawQuery() == null ? "" : "?" + ex.getRequestURI().getRawQuery());
+            requests.add(target);
+            byte[] body;
+            int code;
+            if ("/keyevent".equals(ex.getRequestURI().getRawPath())) {
+                String q = ex.getRequestURI().getQuery();
+                code = q != null && q.contains("keycode=") ? 200 : 500;
+                body = (code == 200 ? "ok" : "Missing or invalid 'keycode'").getBytes();
+            } else if ("/adb".equals(ex.getRequestURI().getRawPath())) {
+                String q = ex.getRequestURI().getQuery();
+                if (q == null || !q.contains("cmd=") || q.equals("cmd=")) {
+                    code = 400;
+                    body = "Missing or invalid command".getBytes();
+                } else if (q.contains("cmd=exit")) {
+                    code = 500;
+                    body = "boom".getBytes();
+                } else {
+                    code = 200;
+                    body = "hello from shell".getBytes();
+                }
+            } else if ("/task".equals(ex.getRequestURI().getRawPath())) {
+                code = 200;
+                body = "ok".getBytes();
+            } else {
+                code = 404;
+                body = "Invalid endpoint".getBytes();
+            }
+            ex.getResponseHeaders().add("Content-Type", "text/plain; charset=utf-8");
+            ex.sendResponseHeaders(code, body.length);
+            try (OutputStream out = ex.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        server.start();
+        return server;
+    }
+
+    @Test
+    public void healthCheckThenKeysTaskShell() throws Exception {
+        final List<String> requests = Collections.synchronizedList(new ArrayList<>());
+        HttpServer server = startMock(requests);
+        final CountDownLatch connected = new CountDownLatch(1);
+        ProtocolLog log = message -> System.out.println("[test] " + message);
+        RemoteTV tv = RemoteTV.create(RemoteTV.TVQA,
+                InetAddress.getLoopbackAddress().getHostAddress(), server.getAddress().getPort(),
+                "Test phone", IdentityStore.generate("Phone"), log, new RemoteTV.Listener() {
+                    @Override public void onState(RemoteTV.State state, String detail) {
+                        if (state == RemoteTV.State.CONNECTED) {
+                            connected.countDown();
+                        }
+                    }
+                    @Override public void onIdentityChanged() { }
+                    @Override public void onVoiceStarted() { }
+                    @Override public void onVoiceStopped() { }
+                    @Override public void onVoiceFailed(String reason) { }
+                });
+        try {
+            assertFalse(tv.supportsVoice());
+            assertFalse("жесты в sendMotion не подтверждены", tv.supportsTouchpad());
+            assertFalse(tv.supportsVoiceSearch());
+            tv.connect();
+            assertTrue("health-проверка должна пройти", connected.await(10, TimeUnit.SECONDS));
+
+            // Первым запросом идёт health-проверка /adb?cmd= — ошибочный ответ без эффектов.
+            assertEquals("/adb?cmd=", requests.get(0));
+
+            // Клавиша: press (action=0) + release (action=1), Android-коды как есть.
+            tv.pressKey(RemoteKey.DPAD_CENTER);
+            tv.releaseKey(RemoteKey.DPAD_CENTER);
+            long deadline = System.currentTimeMillis() + 5000;
+            while (!(requests.contains("/keyevent?keycode=23&action=0")
+                    && requests.contains("/keyevent?keycode=23&action=1"))
+                    && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20);
+            }
+            assertTrue("нажатие: " + requests, requests.contains("/keyevent?keycode=23&action=0"));
+            assertTrue("отпускание: " + requests, requests.contains("/keyevent?keycode=23&action=1"));
+
+            // Экран и shell — публичные фичи tvQA вне контракта RemoteTV.
+            RemoteTvTvqa tvqa = (RemoteTvTvqa) tv;
+            assertTrue(tvqa.taskScreen(2));
+            assertTrue(requests.contains("/task?screenState=2"));
+            assertEquals("hello from shell", tvqa.shell("echo hi"));
+            assertTrue(requests.contains("/adb?cmd=echo+hi"));
+            assertNull(tvqa.shell("exit 1")); // не-2xx → null, не исключение
+        } finally {
+            tv.close();
+            server.stop(0);
+        }
+    }
+
+    @Test
+    public void unreachableDaemonStaysInReconnecting() throws Exception {
+        ProtocolLog log = message -> System.out.println("[test] " + message);
+        RemoteTV tv = RemoteTV.create(RemoteTV.TVQA,
+                InetAddress.getLoopbackAddress().getHostAddress(), 1, // порт без слушателя
+                "Test phone", IdentityStore.generate("Phone"), log, new RemoteTV.Listener() {
+                    @Override public void onState(RemoteTV.State state, String detail) { }
+                    @Override public void onIdentityChanged() { }
+                    @Override public void onVoiceStarted() { }
+                    @Override public void onVoiceStopped() { }
+                    @Override public void onVoiceFailed(String reason) { }
+                });
+        try {
+            tv.setActive(true);
+            tv.connect();
+            long deadline = System.currentTimeMillis() + 5000;
+            while (tv.state() != RemoteTV.State.RECONNECTING
+                    && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20);
+            }
+            assertEquals(RemoteTV.State.RECONNECTING, tv.state());
+            assertFalse(((RemoteTvTvqa) tv).taskScreen(0)); // вне CONNECTED — без запроса и без исключения
+            assertNull(((RemoteTvTvqa) tv).shell("ls"));
+        } finally {
+            tv.close();
+        }
+    }
+}

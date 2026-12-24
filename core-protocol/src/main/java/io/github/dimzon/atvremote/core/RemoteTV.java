@@ -40,6 +40,9 @@ public abstract class RemoteTV implements AutoCloseable {
     /** DroidMote (TCP 2302, текстовые строки; сервер на ТВ с root + uinput). */
     public static final String DROIDMOTE = "droidmote";
 
+    /** tvQuickActions (HTTP к демону «ADB Speed Up», порт 15000; демон ставит сам tvQA). */
+    public static final String TVQA = "tvqa";
+
     public enum State {
         /** Не подключены и не пытаемся. */
         DISCONNECTED,
@@ -176,6 +179,9 @@ public abstract class RemoteTV implements AutoCloseable {
         }
         if (DROIDMOTE.equals(protocol)) {
             return new RemoteTvDroidMote(host, port, clientName, identity, log, listener);
+        }
+        if (TVQA.equals(protocol)) {
+            return new RemoteTvTvqa(host, port, clientName, identity, log, listener);
         }
         throw new IllegalArgumentException("unknown protocol: " + protocol);
     }

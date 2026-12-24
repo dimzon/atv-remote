@@ -1,0 +1,248 @@
+# Протокол tvQuickActions (HTTP API) — восьмой протокол (план)
+
+> Статус: спецификация по декомпилу, реализация не начата. Живая проверка не выполнялась.
+
+tvQuickActions (автор vodik7 / Oleksandr Hamlii, домены `tvdevinfo.com`) — приложение-агент,
+которое пользователь **сам ставит на бокс**. Начиная с 3.7 оно умеет поднимать на боксе
+сетевой API, которым можно управлять снаружи: клавиши, тач/свайпы, скриншоты, shell.
+Для Пассатижей это потенциальный транспорт «восьмой протокол»: если на боксе стоит tvQA,
+наш пульт может работать через его HTTP API без ADB и без сопряжения.
+
+Два examined-образца:
+- **Pro 3.7.0 (4050)** — из Telegram; крэк (testkey + MT Signature Killer), для изучения
+  устройства протокола 3.7-ветки годен, как целевая платформа не рассматриваем.
+- **Direct 3.10.0 (443)** — оригинал (подпись `CN=Oleksandr Hamlii, O=tvDev, C=UA`).
+  Декомпилы: `analysis/tvquickactions/jadx-out` (3.7) и `jadx-out-direct` (3.10),
+  полный отчёт — `analysis/tvquickactions/report.md` (локальные каталоги, в git не входят).
+
+## Условия работы
+
+Сервер **выключен по умолчанию** — владелец должен сам включить его в настройках tvQA.
+Включить remotely мы не можем (прав нет, и не нужно): это условие поддержки, пишем в
+подсказку подключения.
+
+| Версия | Что включает владелец | Чем слушает | Дефолтный порт |
+|---|---|---|---|
+| 3.10 | «HTTP Server» (`http_server_enabled`) | Java `HttpApiServer` в процессе приложения (класс `U3.C0570s2`) | **7878** (`http_server_port`) |
+| 3.10 | опция «ADB Speed Up» (`use_adb_speed_up`) | демон `app_process` (`dev.vodik7.tvquickactions.server.Server`, процесс `:i`), Binder `dev.vodik7.tvquickactions.IServer` | — |
+| 3.10 | + «Listen on legacy port 15000» (`http_server_enable_legacy_port`) | второй акцептор того же HttpApiServer («HttpApiServer-LegacyAcceptor-15000») | 15000 |
+| 3.7 | «ADB Speed Up» | демон app_process с HTTP-сервером в нативе | 15000 |
+| 3.7 | (опция) сырой TCP-пульт | `A3.f` в приложении, `new ServerSocket(port)` — все интерфейсы | **19010** |
+
+Сокеты HTTP на всех интерфейсах (`new ServerSocket(port, 128)`), **аутентификации нет**
+ни в 3.7, ни в 3.10 — единственная проверка: на 15000, если легаси-порт не разрешён,
+ответ `{"error":"legacy_port_disabled"}`. HTTP plaintext.
+
+Семантика флагов 3.10 (`C0497a0.s()`): сервер стартует, если включён хотя бы один из
+`http_server_enabled` / (`use_adb_speed_up` + legacy) / (`use_adb_speed_up` без legacy —
+режим совместимости без открытия портов?). Все три дефолтно false.
+
+## Обнаружение
+
+mDNS tvQA не объявляет (только их ADB-discovery `_adb-tls-connect/_pairing._tcp` — это
+не про их API). Схема для Пассатижей — как для ADB: скан подсети / ручной IP, порты
+**7878, 15000**, fingerprint:
+
+- `GET /api/app-info` (3.10) → JSON с ключами `canPair`, `adbBackend`, `isBinderAlive`,
+  `isServiceConnected`, `isDebuggingEnabled`, `discoveredPort`, `discoveredIp`,
+  `panelMode` — уникальная сигнатура tvQA;
+- `GET /ui` → их веб-пульт (`assets/webui/index.html`);
+- `GET /` → тот же index.html.
+
+404/connection-refused → не tvQA. Порт владельцы могут менять — в карточке устройства
+нужно поле порта (как у нас уже сделано для ADB custom port).
+
+## Legacy HTTP-эндпоинты (GET, 3.7 и 3.10)
+
+Формат: `GET /имя?ключ=значение&…`, ответ `text/plain; charset=utf-8`, ошибки —
+тело `@@ERR@@:<код>:<текст>`. Обслуживает демонная сторона: Java-роутер (`C0570s2.w0`)
+склеивает `путь?query` и передаёт в Binder `IServer.P0()` (транзакция 1) → в демоне
+`nativeDispatch(6, …)` (нативный парсер, имена параметров в либе закодированы).
+Ниже — параметры, подтверждённые артефактами разработчика (строители URL в клиенте 3.7,
+плейсхолдеры их веб-пульта 3.10, парсер их TCP-пульта 3.7).
+
+| Эндпоинт | Параметры (подтверждённые) | Примечание |
+|---|---|---|
+| `/keyevent` | `keycode=<int>` (Android keycode), `action=<0 DOWN\|1 UP>` | из веб-пульта: `keycode=24&action=0` (DOWN) / `action=1` (UP). Остальные ключи парсера (см. TCP-протокол 3.7): `device`, `repeat`, `source`, `scancode`, `flag`, `long`, `meta`, `delay` |
+| `/swipe` | `action=<int>`, `x`, `y`, `x2`, `y2` (float), `id=<int>`, `dur=<мс>` | строитель 3.7: `B()`; прочие ключи парсера: `button`, `scroll`, `source`, `ax`, `ay` |
+| `/touch` | как `/swipe` (тот же парсер) | одноместный тач |
+| `/task` | `screenState=<int>` | 3.7 `g()`: 0 → экран off, 1 → on, 2 → toggle; 3/4 → доп. состояния (семантика уточнить живьём) |
+| `/adb` | `cmd=<urlencoded shell>` | произвольная shell-команда; вывод stdout text/plain. Демон не поднят → **503** `Binder server is not active or reachable` |
+| `/screenshot` | `_t=<мс>` (cache-buster) | ответ `image/png` |
+| `/text`, `/toast`, `/intent`, `/gamepad`, `/native`, `/dream`, `/exit`, `/classes` | пути есть в роутере, параметры не подтверждены | живая проверка |
+
+Держать в уме: `/adb` — это shell от shell-UID; используем только для диагностики
+(если вообще используем), в обычной работе пульта он не нужен.
+
+## REST API (3.10, JSON; часть с POST/PUT/DELETE)
+
+Роутер `C0570s2.J0(method, path, body, query)`. Полный набор путей из роутера:
+
+`/api/app-info`, `/api/settings`, `/api/keycodes` (+`/api/keycodes/<…>`),
+`/api/menus` (+`/api/menu-defaults`, `/api/menus/<uid>`), `/api/mappings`,
+`/api/test-mapping`, `/api/test-action` (POST `{<section>: uid}` — запуск сохранённого
+действия: `adbCommand`, `inputEvent`, `intent`, `httpRequest`, `tcpCommand`, `tapScreen`,
+`btDeviceAction`, `shortcut`, `delay`, `macro`, `webWidget`…),
+`/api/triggers`, `/api/variables` (+`/builtins`, `/test-source`, `/api/variables/<uid>`),
+`/api/tcp-commands`, `/api/tap-screens`, `/api/shortcuts`, `/api/intents` (+`/api/intent-flags`),
+`/api/input-events`, `/api/http-requests`, `/api/delays` (+`/api/delays/<uid>`),
+`/api/bt-device-actions`, `/api/bt-devices`, `/api/adb-commands`,
+`/api/adb/pairing-status`, `POST /api/adb/pairing/start`, `POST /api/adb/pairing/pair`,
+`/api/web-widgets` (+`/upload-zip`, `/upload-html`, `/api/web-widgets/<uid>`),
+`/api/tv-inputs`, `/api/hdmi-inputs`, `/api/input-devices`, `/api/icons` (+`/upload`,
+`/api/icons/file/<имя>`), `/api/activities` (+`/api/activities/icon/<…>`),
+`/api/action-categories?context=…`, `/api/macros-categories`, `/api/logic/…`,
+`/api/res/strings`, `/api/res/drawable/<имя>`.
+
+Веб-пульт: `GET /` и `GET /ui` → `assets/webui/index.html` (Tailwind-SPA, ~650 КБ,
+без WebSocket — только fetch к этим API).
+
+Встроенные переменные (`{имя}` в действиях): `sys.cpu_load`, `sys.cpu_clock`, `sys.cpu_temp`,
+`sys.cpu_governor`, `sys.ram_used_mb`, `sys.ram_total_mb`, `sys.ram_percent`,
+`sys.disk_used_gb`, `sys.disk_total_gb`, `sys.download_speed`, `sys.upload_speed`,
+`sys.connection_type`, `sys.vpn`, `sys.process_count`, `sys.app_memory`, `sys.app_storage`,
+`media.title`, `media.artist`, `media.app`, `media.app_package`, `media.position`,
+`media.duration`, `media.is_live`.
+
+## Сырой TCP-пульт 3.7 (порт 19010) — историческая справка
+
+Плоский текстовый протокол, по строке на команду, префикс — один символ:
+
+- `'0'` + `k=v&…` → KeyEvent: `keycode`, `action`, `device`, `repeat`, `source`,
+  `scancode`, `flag`, `long`, `meta`, `delay`;
+- `'1'` + `k=v&…` → тач **down**: `action`, `button`, `device`, `scroll`, `source`,
+  `x`, `y`, `ax`, `ay`, `id`, `x2`, `y2`;
+- `'2'` + `k=v&…` → тач **up** (те же ключи).
+
+В 3.10 удалён — заменён REST-действиями «TCP command» (`/api/tcp-commands`).
+
+## Внутреннее устройство (чтобы не копать повторно)
+
+- **Демон** (`app_process`, процесс `dev.vodik7.tvquickactions:i`): бутстрап `w3.T` —
+  FakeContext, подмена `ActivityThread$AppBindData.appInfo` на `com.android.shell`,
+  загрузка нативной либы, `setArgV0`, конфиг из argv в формате `k=v&k=v`, stdin-цикл
+  команд (`sys_json`, `screenState`, `volumeFix`…). Инжект событий — из shell-UID.
+- **Binder `dev.vodik7.tvquickactions.IServer`** (`J` — интерфейс, `I` — клиентский
+  proxy, `U3.L` — серверная сторона): транзакция 1 = `P0("путь?query")` (legacy-команды),
+  `i0(cmd)` = `sh -c` с pipe-stdout (это исполняет `/adb`), `g1()` = pipe скриншота,
+  прямые методы инжекта (клавиши/тачи/скроллы, float-координаты), `M1(w,h,name)` —
+  Surface (оверлей курсора «adb_privileged_overlay», `W1/W0` — регистрация/resize).
+- **Натив**: `liba.so` (17.4 МБ в 3.10) — SSL + input-фреймворк (`KeyLayoutMap`) +
+  серверный код; `libd.so` — curl+SSL; `libb/libc.so` — binder-хелперы FPS
+  (`initWithJavaVM`, `setFpsCallback`, `fpsControlCommand`); `libspake2.so` — SPAKE2.
+- **Ремаппинг вендорских кнопок** (знания, не фича): logcat-парсинг `interceptKeyTq
+  keycode=192|219` / `interceptKeyTi keyCode=4062 (TCL→Netflix) | 4020 (TCL→partner)`;
+  CEC-коды → приложения: `0001 01e5` YouTube TV, `0001 01eb` Disney+, `0001 01f0`
+  Bravia Core, `0001 01fb` Crunchyroll, `0001 0247` Netflix (ninja), `0001 01ea` Prime.
+  Производитель-специфичное: Xiaomi — Amazon Ignition/Google TV перезапуск, «soul» —
+  `com.mitv.tvhome.atv`.
+
+## Матрица tvQA-транспорта для Пассатижей (проект)
+
+| Фича | Канал | Комментарий |
+|---|---|---|
+| Клавиши | `/keyevent?keycode=&action=0/1` | подтверждено; DOWN/UP раздельно — hold-репеты делаем сами |
+| Трекпад | клиентская эмуляция → `/keyevent` | как у нас на v2/Zank/DroidMote |
+| Мышь | `/swipe`/`/touch` (float-координаты) | честный абсолютный курсор; живая проверка |
+| Текст | `/text` (параметры TBD) | фолбэк — `/adb?cmd=` (нежелательно), либо keyevent-набор |
+| Голос | распознавание на телефоне (наш c121f23) → текст/ассистент | у tvQA своего голоса нет |
+| Скриншот/сон | `/screenshot`, `/task?screenState=` | для карточки устройства и сна |
+| Запуск приложений | `/intent?…` (TBD) или `/api/intents` + `/api/test-action` (3.10) | |
+
+## Официальная документация (проверено 2026-12-17)
+
+Сайт разработчика: [tvdevinfo.com/tvquickactions](https://tvdevinfo.com/tvquickactions)
+(docs на tvquickactions.com, MkDocs; у него же [atvtools.app](https://atvtools.app/)).
+Входящий HTTP API сервера **не документирован** — разделы сайта описывают только
+исходящие действия: «HTTP request» (GET/POST/PUT/PATCH/DELETE к внешним устройствам,
+шаблоны для Sony IRCC: volume/mute/HDMI), «TCP command» (raw TCP к AV-ресиверам),
+«ADB command», Web widget. Страница Settings → ADB упоминает «ADB speed up» лишь как
+ускорение эмуляции мыши/кнопок, порт 5555 для ADB. Ченджлог подтверждает устройство
+API без деталей эндпоинтов:
+
+- 3.5.0 (2024-07): +PUT/DELETE/PATCH для исходящих request;
+- 3.5.5 (2025-03): «Send to Remote Device» для Intent/Input Event — требует tvQA +
+  включённый «ADB Speed Up» на целевом боксе;
+- 3.8.0 (2026-09): Web UI (mappings/actions/macros), TCP-commands как действия,
+  эмуляция кнопок умеет слать TCP/HTTP и управлять AudioManager;
+- 3.9.0 (2026-11): live-тест действий из Web UI, **экспорт любого действия как cURL**,
+  фикс «delay via HTTP API»;
+- 3.10.0 (2026-12, beta): «Reworked HTTP API server with its own port setting»,
+  15000 опционален («Listen on legacy port 15000»), wireless ADB pairing из Web UI,
+  тест-кнопки для local/remote device, сообщения о недоступности HTTP API/ADB удалённого
+  устройства.
+
+Полезное следствие «export as cURL» (3.9): пользователь может экспортировать своё
+действие в curl — значит формат вызовов API можно уточнить у владельца/на живом боксе
+без декомпила. Наша спецификация выше — единственный известный источник по параметрам
+legacy-эндпоинтов.
+
+## Тема на 4PDA (проверено 2026-12-17 браузером, аккаунт в сессии)
+
+Тема: `4pda.to/forum/index.php?showtopic=1036317` «tvQuickActions - button mapper &
+mouse toggle» (автор темы vodik7, активный хелпер FishBond), 253 страницы (~5050 постов).
+Прочитан хвост (сообщения #5022–#5054) + поиск по всей теме по ключевым словам
+(HTTP API, 7878, 15000, curl, keyevent, TCP, веб/web ui/браузер, сервер, скриншот,
+удаленное устройство). **Собственной документации API в теме нет** — бета 3.10 выложена
+только что, обсуждений эндпоинтов ещё не возникло. Полезное из темы:
+
+- Полный рус. ченджлог 3.10.0(443) (пост FishBond #5046) совпадает с нашим разбором,
+  дополнения: переназначение кнопок D-PAD в выбранных приложениях; меню эмулируют
+  одинарное/длительное/двойное нажатие; hover в режиме курсора; переназначенные жесты
+  выполняются в точке курсора; **tvQA теперь работает без Google Play и на Fire TV**;
+  Direct-версия — авторизация по QR-коду; ⚠️ на Android 14+ APK ставить только через
+  ADB, иначе службу спецвозможностей не включить.
+- Ченджлог 3.5.5 (пост #3337): «Режимы ускорения ADB» = «Независимо + Volume Fix»
+  (фикс громкости: Настройки-Общие «Фикс кнопок громкости» Выкл + «Использовать ADB для
+  громкости» Выкл + «Ускорение ADB» Вкл + режим «Независимо + Volume Fix» + перезагрузка);
+  «Восстановить TCP-порт» для ADB-сервиса (Chromecast/Android 14+); «Отправить на
+  удаленное устройство» в Intent/Input Event (требует tvQA + ADB Speed Up на цели);
+  автоопределение координат при нажатии в действиях курсора.
+- Рестарт tvQA по ADB (пост #5045): `adb shell am force-stop dev.vodik7.tvquickactions`
+  затем `adb shell settings put secure enabled_accessibility_services
+  dev.vodik7.tvquickactions/dev.vodik7.tvquickactions.KeyAccessibilityService`.
+- Подтверждение сообществом: tvQA работает **без** спецвозможностей через ADB-отладку
+  (пост #5040); на Android 14 установка только через ADB (#5046); медиа-коды через shell:
+  85 play/pause, 89 rewind, 90 ffwd (#5052–5053).
+- Ответ автора (#5047): MUTE не работает в YouTube ATV, потому что YouTube добавил свои
+  кнопки громкости и сломал работу на старых Android.
+- GitHub-репозитория у разработчика **нет** (проверено поиском по теме и сети: приложение
+  закрытое, Play + Direct). Все GitHub-ссылки в теме сторонние. Упомянутый FishBond
+  «Github с keyevent» — популярный сторонний справочник
+  [gist arjunv/keyevents.json](https://gist.github.com/arjunv/2bbcca9a1a1c127749f8dcb6d36fb0bc):
+  все Android-коды 0–285 с готовыми `adb shell input keyevent N`, включая TV-кнопки
+  (каналы 166/167, TV/STB/AVR power+input, цветные prog-клавиши, captions/guide/teletext).
+  Годится и как справочник кодов для нашей таблицы `RemoteKey`.
+
+## Ограничения и безопасность
+
+- Включает владелец, сервер по умолчанию выключен — значит поддержка «гостевая»:
+  часть владельцев tvQA сервера не включит.
+- Нет аутентификации, plaintext: любой в LAN управляет боксом. Кастомный порт —
+  единственная пассивная защита; в UI предупредить.
+- `/adb` = shell от shell-UID — небезопасно по определению; для пульта не используем.
+- Крэкнутые Pro 3.7 — не целевая платформа; их legacy HTTP 15000 совместим, но
+  демона может не быть («ADB Speed Up» опционален).
+
+## Живая проверка (план, по правилам AGENTS)
+
+На стенде с tvQA (спросить у владельца — стенд не из списка .21–.24, либо по явной
+команде поставить Direct-сборку на .23/.24-класс бокс):
+
+1. Включить HTTP Server, порт 7878; `curl http://<ip>:7878/api/app-info` — fingerprint.
+2. Обратимые кнопки: `/keyevent?keycode=20&action=0` + `action=1` (вниз), сверить
+   скриншотами до/после (фокус сдвинулся/вернулся), затем D-pad туда-обратно.
+3. Мышь: `/swipe?action=…` малым смещением; сверить по скриншоту положения курсора.
+4. `/text?…` — подобрать параметры (живой ввод в testfield, как для IME-моста).
+5. Зафиксировать в этом файле фактические имена параметров и семантику `screenState` 3/4.
+
+## Реализация (набросок)
+
+- `core-protocol`: `RemoteTvTvqa extends RemoteTV` — HTTP GET на
+  `http://<host>:<port>`, таблица Android keycodes как есть (транслировать не надо —
+  параметр `keycode` принимает Android-код), hold-репеты локально, трекпад/мышь поверх
+  `/keyevent` + `/swipe`.
+- Discovery: `TvqaProbe` (GET `/api/app-info`, таймаут ~500 мс, порты 7878/15000);
+  в карточку устройства — поле порта.
+- Строка в матрице возможностей + иконка протокола (стиль da58d5d), docs/protocol-tvqa.md
+  обновить после живой проверки.
