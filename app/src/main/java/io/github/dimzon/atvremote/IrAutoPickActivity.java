@@ -9,8 +9,10 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.ListView;
@@ -31,6 +33,9 @@ import java.util.concurrent.Executors;
  * TV reacted, and on success lets the user pick among matching remotes.
  */
 public final class IrAutoPickActivity extends Activity {
+    private static final long SCAN_GAP_MS = 50L;
+    private static final long SCAN_WINDOW_MS = 3000L;
+
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final List<IrCatalog.Item> resultItems = new ArrayList<>();
@@ -47,6 +52,8 @@ public final class IrAutoPickActivity extends Activity {
     private Button no;
     private Button undoButton;
     private Button stopButton;
+    private Button scanButton;
+    private Button scanStopButton;
     private ListView list;
     private ArrayAdapter<IrCatalog.Item> adapter;
 
@@ -69,6 +76,10 @@ public final class IrAutoPickActivity extends Activity {
     private int probeGeneration;
     private boolean showingResults;
     private boolean continueAvailable;
+    private volatile boolean scanning;
+    private volatile boolean scanStopRequested;
+    private volatile long scanStopTime;
+    private volatile int scanGeneration;
     private boolean destroyed;
     private boolean selecting;
 
@@ -81,12 +92,17 @@ public final class IrAutoPickActivity extends Activity {
         final List<IrCatalog.TestCandidate> currentNoSet;
         final String refineKey;
         final int currentSignalId;
+        final List<Map.Entry<Integer, List<IrCatalog.TestCandidate>>> allGroups;
+        final int totalGroups;
+        final int totalCandidates;
 
         StepState(boolean refining, int groupPos, int remaining,
                   List<IrCatalog.TestCandidate> refinePool,
                   List<IrCatalog.TestCandidate> currentGroup,
                   List<IrCatalog.TestCandidate> currentNoSet,
-                  String refineKey, int currentSignalId) {
+                  String refineKey, int currentSignalId,
+                  List<Map.Entry<Integer, List<IrCatalog.TestCandidate>>> allGroups,
+                  int totalGroups, int totalCandidates) {
             this.refining = refining;
             this.groupPos = groupPos;
             this.remaining = remaining;
@@ -95,11 +111,29 @@ public final class IrAutoPickActivity extends Activity {
             this.currentNoSet = copy(currentNoSet);
             this.refineKey = refineKey;
             this.currentSignalId = currentSignalId;
+            this.allGroups = new ArrayList<>(allGroups);
+            this.totalGroups = totalGroups;
+            this.totalCandidates = totalCandidates;
         }
 
         private static List<IrCatalog.TestCandidate> copy(
                 List<IrCatalog.TestCandidate> src) {
             return src == null ? null : new ArrayList<>(src);
+        }
+    }
+
+    private static final class ScanEntry {
+        final List<IrCatalog.TestCandidate> candidates;
+        final long startMs;
+        final long endMs;
+        final boolean ok;
+
+        ScanEntry(List<IrCatalog.TestCandidate> candidates, long startMs,
+                  long endMs, boolean ok) {
+            this.candidates = candidates;
+            this.startMs = startMs;
+            this.endMs = endMs;
+            this.ok = ok;
         }
     }
 
@@ -122,6 +156,8 @@ public final class IrAutoPickActivity extends Activity {
         no = findViewById(R.id.ir_wizard_no);
         undoButton = findViewById(R.id.ir_wizard_undo);
         stopButton = findViewById(R.id.ir_wizard_stop);
+        scanButton = findViewById(R.id.ir_wizard_scan);
+        scanStopButton = findViewById(R.id.ir_wizard_scan_stop);
         list = findViewById(R.id.ir_wizard_list);
         adapter = new ArrayAdapter<IrCatalog.Item>(this, R.layout.item_ir_remote, resultItems) {
             @Override
@@ -141,14 +177,23 @@ public final class IrAutoPickActivity extends Activity {
             if (signalReady && currentSignal != null && !showingResults) {
                 emitter.send(currentSignal);
                 probeTried = true;
-                yes.setEnabled(true);
-                no.setEnabled(true);
+                setButtonEnabled(yes, true);
+                setButtonEnabled(no, true);
             }
         });
         yes.setOnClickListener(v -> onYes());
         no.setOnClickListener(v -> onNo());
         undoButton.setOnClickListener(v -> undoStep());
         stopButton.setOnClickListener(v -> onStopOrContinue());
+        scanButton.setOnClickListener(v -> startAutoScan());
+        scanStopButton.setOnClickListener(v -> {
+            if (scanning) {
+                scanStopTime = SystemClock.uptimeMillis();
+                scanStopRequested = true;
+                setButtonEnabled(scanStopButton, false);
+            }
+        });
+        disableQuestionButtons();
         io.execute(() -> {
             try {
                 File file = IrCatalogUnpacker.ensureCatalog(this);
@@ -184,19 +229,8 @@ public final class IrAutoPickActivity extends Activity {
             showNotFound();
             return;
         }
-        Map<Integer, List<IrCatalog.TestCandidate>> bySig = new LinkedHashMap<>();
-        for (IrCatalog.TestCandidate c : candidates) {
-            List<IrCatalog.TestCandidate> g = bySig.get(c.testSigId);
-            if (g == null) {
-                g = new ArrayList<>();
-                bySig.put(c.testSigId, g);
-            }
-            g.add(c);
-        }
         List<Map.Entry<Integer, List<IrCatalog.TestCandidate>>> groups =
-                new ArrayList<>(bySig.entrySet());
-        Collections.sort(groups, (a, b) ->
-                Integer.compare(b.getValue().size(), a.getValue().size()));
+                groupCandidates(candidates);
         allGroups = groups;
         totalGroups = groups.size();
         totalCandidates = candidates.size();
@@ -211,6 +245,210 @@ public final class IrAutoPickActivity extends Activity {
         showingResults = false;
         continueAvailable = false;
         startPrimaryGroup();
+    }
+
+    private static List<Map.Entry<Integer, List<IrCatalog.TestCandidate>>> groupCandidates(
+            List<IrCatalog.TestCandidate> pool) {
+        Map<Integer, List<IrCatalog.TestCandidate>> bySig = new LinkedHashMap<>();
+        for (IrCatalog.TestCandidate c : pool) {
+            List<IrCatalog.TestCandidate> g = bySig.get(c.testSigId);
+            if (g == null) {
+                g = new ArrayList<>();
+                bySig.put(c.testSigId, g);
+            }
+            g.add(c);
+        }
+        List<Map.Entry<Integer, List<IrCatalog.TestCandidate>>> groups =
+                new ArrayList<>(bySig.entrySet());
+        Collections.sort(groups, (a, b) -> {
+            boolean pa = isPowerGroup(a.getValue());
+            boolean pb = isPowerGroup(b.getValue());
+            if (pa != pb) {
+                return pa ? -1 : 1;
+            }
+            return Integer.compare(b.getValue().size(), a.getValue().size());
+        });
+        return groups;
+    }
+
+    private static boolean isPowerGroup(List<IrCatalog.TestCandidate> group) {
+        if (group == null) {
+            return false;
+        }
+        for (IrCatalog.TestCandidate c : group) {
+            if ("power".equals(c.testKey) || "power_off".equals(c.testKey)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void setupReducedPool(List<IrCatalog.TestCandidate> pool) {
+        List<Map.Entry<Integer, List<IrCatalog.TestCandidate>>> groups =
+                groupCandidates(pool);
+        allGroups = groups;
+        totalGroups = groups.size();
+        totalCandidates = pool.size();
+        groupPos = 0;
+        remaining = pool.size();
+        refining = false;
+        refinePool = null;
+        currentGroup = null;
+        currentNoSet = null;
+        refineKey = null;
+        showingResults = false;
+        continueAvailable = false;
+        resultItems.clear();
+        adapter.notifyDataSetChanged();
+        startPrimaryGroup();
+    }
+
+    private void startAutoScan() {
+        if (scanning || refining || showingResults || allGroups.isEmpty()) {
+            return;
+        }
+        if (!emitter.isAvailable()) {
+            Toast.makeText(this, R.string.ir_no_emitter, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int startGroup = Math.max(0, groupPos);
+        if (startGroup >= allGroups.size()) {
+            return;
+        }
+        final List<Integer> sigIds = new ArrayList<>();
+        final List<List<IrCatalog.TestCandidate>> targetGroups = new ArrayList<>();
+        for (int i = startGroup; i < allGroups.size(); i++) {
+            sigIds.add(allGroups.get(i).getKey());
+            targetGroups.add(new ArrayList<>(allGroups.get(i).getValue()));
+        }
+        final int total = targetGroups.size();
+        setKeepScreenOn(true);
+        scanning = true;
+        scanStopRequested = false;
+        scanStopTime = 0;
+        final int gen = ++scanGeneration;
+        probeGeneration++;
+        signalReady = false;
+        probeTried = false;
+        currentSignal = null;
+        disableQuestionButtons();
+        test.setVisibility(View.GONE);
+        yes.setVisibility(View.GONE);
+        no.setVisibility(View.GONE);
+        help.setVisibility(View.GONE);
+        hint.setVisibility(View.GONE);
+        undoButton.setVisibility(View.GONE);
+        stopButton.setVisibility(View.GONE);
+        scanButton.setVisibility(View.GONE);
+        list.setVisibility(View.GONE);
+        scanStopButton.setVisibility(View.VISIBLE);
+        setButtonEnabled(scanStopButton, true);
+        status.setText(getString(R.string.ir_wizard_scan_status, 1, total));
+        io.execute(() -> {
+            List<ScanEntry> entries = new ArrayList<>();
+            for (int i = 0; i < targetGroups.size(); i++) {
+                if (destroyed || gen != scanGeneration || scanStopRequested) {
+                    break;
+                }
+                final int pos = i + 1;
+                ui.post(() -> {
+                    if (!destroyed && gen == scanGeneration && scanning) {
+                        status.setText(getString(R.string.ir_wizard_scan_status, pos, total));
+                    }
+                });
+                IrSignal sig = null;
+                try {
+                    sig = catalog.loadSignal(sigIds.get(i));
+                } catch (RuntimeException ignored) {
+                }
+                if (sig == null) {
+                    entries.add(new ScanEntry(targetGroups.get(i), 0, 0, false));
+                    continue;
+                }
+                long start = SystemClock.uptimeMillis();
+                boolean ok = emitter.transmitBlocking(sig);
+                long end = SystemClock.uptimeMillis();
+                entries.add(new ScanEntry(targetGroups.get(i), start, end, ok));
+                if (i + 1 >= targetGroups.size()) {
+                    break;
+                }
+                long until = end + SCAN_GAP_MS;
+                while (SystemClock.uptimeMillis() < until) {
+                    if (destroyed || gen != scanGeneration || scanStopRequested) {
+                        break;
+                    }
+                    try {
+                        Thread.sleep(10L);
+                    } catch (InterruptedException e) {
+                        break;
+                    }
+                }
+            }
+            final List<ScanEntry> result = entries;
+            ui.post(() -> {
+                if (destroyed || gen != scanGeneration) {
+                    return;
+                }
+                onScanFinished(result);
+            });
+        });
+    }
+
+    private void setKeepScreenOn(boolean on) {
+        if (on) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+    }
+
+    private void cancelAutoScan() {
+        scanGeneration++;
+        scanning = false;
+        scanStopRequested = false;
+        setKeepScreenOn(false);
+        showQuestionUi();
+        loadProbeSignal(currentSignalId);
+    }
+
+    private void onScanFinished(List<ScanEntry> entries) {
+        scanning = false;
+        setKeepScreenOn(false);
+        setButtonEnabled(scanStopButton, true);
+        scanStopButton.setVisibility(View.GONE);
+        boolean stopped = scanStopRequested;
+        long stopTime = scanStopTime;
+        scanStopRequested = false;
+        if (!stopped) {
+            showNotFound();
+            return;
+        }
+        long windowStart = stopTime - SCAN_WINDOW_MS;
+        Map<Integer, IrCatalog.TestCandidate> poolMap = new LinkedHashMap<>();
+        int windowGroups = 0;
+        for (ScanEntry e : entries) {
+            if (!e.ok || e.endMs < windowStart) {
+                continue;
+            }
+            windowGroups++;
+            for (IrCatalog.TestCandidate c : e.candidates) {
+                int rid = c.item.remoteId;
+                if (!poolMap.containsKey(rid)) {
+                    poolMap.put(rid, c);
+                }
+            }
+        }
+        List<IrCatalog.TestCandidate> pool = new ArrayList<>(poolMap.values());
+        if (pool.isEmpty()) {
+            Toast.makeText(this, R.string.ir_wizard_scan_empty, Toast.LENGTH_SHORT).show();
+            showQuestionUi();
+            loadProbeSignal(currentSignalId);
+            return;
+        }
+        Toast.makeText(this, getString(R.string.ir_wizard_scan_done, windowGroups, pool.size()),
+                Toast.LENGTH_LONG).show();
+        history.add(snapshot());
+        setupReducedPool(pool);
     }
 
     private void startPrimaryGroup() {
@@ -241,13 +479,16 @@ public final class IrAutoPickActivity extends Activity {
         help.setVisibility(View.VISIBLE);
         hint.setVisibility(!refining && totalCandidates > 500 ? View.VISIBLE : View.GONE);
         undoButton.setVisibility(View.VISIBLE);
-        undoButton.setEnabled(!history.isEmpty());
+        setButtonEnabled(undoButton, !history.isEmpty());
         stopButton.setVisibility(View.VISIBLE);
         stopButton.setText(R.string.ir_wizard_stop);
+        scanStopButton.setVisibility(View.GONE);
+        scanButton.setVisibility(refining ? View.GONE : View.VISIBLE);
+        setButtonEnabled(scanButton, true);
         probeTried = false;
-        test.setEnabled(false);
-        yes.setEnabled(false);
-        no.setEnabled(false);
+        setButtonEnabled(test, false);
+        setButtonEnabled(yes, false);
+        setButtonEnabled(no, false);
         if (refining) {
             help.setText(R.string.ir_wizard_refine_help);
             int n = refinePool != null ? refinePool.size() : 0;
@@ -277,10 +518,18 @@ public final class IrAutoPickActivity extends Activity {
         return key == null ? "" : key;
     }
 
+    private static void setButtonEnabled(Button button, boolean enabled) {
+        if (button == null) {
+            return;
+        }
+        button.setEnabled(enabled);
+        button.setAlpha(enabled ? 1f : 0.35f);
+    }
+
     private void disableQuestionButtons() {
-        test.setEnabled(false);
-        yes.setEnabled(false);
-        no.setEnabled(false);
+        setButtonEnabled(test, false);
+        setButtonEnabled(yes, false);
+        setButtonEnabled(no, false);
     }
 
     private void loadProbeSignal(int sigId) {
@@ -307,7 +556,7 @@ public final class IrAutoPickActivity extends Activity {
                 }
                 signalReady = true;
                 if (!showingResults) {
-                    test.setEnabled(true);
+                    setButtonEnabled(test, true);
                 }
             });
         });
@@ -336,7 +585,8 @@ public final class IrAutoPickActivity extends Activity {
 
     private StepState snapshot() {
         return new StepState(refining, groupPos, remaining, refinePool,
-                currentGroup, currentNoSet, refineKey, currentSignalId);
+                currentGroup, currentNoSet, refineKey, currentSignalId,
+                allGroups, totalGroups, totalCandidates);
     }
 
     private void onNo() {
@@ -475,6 +725,9 @@ public final class IrAutoPickActivity extends Activity {
         currentNoSet = StepState.copy(s.currentNoSet);
         refineKey = s.refineKey;
         currentSignalId = s.currentSignalId;
+        allGroups = new ArrayList<>(s.allGroups);
+        totalGroups = s.totalGroups;
+        totalCandidates = s.totalCandidates;
         showingResults = false;
         continueAvailable = false;
         currentSignal = null;
@@ -514,7 +767,7 @@ public final class IrAutoPickActivity extends Activity {
         continueAvailable = false;
         showQuestionUi();
         if (signalReady && currentSignal != null) {
-            test.setEnabled(true);
+            setButtonEnabled(test, true);
         }
     }
 
@@ -543,8 +796,10 @@ public final class IrAutoPickActivity extends Activity {
         hint.setVisibility(View.GONE);
         list.setVisibility(View.VISIBLE);
         adapter.notifyDataSetChanged();
+        scanButton.setVisibility(View.GONE);
+        scanStopButton.setVisibility(View.GONE);
         undoButton.setVisibility(View.VISIBLE);
-        undoButton.setEnabled(!history.isEmpty());
+        setButtonEnabled(undoButton, !history.isEmpty());
         if (continueAvailable) {
             stopButton.setVisibility(View.VISIBLE);
             stopButton.setText(R.string.ir_wizard_continue);
@@ -569,8 +824,10 @@ public final class IrAutoPickActivity extends Activity {
         no.setVisibility(View.VISIBLE);
         disableQuestionButtons();
         undoButton.setVisibility(View.VISIBLE);
-        undoButton.setEnabled(!history.isEmpty());
+        setButtonEnabled(undoButton, !history.isEmpty());
         stopButton.setVisibility(View.GONE);
+        scanButton.setVisibility(View.GONE);
+        scanStopButton.setVisibility(View.GONE);
         status.setText(R.string.ir_wizard_not_found);
     }
 
@@ -624,7 +881,19 @@ public final class IrAutoPickActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        if (scanning) {
+            cancelAutoScan();
+        }
+    }
+
+    @Override
     public void onBackPressed() {
+        if (scanning) {
+            cancelAutoScan();
+            return;
+        }
         if (showingResults && continueAvailable) {
             continueWizard();
             return;
@@ -639,6 +908,9 @@ public final class IrAutoPickActivity extends Activity {
     @Override
     protected void onDestroy() {
         destroyed = true;
+        scanGeneration++;
+        scanning = false;
+        setKeepScreenOn(false);
         probeGeneration++;
         if (emitter != null) {
             emitter.shutdown();

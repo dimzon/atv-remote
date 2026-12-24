@@ -128,4 +128,9 @@
     <string name="ir_wizard_undo">Undo step</string>
     <string name="ir_wizard_stop">Stop</string>
     <string name="ir_wizard_continue">Continue</string>
+    <string name="ir_wizard_scan">Auto scan</string>
+    <string name="ir_wizard_scan_status">Auto scan: signal %1$d of %2$d</string>
+    <string name="ir_wizard_scan_stop">STOP — TV reacted</string>
+    <string name="ir_wizard_scan_done">Scan window: signals %1$d, remotes %2$d</string>
+    <string name="ir_wizard_scan_empty">No signals in the scan window</string>
 </resources>

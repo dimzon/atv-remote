@@ -128,4 +128,9 @@
     <string name="ir_wizard_undo">Крок назад</string>
     <string name="ir_wizard_stop">Спыніць</string>
     <string name="ir_wizard_continue">Працягнуць</string>
+    <string name="ir_wizard_scan">Аўтаскан</string>
+    <string name="ir_wizard_scan_status">Аўтаскан: сігнал %1$d з %2$d</string>
+    <string name="ir_wizard_scan_stop">СТОП — ТВ адрэагаваў</string>
+    <string name="ir_wizard_scan_done">Акно скана: сігналаў %1$d, пультоў %2$d</string>
+    <string name="ir_wizard_scan_empty">У акне сканавання няма сігналаў</string>
 </resources>

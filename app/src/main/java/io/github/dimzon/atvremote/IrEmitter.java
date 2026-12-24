@@ -10,6 +10,7 @@ import java.util.concurrent.Executors;
 
 /** Thin wrapper around Android's ConsumerIrManager with a single transmitter thread. */
 public final class IrEmitter {
+    private final Object txLock = new Object();
     private final ConsumerIrManager manager;
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "ir-tx");
@@ -48,12 +49,39 @@ public final class IrEmitter {
             return;
         }
         executor.execute(() -> {
-            try {
-                manager.transmit(freq, pattern);
-            } catch (RuntimeException ignored) {
-                // Bad carrier/pattern or transmitter busy: nothing sensible to do here.
+            synchronized (txLock) {
+                try {
+                    manager.transmit(freq, pattern);
+                } catch (RuntimeException ignored) {
+                    // Bad carrier/pattern or transmitter busy: nothing sensible to do here.
+                }
             }
         });
+    }
+
+    /** Blocking transmit for the fast scanner; returns true if the call succeeded. */
+    public boolean transmitBlocking(IrSignal signal) {
+        if (manager == null || signal == null) {
+            return false;
+        }
+        int freq = signal.freq;
+        int[] pattern;
+        try {
+            pattern = signal.pattern();
+        } catch (RuntimeException e) {
+            return false;
+        }
+        if (!manager.hasIrEmitter()) {
+            return false;
+        }
+        synchronized (txLock) {
+            try {
+                manager.transmit(freq, pattern);
+                return true;
+            } catch (RuntimeException e) {
+                return false;
+            }
+        }
     }
 
     public void shutdown() {
