@@ -101,16 +101,41 @@ public final class TvqaClient {
         return get("/task?screenState=" + screenState);
     }
 
-    /** Свайп/тач: action — константы MotionEvent; x2/y2 могут совпадать с x/y для тапа. */
+    /** Свайп/тач: action — константы MotionEvent; x/y пиксели экрана; x2/y2 совпадают с x/y для тапа. */
     public Response swipe(int action, int id, float x, float y, float x2, float y2, int durMs)
             throws Exception {
         return get("/swipe?action=" + action + "&x=" + x + "&y=" + y
                 + "&x2=" + x2 + "&y2=" + y2 + "&id=" + id + "&dur=" + durMs);
     }
 
+    /** Источник событий SOURCE_MOUSE (0x2002): демон шлёт hover/button/scroll вместо тача. */
+    public static final int SOURCE_MOUSE = 8194;
+
+    /** Движение указателя мыши (hover move) в пикселях экрана ТВ. */
+    public Response mouseMove(int x, int y) throws Exception {
+        return get("/swipe?action=7&x=" + x + "&y=" + y + "&source=" + SOURCE_MOUSE);
+    }
+
+    /** Кнопка мыши: action 0 — нажатие (BUTTON_PRESS, button=1), 1 — отпускание (BUTTON_RELEASE). */
+    public Response mouseButton(int action, int x, int y) throws Exception {
+        return get("/swipe?action=" + action + "&x=" + x + "&y=" + y
+                + "&source=" + SOURCE_MOUSE + (action == 0 ? "&button=1" : ""));
+    }
+
+    /** Колесо: dir — +1 вверх, -1 вниз (ACTION_SCROLL, ось ay). */
+    public Response mouseScroll(int x, int y, int dir) throws Exception {
+        return get("/swipe?action=8&x=" + x + "&y=" + y
+                + "&source=" + SOURCE_MOUSE + "&ay=" + dir);
+    }
+
     /** Shell-команда от имени shell-UID демона; тело ответа — вывод команды. */
     public Response adb(String command) throws Exception {
         return get("/adb?cmd=" + URLEncoder.encode(command, StandardCharsets.UTF_8.name()));
+    }
+
+    /** Текст в активное поле ввода; кодировка — UTF-8 percent-encoding (кириллица работает). */
+    public Response text(String text) throws Exception {
+        return get("/text?text=" + URLEncoder.encode(text, StandardCharsets.UTF_8.name()));
     }
 
     /** Проверка живости демона: любой осмысленный HTTP-ответ (даже 4xx/5xx). */

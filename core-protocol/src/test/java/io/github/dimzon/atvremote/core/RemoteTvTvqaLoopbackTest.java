@@ -55,6 +55,13 @@ public class RemoteTvTvqaLoopbackTest {
             } else if ("/task".equals(ex.getRequestURI().getRawPath())) {
                 code = 200;
                 body = "ok".getBytes();
+            } else if ("/swipe".equals(ex.getRequestURI().getRawPath())) {
+                code = 200;
+                body = "ok".getBytes();
+            } else if ("/text".equals(ex.getRequestURI().getRawPath())) {
+                String q = ex.getRequestURI().getRawQuery();
+                code = q != null && q.startsWith("text=") ? 200 : 500;
+                body = (code == 200 ? "ok" : "error").getBytes();
             } else {
                 code = 404;
                 body = "Invalid endpoint".getBytes();
@@ -92,6 +99,7 @@ public class RemoteTvTvqaLoopbackTest {
             assertFalse(tv.supportsVoice());
             assertFalse("жесты в sendMotion не подтверждены", tv.supportsTouchpad());
             assertFalse(tv.supportsVoiceSearch());
+            assertTrue("мышь через source=8194", tv.supportsMouse());
             tv.connect();
             assertTrue("health-проверка должна пройти", connected.await(10, TimeUnit.SECONDS));
 
@@ -117,6 +125,36 @@ public class RemoteTvTvqaLoopbackTest {
             assertEquals("hello from shell", tvqa.shell("echo hi"));
             assertTrue(requests.contains("/adb?cmd=echo+hi"));
             assertNull(tvqa.shell("exit 1")); // не-2xx → null, не исключение
+
+            // Текст: /text?text= с UTF-8 percent-encoding (пробел — '+', кириллица — %D0…).
+            tv.commitText("Hello world", 1);
+            tv.commitText("Привет", 1);
+            deadline = System.currentTimeMillis() + 5000;
+            while (!requests.contains("/text?text=%D0%9F%D1%80%D0%B8%D0%B2%D0%B5%D1%82")
+                    && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20);
+            }
+            assertTrue("ascii текст: " + requests, requests.contains("/text?text=Hello+world"));
+            assertTrue("кириллица UTF-8: " + requests,
+                    requests.contains("/text?text=%D0%9F%D1%80%D0%B8%D0%B2%D0%B5%D1%82"));
+
+            // Мышь: виртуальный курсор центр (0.5,0.5) → +0.1/-0.05 = (0.6,0.45) → (1152,486) px.
+            tv.mouseMove(0.1f, -0.05f);
+            tv.mouseClick();
+            tv.mouseWheel(1);
+            deadline = System.currentTimeMillis() + 5000;
+            while (!requests.contains("/swipe?action=8&x=1152&y=486&source=8194&ay=1")
+                    && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20);
+            }
+            assertTrue("hover move: " + requests,
+                    requests.contains("/swipe?action=7&x=1152&y=486&source=8194"));
+            assertTrue("нажатие ЛКМ: " + requests,
+                    requests.contains("/swipe?action=0&x=1152&y=486&source=8194&button=1"));
+            assertTrue("отпускание ЛКМ: " + requests,
+                    requests.contains("/swipe?action=1&x=1152&y=486&source=8194"));
+            assertTrue("колесо: " + requests,
+                    requests.contains("/swipe?action=8&x=1152&y=486&source=8194&ay=1"));
         } finally {
             tv.close();
             server.stop(0);

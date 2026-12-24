@@ -13,14 +13,23 @@ package io.github.dimzon.atvremote.core;
  * подключении и повторных попытках. Спецификация: docs/protocol-tvqa.md.
  *
  * <p>Каждая клавиша — отдельный HTTP-запрос: на LAN это единицы-десятки мс, автоповтор
- * удержания темпом ограничен снизу сетью. Текст/мышь/тач в v1 не подтверждены на демоне —
- * см. TODO после живых прогонов.
+ * удержания темпом ограничен снизу сетью. Текст — {@code /text?text=} (UTF-8, кириллица
+ * подтверждена на .21). Мышь — {@code /swipe} с {@code source=8194} (SOURCE_MOUSE):
+ * hover move (action=7), кнопки (0/1 + button=1), колесо (action=8 + ay); координаты —
+ * пиксели экрана ТВ (1920x1080 по умолчанию), курсор виртуальный (доли экрана 0..1).
  */
 public final class RemoteTvTvqa extends RemoteTV {
+    /** Экран ТВ в пикселях для абсолютных координат мыши/тача (1080p-стандарт). */
+    static final int SCREEN_W = 1920;
+    static final int SCREEN_H = 1080;
+
     private final String host;
     private final int port;
     private final ProtocolLog log;
     private volatile TvqaClient client;
+    /** Виртуальный курсор мыши в долях экрана 0..1 (только поток объекта). */
+    private float cursorX = 0.5f;
+    private float cursorY = 0.5f;
 
     public RemoteTvTvqa(String host, int port, String clientName, IdentityStore identity,
                         ProtocolLog log, Listener listener) {
@@ -38,6 +47,8 @@ public final class RemoteTvTvqa extends RemoteTV {
             return;
         }
         client = connection;
+        cursorX = 0.5f;
+        cursorY = 0.5f;
         ready();
     }
 
@@ -99,18 +110,105 @@ public final class RemoteTvTvqa extends RemoteTV {
         }
     }
 
-    // ------------------------------------------------------- не подтверждено на демоне
+    // ------------------------------------------------------- мышь (source=8194)
+
+    @Override
+    public boolean supportsMouse() {
+        return true;
+    }
+
+    /** Курсор в пикселях экрана ТВ (0..W-1, 0..H-1). */
+    private int[] cursorPx() {
+        int x = Math.round(cursorX * SCREEN_W);
+        int y = Math.round(cursorY * SCREEN_H);
+        return new int[]{
+                Math.max(0, Math.min(SCREEN_W - 1, x)),
+                Math.max(0, Math.min(SCREEN_H - 1, y))
+        };
+    }
+
+    private static float clamp01(float value) {
+        return value < 0f ? 0f : Math.min(1f, value);
+    }
+
+    @Override
+    protected void sendMouseMove(float dx, float dy) {
+        TvqaClient current = client;
+        if (current == null) {
+            return;
+        }
+        cursorX = clamp01(cursorX + dx);
+        cursorY = clamp01(cursorY + dy);
+        int[] p = cursorPx();
+        try {
+            // action=7 HOVER_MOVE + source=8194 → GENERIC action=7 tool=MOUSE + hover на цели.
+            current.mouseMove(p[0], p[1]);
+        } catch (Exception e) {
+            client = null;
+            linkLost(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+        }
+    }
+
+    @Override
+    protected void sendMouseClick() {
+        TvqaClient current = client;
+        if (current == null) {
+            return;
+        }
+        int[] p = cursorPx();
+        try {
+            // Проверено на .21: action=0 + button=1 → BUTTON_PRESS (11), action=1 → BUTTON_RELEASE (12).
+            current.mouseButton(ACTION_DOWN, p[0], p[1]);
+            current.mouseButton(ACTION_UP, p[0], p[1]);
+        } catch (Exception e) {
+            client = null;
+            linkLost(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+        }
+    }
+
+    @Override
+    protected void sendMouseWheel(int steps) {
+        TvqaClient current = client;
+        if (current == null || steps == 0) {
+            return;
+        }
+        int[] p = cursorPx();
+        try {
+            // action=8 ACTION_SCROLL + source=8194 (на .21 приходит GENERIC action=8).
+            current.mouseScroll(p[0], p[1], steps > 0 ? 1 : -1);
+        } catch (Exception e) {
+            client = null;
+            linkLost(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+        }
+    }
+
+    // ------------------------------------------------------- не подключено
 
     @Override
     protected void sendMotion(int action, int[] pointerIds, Touch... touches) {
-        // /swipe есть, но семантика action/x2/y2/dur на живом демоне не подтверждена —
-        // включим после прогонов с FocusBoard (docs/protocol-tvqa.md, «Живая проверка»).
+        // Сырые touch-жесты (/swipe action 0/2/1 без source) не подключены: трекпад
+        // клиентский (жест → клавиша), мышь работает через source=8194 выше.
     }
 
     @Override
     protected void sendCommitText(String text, int newCursorPosition) {
-        // /text в 3.7 не подтверждён; ASCII можно было бы гнать через /adb input text,
-        // но это медленный посимвольный спавн — ждём подтверждения /text.
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        TvqaClient current = client;
+        if (current == null) {
+            return;
+        }
+        try {
+            // /text?text=... — UTF-8 percent-encoding; кириллица подтверждена на .21 (testfield).
+            TvqaClient.Response response = current.text(text);
+            if (!response.ok()) {
+                log.log("tvqa: text -> " + response.code + " " + response.body);
+            }
+        } catch (Exception e) {
+            client = null;
+            linkLost(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+        }
     }
 
     @Override

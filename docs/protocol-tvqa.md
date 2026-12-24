@@ -66,12 +66,13 @@ mDNS tvQA не объявляет (только их ADB-discovery `_adb-tls-con
 | Эндпоинт | Параметры (подтверждённые) | Примечание |
 |---|---|---|
 | `/keyevent` | `keycode=<int>` (Android keycode), `action=<0 DOWN\|1 UP>` | из веб-пульта: `keycode=24&action=0` (DOWN) / `action=1` (UP). Остальные ключи парсера (см. TCP-протокол 3.7): `device`, `repeat`, `source`, `scancode`, `flag`, `long`, `meta`, `delay` |
-| `/swipe` | `action=<int>`, `x`, `y`, `x2`, `y2` (float), `id=<int>`, `dur=<мс>` | строитель 3.7: `B()`; прочие ключи парсера: `button`, `scroll`, `source`, `ax`, `ay` |
+| `/swipe` | `action=<MotionEvent action>`, `x`, `y` (пиксели экрана), `x2`, `y2`, `id`, `dur`; плюс `source`, `button`, `scroll`, `ax`, `ay` | **подтверждено на .21** (см. ниже): action 0=DOWN / 2=MOVE / 1=UP; `source=8194` (SOURCE_MOUSE) → hover/button/scroll! |
 | `/touch` | как `/swipe` (тот же парсер) | одноместный тач |
 | `/task` | `screenState=<int>` | 3.7 `g()`: 0 → экран off, 1 → on, 2 → toggle; 3/4 → доп. состояния (семантика уточнить живьём) |
 | `/adb` | `cmd=<urlencoded shell>` | произвольная shell-команда; вывод stdout text/plain. Демон не поднят → **503** `Binder server is not active or reachable` |
 | `/screenshot` | `_t=<мс>` (cache-buster) | ответ `image/png` |
-| `/text`, `/toast`, `/intent`, `/gamepad`, `/native`, `/dream`, `/exit`, `/classes` | пути есть в роутере, параметры не подтверждены | живая проверка |
+| `/text` | `text=<urlencoded>` (UTF-8 percent-encoding; пробел `+` или `%20`) | **подтверждено на .21**: `Hello` и `Привет мир` доходят точно, кириллица ОК. Внимание при отладке с Windows: Git Bash отдаёт кириллицу в curl.exe в CP1251 — кодировать надо %D0.. явно (или из Android/Java URLEncoder UTF-8) |
+| `/toast`, `/intent`, `/gamepad`, `/native`, `/dream`, `/exit`, `/classes` | пути есть в 3.10-роутере, параметры не подтверждены | живая проверка |
 
 Держать в уме: `/adb` — это shell от shell-UID; используем только для диагностики
 (если вообще используем), в обычной работе пульта он не нужен.
@@ -240,17 +241,37 @@ mouse toggle» (автор темы vodik7, активный хелпер FishBo
 - `GET /adb?cmd=echo+hello_from_shell` → 200 `Command executed successfully`.
   **stdout этот демон не возвращает** (в отличие от 3.10 через Binder-пайп) — `shell()`
   в клиенте возвращает тело ответа, а не вывод команды.
+- **Тач (`/swipe` без source)**: `action=0&x=200&y=200` → `TOUCH action=0 x=200 y=200`
+  (source=4098, tool=1); `action=2&x=260&y=230` → `TOUCH action=2 x=260 y=230` (MOVE);
+  `action=1&x=310&y=310` → `TOUCH action=1 x=260 y=230` (UP берёт последнюю позицию);
+  DOWN+UP в одной точке → CLICK на элементе под координатой. `/touch?x=&y=` — готовый
+  тап (DOWN+UP, tool=0, 400/400). Координаты — **пиксели** (`X (px)` в их веб-редакторе);
+  экран .21 = 1920x1080 (`wm size`). MOVE без активного DOWN игнорируется.
+- **Мышь (`/swipe` + `source=8194`, 0x2002 SOURCE_MOUSE)**: всё приходит как
+  Mouse-события (tool=3 TOOL_TYPE_MOUSE):
+  - `action=7&x=&y&source=8194` → `GENERIC action=7` (HOVER_MOVE) + HOVER-эффект на
+    элементе под точкой (FocusBoard: `HOVER id=B2`);
+  - `action=0&x=&y&source=8194&button=1` → `GENERIC action=11` (BUTTON_PRESS);
+    `action=1&x=&y&source=8194` → `GENERIC action=12` (BUTTON_RELEASE) → клик + смена фокуса;
+  - `action=8&x=&y&source=8194&ay=<±1>` → `GENERIC action=8` (ACTION_SCROLL) — колесо
+    (знак/ось `ay` — живая проверка прокрутки в приложении).
+- `GET /text?text=Hello` → 200 `ok` → testfield показал `Hello`;
+  `GET /text?text=%D0%9F%D1%80%D0%B8%D0%B2%D0%B5%D1%82%20%D0%BC%D0%B8%D1%80` →
+  `Привет мир` (точные кодовые точки 0x41F…0x440). Пустой `/text` без `text=` → 500 `error`.
+  Значит `/text` ждёт UTF-8 percent-encoding (пробел `+` и `%20` оба принимаются).
 - Демон `:i` один раз нативно упал при смене задачи (`onTaskCreated → p0.d.nativeControl →
   fpsControlCommand → std::terminate` в liba/libb, креш AFR-кода); после починки
   владельцем демон стабилен, но риск держим в уме: при падении демона порт 15000 закрыт
   до перезапуска (`netstat -tln | grep 15000`).
 
 Ещё не подтверждено (TODO под живые прогоны):
-- `/swipe` семантика (action/x/x2/y2/id/dur) и `/text` параметры; `screenState` 3/4.
+- `screenState` 3/4; ось/направление колеса (`ay` ±1).
 - Поведение 3.10 HTTP API (порт 7878): `/api/app-info`, `/keyevent` — тот же формат.
 
-Вывод: в v1 клиента — только клавиши (`/keyevent`), трекпад клиентский (жест→клавиша),
-мышь/текст/голос выключены (`supportsMouse/CommitText/VoiceSearch = false`).
+Вывод: в v1 клиента — клавиши (`/keyevent`), текст (`/text`, UTF-8 с кириллицей) и
+**мышь** (`/swipe`+`source=8194`, виртуальный курсор 1920x1080 px); трекпад клиентский
+(жест→клавиша); PCM-голоса нет (`supportsVoice=false`); сырые touch-жесты (`sendMotion`)
+не подключены.
 
 ## Реализация (сделано)
 
@@ -258,8 +279,11 @@ mouse toggle» (автор темы vodik7, активный хелпер FishBo
   `keyevent(action, keyCode)`, `task(screenState)`, `swipe(...)`, `adb(cmd)`, `alive()`.
 - `core-protocol/RemoteTvTvqa.java` — восьмой протокол (`RemoteTV.TVQA = "tvqa"`):
   health-проверка в `openLink()` (`/adb?cmd=` → любой HTTP-ответ = жив), `sendKey` →
-  `/keyevent?keycode=&action=`, `taskScreen()` и `shell()` — публичные фичи вне контракта.
-  v1: клавиши; трекпад клиентский (`supportsTouchpad=false`); мышь/текст/голос — false.
+  `/keyevent?keycode=&action=`, `sendCommitText` → `/text?text=` (UTF-8),
+  мышь: `sendMouseMove` → `/swipe?action=7&x=&y=&source=8194` (hover), `sendMouseClick` →
+  action 0/1 + `button=1`, `sendMouseWheel` → `action=8`+`ay`; виртуальный курсор в долях
+  экрана, пиксели 1920x1080 (`SCREEN_W/H`). `taskScreen()` и `shell()` — публичные фичи.
+  v1: клавиши + текст + мышь; трекпад клиентский (`supportsTouchpad=false`); голос — false.
 - Тест: `RemoteTvTvqaLoopbackTest` (мок HttpServer: health, keyevent 0/1, task, adb, ошибки).
 - Регистрация в приложении: `TvProber` (порт 15000 → `tryTvqa`), `MainActivity`
   (метка «tvQA», скан 15000), `ProtocolIcon` (+ `ic_proto_tvqa.xml` — молния),
