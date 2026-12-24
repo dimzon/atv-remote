@@ -35,6 +35,7 @@ import java.util.concurrent.Executors;
 public final class IrAutoPickActivity extends Activity {
     private static final long SCAN_GAP_MS = 50L;
     private static final long SCAN_WINDOW_MS = 3000L;
+    private static final long SCAN_GRACE_MS = 4000L;
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -80,6 +81,10 @@ public final class IrAutoPickActivity extends Activity {
     private volatile boolean scanStopRequested;
     private volatile long scanStopTime;
     private volatile int scanGeneration;
+    private boolean scanAwaiting;
+    private List<ScanEntry> scanEntries;
+    private long scanEndMs;
+    private Runnable graceTask;
     private boolean destroyed;
     private boolean selecting;
 
@@ -191,6 +196,10 @@ public final class IrAutoPickActivity extends Activity {
                 scanStopTime = SystemClock.uptimeMillis();
                 scanStopRequested = true;
                 setButtonEnabled(scanStopButton, false);
+                if (scanAwaiting) {
+                    scanAwaiting = false;
+                    finishScanWindow(scanEntries, scanEndMs);
+                }
             }
         });
         disableQuestionButtons();
@@ -322,6 +331,10 @@ public final class IrAutoPickActivity extends Activity {
             targetGroups.add(new ArrayList<>(allGroups.get(i).getValue()));
         }
         final int total = targetGroups.size();
+        removeGraceTask();
+        scanEntries = null;
+        scanEndMs = 0;
+        scanAwaiting = false;
         setKeepScreenOn(true);
         scanning = true;
         scanStopRequested = false;
@@ -389,7 +402,7 @@ public final class IrAutoPickActivity extends Activity {
                 if (destroyed || gen != scanGeneration) {
                     return;
                 }
-                onScanFinished(result);
+                onScanLoopEnded(result);
             });
         });
     }
@@ -402,28 +415,75 @@ public final class IrAutoPickActivity extends Activity {
         }
     }
 
+    private void removeGraceTask() {
+        if (graceTask != null) {
+            ui.removeCallbacks(graceTask);
+            graceTask = null;
+        }
+    }
+
     private void cancelAutoScan() {
         scanGeneration++;
         scanning = false;
+        scanAwaiting = false;
+        removeGraceTask();
         scanStopRequested = false;
+        scanEntries = null;
         setKeepScreenOn(false);
         showQuestionUi();
         loadProbeSignal(currentSignalId);
     }
 
-    private void onScanFinished(List<ScanEntry> entries) {
+    private void onScanLoopEnded(List<ScanEntry> entries) {
+        if (scanStopRequested) {
+            finishScanWindow(entries, scanStopTime);
+            return;
+        }
+        boolean anyOk = false;
+        long endMs = 0;
+        for (ScanEntry e : entries) {
+            if (e.ok) {
+                anyOk = true;
+                if (e.endMs > endMs) {
+                    endMs = e.endMs;
+                }
+            }
+        }
+        if (!anyOk) {
+            finishScanWindow(entries, SystemClock.uptimeMillis());
+            return;
+        }
+        // Scan exhausted its groups: keep STOP active for a grace period so a
+        // late reaction to the last/penultimate signals can still be caught.
+        scanEntries = entries;
+        scanEndMs = endMs;
+        scanAwaiting = true;
+        scanning = true;
+        status.setText(R.string.ir_wizard_scan_wait);
+        setButtonEnabled(scanStopButton, true);
+        scanStopButton.setVisibility(View.VISIBLE);
+        final int gen = scanGeneration;
+        graceTask = () -> {
+            if (destroyed || gen != scanGeneration || !scanning || !scanAwaiting) {
+                return;
+            }
+            graceTask = null;
+            scanAwaiting = false;
+            finishScanWindow(scanEntries, scanEndMs);
+        };
+        ui.postDelayed(graceTask, SCAN_GRACE_MS);
+    }
+
+    private void finishScanWindow(List<ScanEntry> entries, long anchorMs) {
         scanning = false;
+        scanAwaiting = false;
+        removeGraceTask();
         setKeepScreenOn(false);
         setButtonEnabled(scanStopButton, true);
         scanStopButton.setVisibility(View.GONE);
-        boolean stopped = scanStopRequested;
-        long stopTime = scanStopTime;
         scanStopRequested = false;
-        if (!stopped) {
-            showNotFound();
-            return;
-        }
-        long windowStart = stopTime - SCAN_WINDOW_MS;
+        scanEntries = null;
+        long windowStart = anchorMs - SCAN_WINDOW_MS;
         Map<Integer, IrCatalog.TestCandidate> poolMap = new LinkedHashMap<>();
         int windowGroups = 0;
         for (ScanEntry e : entries) {
@@ -910,6 +970,8 @@ public final class IrAutoPickActivity extends Activity {
         destroyed = true;
         scanGeneration++;
         scanning = false;
+        scanAwaiting = false;
+        removeGraceTask();
         setKeepScreenOn(false);
         probeGeneration++;
         if (emitter != null) {

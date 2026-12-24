@@ -133,4 +133,5 @@
     <string name="ir_wizard_scan_stop">СТОП — ТВ среагировал</string>
     <string name="ir_wizard_scan_done">Окно скана: сигналов %1$d, пультов %2$d</string>
     <string name="ir_wizard_scan_empty">В окне сканирования нет сигналов</string>
+    <string name="ir_wizard_scan_wait">Автоскан завершён. Если ТВ среагировал — нажмите «СТОП»</string>
 </resources>
