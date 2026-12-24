@@ -67,6 +67,10 @@ android {
         resValues false
         viewBinding false
     }
+    androidResources {
+        // IR catalog asset is already LZMA-compressed; store it as-is.
+        noCompress += 'lzma'
+    }
 }
 
 dependencies {

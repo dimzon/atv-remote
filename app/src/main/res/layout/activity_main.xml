@@ -47,6 +47,11 @@
             android:background="@drawable/glass_outline_chip" />
     </LinearLayout>
 
+    <Button android:id="@+id/add_ir" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:text="@string/add_ir_remote"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/glass_outline_chip" />
+
     <!-- Только когда «Подключение» открыто поверх пульта: отмена ничего не меняет. -->
     <Button android:id="@+id/chooser_cancel" android:layout_width="match_parent"
         android:layout_height="wrap_content" android:text="@string/cancel"

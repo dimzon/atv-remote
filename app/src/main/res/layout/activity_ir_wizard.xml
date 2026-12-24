@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical" android:layout_width="match_parent"
+    android:layout_height="match_parent" android:padding="16dp"
+    android:background="@drawable/bg_remote">
+
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="@string/ir_wizard_title" android:textSize="22sp"
+        android:textStyle="bold" android:textColor="#FFE8EAF2" />
+
+    <TextView android:id="@+id/ir_wizard_status"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textSize="14sp" android:textColor="#FFE8EAF2"
+        android:paddingTop="8dp" />
+
+    <TextView android:id="@+id/ir_wizard_help"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="@string/ir_wizard_help" android:textSize="13sp"
+        android:textColor="#FFB0BEC5" android:paddingTop="6dp" />
+
+    <TextView android:id="@+id/ir_wizard_hint"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="@string/ir_wizard_hint_filter" android:textSize="12sp"
+        android:textColor="#FFFFD54F" android:paddingTop="4dp"
+        android:visibility="gone" />
+
+    <Button android:id="@+id/ir_wizard_test"
+        android:layout_width="match_parent" android:layout_height="64dp"
+        android:layout_marginTop="16dp" android:text="@string/ir_wizard_test"
+        android:textSize="18sp" android:textColor="#FFE8EAF2"
+        android:background="@drawable/glass_outline_chip" />
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:layout_marginTop="8dp">
+        <Button android:id="@+id/ir_wizard_yes"
+            android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:text="@string/ir_wizard_yes"
+            android:enabled="false" android:textColor="#FFE8EAF2"
+            android:background="@drawable/glass_outline_chip" />
+        <Button android:id="@+id/ir_wizard_no"
+            android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content" android:text="@string/ir_wizard_no"
+            android:layout_marginStart="8dp" android:enabled="false"
+            android:textColor="#FFE8EAF2"
+            android:background="@drawable/glass_outline_chip" />
+    </LinearLayout>
+
+    <ListView android:id="@+id/ir_wizard_list"
+        android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:layout_marginTop="8dp"
+        android:divider="@null" android:dividerHeight="0dp"
+        android:visibility="gone" />
+</LinearLayout>

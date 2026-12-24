@@ -8,6 +8,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.ListActivity;
+import android.app.ProgressDialog;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -39,6 +40,8 @@ import io.github.dimzon.atvremote.core.RemoteTvAdb;
 import io.github.dimzon.atvremote.core.RemoteTvUgoos;
 import io.github.dimzon.atvremote.core.ZankClient;
 import io.github.dimzon.atvremote.core.ProtocolLog;
+import java.io.File;
+import java.io.IOException;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.util.ArrayDeque;
@@ -52,8 +55,9 @@ public final class MainActivity extends ListActivity {
     private static final String TAG = "AtvRemote";
 
     private DeviceRepository repository;
-    private ArrayAdapter<Device> adapter;
-    private List<Device> devices = new ArrayList<>();
+    private IrRemoteStore irStore;
+    private ArrayAdapter<Object> adapter;
+    private List<Object> items = new ArrayList<>();
     private NsdManager nsdManager;
     private final List<NsdManager.DiscoveryListener> discoveries = new ArrayList<>();
     private final ArrayDeque<NsdServiceInfo> resolveQueue = new ArrayDeque<>();
@@ -95,6 +99,7 @@ public final class MainActivity extends ListActivity {
         setContentView(R.layout.activity_main);
         Insets.apply(this);
         repository = new DeviceRepository(this);
+        irStore = new IrRemoteStore(this);
         networkHash = NetworkKey.current(this);
         identity = loadIdentity();
         refresh();
@@ -114,13 +119,38 @@ public final class MainActivity extends ListActivity {
             }
         });
         findViewById(R.id.log).setOnClickListener(v -> showLog());
-        getListView().setOnItemClickListener((parent, view, position, id) -> open(devices.get(position)));
+        findViewById(R.id.add_ir).setOnClickListener(v -> openIrCatalog());
+        getListView().setOnItemClickListener((parent, view, position, id) -> {
+            Object item = items.get(position);
+            if (item instanceof Device) {
+                open((Device) item);
+            } else if (item instanceof IrRemoteStore.Summary) {
+                openIrRemote((IrRemoteStore.Summary) item);
+            }
+        });
         getListView().setOnItemLongClickListener((parent, view, position, id) -> {
-            Device device = devices.get(position);
-            repository.remove(device);
-            refresh();
-            Toast.makeText(this, getString(R.string.deleted_tv, device.name),
-                    Toast.LENGTH_SHORT).show();
+            Object item = items.get(position);
+            if (!(item instanceof Device) && !(item instanceof IrRemoteStore.Summary)) {
+                return false;
+            }
+            final String name = item instanceof Device
+                    ? ((Device) item).name
+                    : ((IrRemoteStore.Summary) item).name;
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.delete_tv_title)
+                    .setMessage(getString(R.string.delete_tv_message, name))
+                    .setPositiveButton(R.string.delete, (dialog, which) -> {
+                        if (item instanceof Device) {
+                            repository.remove((Device) item);
+                        } else {
+                            irStore.remove(((IrRemoteStore.Summary) item).uid);
+                        }
+                        refresh();
+                        Toast.makeText(this, getString(R.string.deleted_tv, name),
+                                Toast.LENGTH_SHORT).show();
+                    })
+                    .setNegativeButton(R.string.cancel, null)
+                    .show();
             return true;
         });
 
@@ -197,27 +227,99 @@ public final class MainActivity extends ListActivity {
     }
 
     private void refresh() {
-        devices = repository.forNetwork(networkHash);
-        adapter = new ArrayAdapter<Device>(this, R.layout.item_tv, devices) {
+        List<Device> net = repository.forNetwork(networkHash);
+        List<IrRemoteStore.Summary> ir = chooser ? new ArrayList<>() : irStore.list();
+        items = new ArrayList<>();
+        items.addAll(net);
+        items.addAll(ir);
+        adapter = new ArrayAdapter<Object>(this, R.layout.item_tv, items) {
             @Override
             public View getView(int position, View convertView, android.view.ViewGroup parent) {
                 View view = convertView != null ? convertView
                         : getLayoutInflater().inflate(R.layout.item_tv, parent, false);
-                Device d = devices.get(position);
-                ((TextView) view.findViewById(R.id.tv_name)).setText(d.name);
-                ((TextView) view.findViewById(R.id.tv_state)).setText(
-                        d.host + ":" + d.port + " · " + protocolLabel(d.protocol)
-                                + (d.paired ? "" : getString(R.string.not_paired)));
-                // Иконка сразу показывает протокол (см. ProtocolIcon — общий с шапкой пульта).
-                int icon = ProtocolIcon.of(d.protocol);
-                ((ImageView) view.findViewById(R.id.tv_icon)).setImageResource(icon);
-                boolean current = service != null && d.uiKey().equals(service.currentUiKey());
-                view.findViewById(R.id.tv_badge).setVisibility(
-                        current ? View.VISIBLE : View.GONE);
+                Object item = items.get(position);
+                TextView name = view.findViewById(R.id.tv_name);
+                TextView state = view.findViewById(R.id.tv_state);
+                ImageView icon = view.findViewById(R.id.tv_icon);
+                View badge = view.findViewById(R.id.tv_badge);
+                if (item instanceof Device) {
+                    Device d = (Device) item;
+                    name.setText(d.name);
+                    state.setText(d.host + ":" + d.port + " · " + protocolLabel(d.protocol)
+                            + (d.paired ? "" : getString(R.string.not_paired)));
+                    // Иконка сразу показывает протокол (см. ProtocolIcon — общий с шапкой пульта).
+                    icon.setImageResource(ProtocolIcon.of(d.protocol));
+                    boolean current = service != null && d.uiKey().equals(service.currentUiKey());
+                    badge.setVisibility(current ? View.VISIBLE : View.GONE);
+                } else {
+                    IrRemoteStore.Summary s = (IrRemoteStore.Summary) item;
+                    name.setText(s.name);
+                    state.setText(getString(R.string.ir_badge) + " · " + s.deviceType);
+                    icon.setImageResource(R.drawable.ic_power);
+                    badge.setVisibility(View.GONE);
+                }
                 return view;
             }
         };
         setListAdapter(adapter);
+    }
+
+    private void openIrRemote(IrRemoteStore.Summary summary) {
+        Intent intent = new Intent(this, IrRemoteActivity.class);
+        intent.putExtra("uid", summary.uid);
+        startActivity(intent);
+    }
+
+    private void openIrCatalog() {
+        if (!IrEmitter.isAvailable(this)) {
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.ir_catalog_title)
+                    .setMessage(R.string.ir_no_emitter)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show();
+            return;
+        }
+        if (IrCatalogUnpacker.isCached(this)) {
+            startActivity(new Intent(this, IrCatalogActivity.class));
+            return;
+        }
+        final ProgressDialog dialog = new ProgressDialog(this);
+        dialog.setMessage(getString(R.string.ir_catalog_preparing));
+        dialog.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
+        dialog.setIndeterminate(false);
+        dialog.setMax(1000);
+        dialog.setCancelable(false);
+        dialog.show();
+        new Thread(() -> {
+            try {
+                IrCatalogUnpacker.ensureCatalog(this, (written, total) ->
+                        runOnUiThread(() -> {
+                            if (!isFinishing() && !isDestroyed() && total > 0) {
+                                dialog.setProgress((int) (written * 1000 / total));
+                            }
+                        }));
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    dialog.dismiss();
+                    startActivity(new Intent(this, IrCatalogActivity.class));
+                });
+            } catch (IOException e) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    dialog.dismiss();
+                    new AlertDialog.Builder(this)
+                            .setTitle(R.string.ir_catalog_title)
+                            .setMessage(getString(R.string.ir_catalog_load_failed,
+                                    String.valueOf(e.getMessage())))
+                            .setPositiveButton(android.R.string.ok, null)
+                            .show();
+                });
+            }
+        }, "ir-unpack").start();
     }
 
     private void open(Device device) {
@@ -600,6 +702,9 @@ public final class MainActivity extends ListActivity {
     @Override
     protected void onDestroy() {
         stopDiscovery();
+        if (irStore != null) {
+            irStore.close();
+        }
         workers.shutdownNow();
         if (bound) {
             try {
