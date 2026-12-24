@@ -198,6 +198,7 @@ public final class IrRemoteActivity extends Activity {
         } else {
             buildMini(container, remote);
         }
+        updateTitle();
     }
 
     private void setupGallery() {
@@ -244,23 +245,30 @@ public final class IrRemoteActivity extends Activity {
     }
 
     private View buildPageView(IrRemote target, boolean full) {
+        int pad = dp(8);
+        if (!full) {
+            // Mini mode fits on one page; no ScrollView so vertical swipes
+            // reach the mini remote and horizontal swipes reach the pager.
+            LinearLayout content = new LinearLayout(this);
+            content.setOrientation(LinearLayout.VERTICAL);
+            content.setBackgroundResource(R.drawable.ir_candidate_card);
+            content.setClipToOutline(true);
+            content.setPadding(pad, pad, pad, pad);
+            buildMini(content, target);
+            return content;
+        }
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setBackgroundResource(R.drawable.ir_candidate_card);
         scroll.setClipToOutline(true);
-        int pad = dp(8);
         scroll.setPadding(pad, pad, pad, pad);
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(content, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT));
-        if (full) {
-            buildFull(content, target);
-        } else {
-            buildMini(content, target);
-        }
+        buildFull(content, target);
         return scroll;
     }
 
@@ -448,11 +456,19 @@ public final class IrRemoteActivity extends Activity {
     }
 
     private void buildMini(LinearLayout target, IrRemote targetRemote) {
-        LinearLayout mini = new LinearLayout(this);
+        LinearLayout mini;
+        if (targetRemote.has("ch_up") && targetRemote.has("ch_down")) {
+            ChannelSwipeLayout swipe = new ChannelSwipeLayout(this, 48);
+            swipe.setSwipeListener(direction ->
+                    sendKey(targetRemote, direction > 0 ? "ch_up" : "ch_down"));
+            mini = swipe;
+        } else {
+            mini = new LinearLayout(this);
+        }
         mini.setOrientation(LinearLayout.VERTICAL);
         mini.setGravity(Gravity.CENTER_HORIZONTAL);
         mini.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT));
         target.addView(mini);
 
         if (targetRemote.has("power")) {
@@ -504,6 +520,17 @@ public final class IrRemoteActivity extends Activity {
         channels.addView(down, dlp);
         mini.addView(channels);
 
+        TextView channelHint = new TextView(this);
+        channelHint.setText(R.string.ir_channel_swipe_hint);
+        channelHint.setTextColor(0xFFB0BEC5);
+        channelHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        channelHint.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams chHlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        chHlp.topMargin = dp(20);
+        channelHint.setLayoutParams(chHlp);
+        mini.addView(channelHint);
+
         if (targetRemote.hasVolumePair()) {
             TextView hint = new TextView(this);
             hint.setText(R.string.ir_volume_hint);
@@ -512,7 +539,7 @@ public final class IrRemoteActivity extends Activity {
             hint.setGravity(Gravity.CENTER_HORIZONTAL);
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            hlp.topMargin = dp(28);
+            hlp.topMargin = dp(6);
             hint.setLayoutParams(hlp);
             mini.addView(hint);
         }

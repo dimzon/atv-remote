@@ -104,6 +104,7 @@
     <string name="ir_power_off">Вимк</string>
     <string name="ir_ch_plus">CH +</string>
     <string name="ir_ch_minus">CH −</string>
+    <string name="ir_channel_swipe_hint">Канали — свайп вгору/вниз</string>
     <string name="ir_autopick_title">Автопідбір</string>
     <string name="ir_autopick_subtitle">Майстер підбору за поточним списком (%1$d)</string>
     <string name="ir_wizard_title">Автопідбір ІЧ-пульта</string>
