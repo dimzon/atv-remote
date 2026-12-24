@@ -3,40 +3,39 @@
  */
 package io.github.dimzon.atvremote;
 
-import java.io.ByteArrayOutputStream;
-import java.util.zip.DataFormatException;
-import java.util.zip.Inflater;
-
 /**
- * One stored IR signal: carrier frequency + zlib-compressed raw pattern blob
+ * One stored IR signal: carrier frequency + raw pattern blob
  * (uint16 or uint32 little-endian durations, matching catalog signals.pattern).
+ * The catalog database is compressed as a whole (LZMA asset); individual
+ * patterns are stored raw to avoid double compression.
  */
 public final class IrSignal {
     public final int freq;
     public final int wide;
-    private final byte[] patternZlib;
+    private final byte[] patternRaw;
     private int[] patternCache;
 
-    public IrSignal(int freq, int wide, byte[] patternZlib) {
+    public IrSignal(int freq, int wide, byte[] patternRaw) {
         this.freq = freq;
         this.wide = wide;
-        this.patternZlib = patternZlib;
+        this.patternRaw = patternRaw;
     }
 
-    /** Original compressed blob (for storing the self-contained snapshot). */
+    /** Original raw little-endian pattern blob (for storing the self-contained snapshot). */
     public byte[] rawPattern() {
-        return patternZlib;
+        return patternRaw;
     }
 
-    /** Returns the decompressed pattern in microseconds (cached). */
+    /** Returns the pattern in microseconds (cached). */
     public synchronized int[] pattern() {
         if (patternCache != null) {
             return patternCache;
         }
-        byte[] raw = inflate(patternZlib);
+        byte[] raw = patternRaw;
         int width = wide != 0 ? 4 : 2;
-        if (raw.length == 0 || raw.length % width != 0) {
-            throw new IllegalStateException("Bad IR pattern size: " + raw.length);
+        if (raw == null || raw.length == 0 || raw.length % width != 0) {
+            throw new IllegalStateException("Bad IR pattern size: "
+                    + (raw == null ? -1 : raw.length));
         }
         int count = raw.length / width;
         int[] out = new int[count];
@@ -55,27 +54,5 @@ public final class IrSignal {
         }
         patternCache = out;
         return out;
-    }
-
-    private static byte[] inflate(byte[] zlib) {
-        Inflater inflater = new Inflater();
-        try {
-            inflater.setInput(zlib);
-            ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(64, zlib.length * 3));
-            byte[] buf = new byte[4096];
-            while (!inflater.finished()) {
-                int n = inflater.inflate(buf);
-                if (n > 0) {
-                    out.write(buf, 0, n);
-                } else if (inflater.needsInput() || inflater.needsDictionary()) {
-                    break;
-                }
-            }
-            return out.toByteArray();
-        } catch (DataFormatException e) {
-            throw new IllegalStateException("Bad compressed IR pattern", e);
-        } finally {
-            inflater.end();
-        }
     }
 }

@@ -20,7 +20,7 @@ import java.util.Map;
  */
 public final class IrRemoteStore {
     private static final String DB_NAME = "atv-ir.db";
-    private static final int DB_VERSION = 2;
+    private static final int DB_VERSION = 3;
 
     public static final class Summary {
         public final String uid;
@@ -198,8 +198,13 @@ public final class IrRemoteStore {
 
         @Override
         public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-            if (oldVersion < 2) {
-                db.execSQL("ALTER TABLE ir_remotes ADD COLUMN saved INTEGER NOT NULL DEFAULT 1");
+            // v2 stored zlib-compressed patterns; v3 stores raw patterns.
+            // Deliberately no migration: old saved remotes are dropped and
+            // can be found/saved again from the catalog.
+            if (oldVersion < 3) {
+                db.execSQL("DROP TABLE IF EXISTS ir_buttons");
+                db.execSQL("DROP TABLE IF EXISTS ir_remotes");
+                onCreate(db);
             }
         }
     }
