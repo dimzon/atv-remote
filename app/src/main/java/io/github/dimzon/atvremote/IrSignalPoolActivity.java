@@ -157,7 +157,8 @@ public final class IrSignalPoolActivity extends Activity {
         collectButton.setEnabled(false);
         status.setText(R.string.ir_pool_collecting);
         final String uid = target.uid;
-        final List<IrSignal> localSignals = new ArrayList<>(target.buttons.values());
+        final java.util.Map<String, IrSignal> localButtons =
+                new java.util.LinkedHashMap<>(target.buttons);
         final int excludeId = target.catalogRemoteId;
         io.execute(() -> {
             try {
@@ -165,12 +166,21 @@ public final class IrSignalPoolActivity extends Activity {
                 List<IrPoolSignal> collected;
                 IrCatalog cat = new IrCatalog(file);
                 try {
-                    collected = cat.collectSimilarSignals(file, localSignals, excludeId);
+                    collected = cat.collectSimilarSignals(file, localButtons, excludeId);
                 } finally {
                     cat.close();
                 }
-                final int added = store.addPool(uid, collected);
-                final List<IrPoolSignal> updated = store.loadPool(uid);
+                int added;
+                List<IrPoolSignal> updated;
+                IrRemoteStore bgStore = new IrRemoteStore(this);
+                try {
+                    added = bgStore.addPool(uid, collected);
+                    updated = bgStore.loadPool(uid);
+                } finally {
+                    bgStore.close();
+                }
+                final int addedCount = added;
+                final List<IrPoolSignal> updatedList = updated;
                 ui.post(() -> {
                     if (destroyed) {
                         return;
@@ -178,11 +188,11 @@ public final class IrSignalPoolActivity extends Activity {
                     collecting = false;
                     collectButton.setEnabled(true);
                     items.clear();
-                    items.addAll(updated);
+                    items.addAll(updatedList);
                     adapter.notifyDataSetChanged();
                     updateListVisibility();
-                    status.setText(added > 0
-                            ? getString(R.string.ir_pool_collected, added)
+                    status.setText(addedCount > 0
+                            ? getString(R.string.ir_pool_collected, addedCount)
                             : getString(R.string.ir_pool_nothing));
                 });
             } catch (Exception e) {
@@ -245,20 +255,23 @@ public final class IrSignalPoolActivity extends Activity {
         EditText input = new EditText(this);
         input.setSingleLine(true);
         input.setHint(R.string.ir_pool_custom_empty);
-        new AlertDialog.Builder(this)
+        final AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(R.string.ir_pool_custom_title)
                 .setView(input)
-                .setPositiveButton(R.string.save_name, (dialog, which) -> {
-                    String name = input.getText().toString().trim();
-                    if (name.isEmpty()) {
-                        Toast.makeText(this, R.string.ir_pool_custom_empty,
-                                Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    assignKey(row.signal, name);
-                })
+                .setPositiveButton(R.string.save_name, null)
                 .setNegativeButton(R.string.cancel, null)
-                .show();
+                .create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String name = input.getText().toString().trim();
+            if (name.isEmpty()) {
+                Toast.makeText(this, R.string.ir_pool_custom_empty,
+                        Toast.LENGTH_SHORT).show();
+                return;
+            }
+            dialog.dismiss();
+            assignKey(row.signal, name);
+        });
     }
 
     private void assignKey(IrSignal signal, String requestedKey) {
@@ -286,6 +299,7 @@ public final class IrSignalPoolActivity extends Activity {
         IrSignal old = target.buttons.get(finalKey);
         if (old != null) {
             if (sameSignal(old, signal)) {
+                store.removePoolSignal(target.uid, signal);
                 finishWithKey(finalKey);
                 return;
             }

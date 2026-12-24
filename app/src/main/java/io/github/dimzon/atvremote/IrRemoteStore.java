@@ -110,7 +110,6 @@ public final class IrRemoteStore {
             IrLayouts.Variant v = IrLayouts.get(context).selectOptimal(buttons.keySet());
             if (v != null) {
                 templateId = v.id;
-                setTemplateId(uid, templateId);
             }
         }
         return new IrRemote(uid, name, brand, model, deviceType, buttons,
@@ -322,14 +321,31 @@ public final class IrRemoteStore {
             }
             if (hadOld && !(oldFreq == signal.freq && oldWide == signal.wide
                     && java.util.Arrays.equals(oldPattern, signal.rawPattern()))) {
-                ContentValues pv = new ContentValues();
-                pv.put("uid", uid);
-                pv.put("freq", oldFreq);
-                pv.put("wide", oldWide);
-                pv.put("pattern", oldPattern);
-                pv.putNull("hint");
-                db.insertWithOnConflict("ir_signal_pool", null, pv,
-                        SQLiteDatabase.CONFLICT_IGNORE);
+                boolean usedElsewhere = false;
+                try (Cursor c = db.query("ir_buttons",
+                        new String[]{"button_key", "freq", "wide", "pattern"},
+                        "uid=?", new String[]{uid}, null, null, null)) {
+                    while (c.moveToNext()) {
+                        if (cleanKey.equals(c.getString(0))) {
+                            continue;
+                        }
+                        if (c.getInt(1) == oldFreq && c.getInt(2) == oldWide
+                                && java.util.Arrays.equals(c.getBlob(3), oldPattern)) {
+                            usedElsewhere = true;
+                            break;
+                        }
+                    }
+                }
+                if (!usedElsewhere) {
+                    ContentValues pv = new ContentValues();
+                    pv.put("uid", uid);
+                    pv.put("freq", oldFreq);
+                    pv.put("wide", oldWide);
+                    pv.put("pattern", oldPattern);
+                    pv.putNull("hint");
+                    db.insertWithOnConflict("ir_signal_pool", null, pv,
+                            SQLiteDatabase.CONFLICT_IGNORE);
+                }
             }
             db.execSQL("DELETE FROM ir_signal_pool WHERE uid=? AND freq=? AND wide=? AND pattern=?",
                     new Object[]{uid, signal.freq, signal.wide, signal.rawPattern()});
@@ -347,9 +363,17 @@ public final class IrRemoteStore {
         }
     }
 
+    private static final char[] HEX = "0123456789abcdef".toCharArray();
+
     private static String sigKey(int freq, int wide, byte[] pattern) {
-        return freq + ":" + wide + ":" + java.util.Arrays.hashCode(pattern)
-                + ":" + (pattern == null ? 0 : pattern.length);
+        StringBuilder sb = new StringBuilder(24 + (pattern == null ? 0 : pattern.length * 2));
+        sb.append(freq).append(':').append(wide).append(':');
+        if (pattern != null) {
+            for (byte b : pattern) {
+                sb.append(HEX[(b >>> 4) & 0xF]).append(HEX[b & 0xF]);
+            }
+        }
+        return sb.toString();
     }
 
     public void remove(String uid) {

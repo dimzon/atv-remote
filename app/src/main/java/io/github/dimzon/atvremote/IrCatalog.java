@@ -99,8 +99,9 @@ public final class IrCatalog {
         Integer id = parseIdQuery(query);
         if (id != null) {
             try (Cursor c = db.rawQuery(
-                    "SELECT COUNT(*) FROM tv_search WHERE remote_id = ?",
-                    new String[]{String.valueOf(id)})) {
+                    "SELECT COUNT(*) FROM tv_search "
+                            + "WHERE search LIKE ? ESCAPE '\\' OR remote_id = ?",
+                    new String[]{like, String.valueOf(id)})) {
                 return c.moveToFirst() ? c.getInt(0) : 0;
             }
         }
@@ -146,13 +147,18 @@ public final class IrCatalog {
                 + "JOIN remote_buttons rb ON rb.remote_id=ts.remote_id "
                 + "JOIN buttons b ON b.id=rb.button_id "
                 + "WHERE " + (id != null
-                ? "ts.remote_id = ?"
+                ? "(ts.search LIKE ? ESCAPE '\\' OR ts.remote_id = ?)"
                 : "ts.search LIKE ? ESCAPE '\\'")
                 + " AND b.button_key IN (" + in + ") "
                 + "ORDER BY ts.remote_id, rb.sig_id";
-        String[] args = new String[priority.length + 1];
-        args[0] = id != null ? String.valueOf(id) : like;
-        System.arraycopy(priority, 0, args, 1, priority.length);
+        String[] args = new String[priority.length + (id != null ? 2 : 1)];
+        args[0] = like;
+        int offset = 1;
+        if (id != null) {
+            args[1] = String.valueOf(id);
+            offset = 2;
+        }
+        System.arraycopy(priority, 0, args, offset, priority.length);
         Map<Integer, Map<String, Integer>> sigs = new LinkedHashMap<>();
         try (Cursor c = db.rawQuery(sql, args)) {
             while (c.moveToNext()) {
@@ -223,7 +229,6 @@ public final class IrCatalog {
                     weights.put(exactId, c.getInt(0));
                 }
             }
-            return weights;
         }
         String like = "%" + escapeLike(qLower) + "%";
         String sql = "SELECT a.remote_id, b.name, m.name FROM attributions a "
@@ -239,6 +244,9 @@ public final class IrCatalog {
                 String combined = (brand + " " + model).toLowerCase(Locale.ROOT);
                 if (combined.contains(qLower)) {
                     int rid = c.getInt(0);
+                    if (exactId != null && rid == exactId) {
+                        continue;
+                    }
                     Integer old = weights.get(rid);
                     weights.put(rid, old == null ? 1 : old + 1);
                 }
@@ -276,17 +284,24 @@ public final class IrCatalog {
         sql.append("SELECT remote_id, brand, model, buttons_count, aliases ")
                 .append("FROM tv_search WHERE ")
                 .append(exactId != null
-                        ? "remote_id = ? "
+                        ? "(search LIKE ? ESCAPE '\\' OR remote_id = ?) "
                         : "search LIKE ? ESCAPE '\\' ")
-                .append("ORDER BY ")
-                .append("CASE WHEN model = ? COLLATE NOCASE THEN 0 ELSE 1 END, ")
+                .append("ORDER BY ");
+        if (exactId != null) {
+            sql.append("CASE WHEN remote_id = ? THEN 0 ELSE 1 END, ");
+        }
+        sql.append("CASE WHEN model = ? COLLATE NOCASE THEN 0 ELSE 1 END, ")
                 .append("CASE WHEN (brand || ' ' || model) = ? COLLATE NOCASE THEN 0 ELSE 1 END, ")
                 .append("buttons_count DESC, brand COLLATE NOCASE, model COLLATE NOCASE");
         if (limit > 0) {
             sql.append(" LIMIT ?");
         }
         List<String> args = new ArrayList<>();
-        args.add(exactId != null ? String.valueOf(exactId) : like);
+        args.add(like);
+        if (exactId != null) {
+            args.add(String.valueOf(exactId));
+            args.add(String.valueOf(exactId));
+        }
         args.add(q);
         args.add(q);
         if (limit > 0) {
@@ -318,15 +333,20 @@ public final class IrCatalog {
         Integer exactId = parseIdQuery(query);
         String sql = "SELECT COUNT(*) FROM tv_search ts "
                 + "WHERE " + (exactId != null
-                ? "ts.remote_id = ?"
+                ? "(ts.search LIKE ? ESCAPE '\\' OR ts.remote_id = ?)"
                 : "ts.search LIKE ? ESCAPE '\\'")
                 + " AND EXISTS ("
                 + "SELECT 1 FROM remote_buttons rb "
                 + "JOIN buttons b ON b.id=rb.button_id "
                 + "WHERE rb.remote_id=ts.remote_id AND b.button_key IN (" + in + "))";
-        String[] args = new String[TEST_PRIORITY.length + 1];
-        args[0] = exactId != null ? String.valueOf(exactId) : like;
-        System.arraycopy(TEST_PRIORITY, 0, args, 1, TEST_PRIORITY.length);
+        String[] args = new String[TEST_PRIORITY.length + (exactId != null ? 2 : 1)];
+        args[0] = like;
+        int offset = 1;
+        if (exactId != null) {
+            args[1] = String.valueOf(exactId);
+            offset = 2;
+        }
+        System.arraycopy(TEST_PRIORITY, 0, args, offset, TEST_PRIORITY.length);
         try (Cursor c = db.rawQuery(sql, args)) {
             return c.moveToFirst() ? c.getInt(0) : 0;
         }
@@ -465,17 +485,8 @@ public final class IrCatalog {
         return matchedIds;
     }
 
-    /**
-     * Finds TV remotes whose actual signals (freq+wide+pattern, ignoring
-     * button labels) intersect with the local remote's signals.
-     */
-    public List<SimilarRemote> findSimilar(File catalogFile, Collection<IrSignal> localSignals,
-                                           int excludeRemoteId) {
+    private List<SimilarRemote> querySimilar(List<Integer> allMatched, int excludeRemoteId) {
         List<SimilarRemote> out = new ArrayList<>();
-        List<Integer> allMatched = matchLocalSignalIds(catalogFile, localSignals);
-        if (allMatched.isEmpty()) {
-            return out;
-        }
         // Keep SQLite variable count under the 999 limit.
         List<Integer> matchedIds = allMatched.size() > 900
                 ? allMatched.subList(0, 900) : allMatched;
@@ -518,26 +529,92 @@ public final class IrCatalog {
         return out;
     }
 
+    private static boolean sameSignal(IrSignal a, IrSignal b) {
+        return a != null && b != null && a.freq == b.freq && a.wide == b.wide
+                && Arrays.equals(a.rawPattern(), b.rawPattern());
+    }
+
+    private boolean sameButtons(Item item, Map<String, IrSignal> localButtons) {
+        IrRemote candidate = loadRemote(item);
+        if (candidate.buttons.size() != localButtons.size()) {
+            return false;
+        }
+        for (Map.Entry<String, IrSignal> e : localButtons.entrySet()) {
+            if (!sameSignal(e.getValue(), candidate.buttons.get(e.getKey()))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private int findSelfRemoteId(List<Integer> allMatched, Map<String, IrSignal> localButtons) {
+        if (localButtons == null || localButtons.isEmpty()) {
+            return 0;
+        }
+        int needShared = Math.min(allMatched.size(), 900);
+        for (SimilarRemote row : querySimilar(allMatched, 0)) {
+            if (row.sharedSignals >= needShared && sameButtons(row.item, localButtons)) {
+                return row.item.remoteId;
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * Finds TV remotes whose actual signals (freq+wide+pattern, ignoring
+     * button labels) intersect with the local remote's signals.
+     */
+    public List<SimilarRemote> findSimilar(File catalogFile,
+                                           Map<String, IrSignal> localButtons,
+                                           int excludeRemoteId) {
+        List<SimilarRemote> out = new ArrayList<>();
+        if (localButtons == null || localButtons.isEmpty() || catalogFile == null) {
+            return out;
+        }
+        List<Integer> allMatched = matchLocalSignalIds(catalogFile, localButtons.values());
+        if (allMatched.isEmpty()) {
+            return out;
+        }
+        List<SimilarRemote> raw = querySimilar(allMatched, excludeRemoteId);
+        if (excludeRemoteId <= 0 && !localButtons.isEmpty()) {
+            int needShared = Math.min(allMatched.size(), 900);
+            for (int i = raw.size() - 1; i >= 0; i--) {
+                SimilarRemote row = raw.get(i);
+                if (row.sharedSignals >= needShared && sameButtons(row.item, localButtons)) {
+                    raw.remove(i);
+                }
+            }
+        }
+        out.addAll(raw);
+        return out;
+    }
+
     /**
      * Union of all unique signals of all similar remotes, excluding signals
      * already present on the local remote. Hints are top canonical button keys
      * seen for that signal in similar remotes.
      */
     public List<IrPoolSignal> collectSimilarSignals(File catalogFile,
-                                                    Collection<IrSignal> localSignals,
+                                                    Map<String, IrSignal> localButtons,
                                                     int excludeRemoteId) {
         List<IrPoolSignal> out = new ArrayList<>();
+        if (localButtons == null || localButtons.isEmpty() || catalogFile == null) {
+            return out;
+        }
+        Collection<IrSignal> localSignals = localButtons.values();
         List<Integer> allMatched = matchLocalSignalIds(catalogFile, localSignals);
         if (allMatched.isEmpty()) {
             return out;
         }
+        int effectiveExclude = excludeRemoteId;
+        if (effectiveExclude <= 0) {
+            effectiveExclude = findSelfRemoteId(allMatched, localButtons);
+        }
         Set<Integer> matchedSet = new HashSet<>(allMatched);
         Set<SigKey> localSigs = new HashSet<>();
-        if (localSignals != null) {
-            for (IrSignal s : localSignals) {
-                if (s != null) {
-                    localSigs.add(new SigKey(s.freq, s.wide, s.rawPattern()));
-                }
+        for (IrSignal s : localSignals) {
+            if (s != null) {
+                localSigs.add(new SigKey(s.freq, s.wide, s.rawPattern()));
             }
         }
         List<Integer> matchedIds = allMatched.size() > 900
@@ -552,13 +629,13 @@ public final class IrCatalog {
         String remoteSub = "SELECT DISTINCT rb1.remote_id FROM remote_buttons rb1 "
                 + "JOIN tv_search ts1 ON ts1.remote_id=rb1.remote_id "
                 + "WHERE rb1.sig_id IN (" + in + ")"
-                + (excludeRemoteId > 0 ? " AND rb1.remote_id != ?" : "");
-        String[] args = new String[matchedIds.size() + (excludeRemoteId > 0 ? 1 : 0)];
+                + (effectiveExclude > 0 ? " AND rb1.remote_id != ?" : "");
+        String[] args = new String[matchedIds.size() + (effectiveExclude > 0 ? 1 : 0)];
         for (int i = 0; i < matchedIds.size(); i++) {
             args[i] = String.valueOf(matchedIds.get(i));
         }
-        if (excludeRemoteId > 0) {
-            args[matchedIds.size()] = String.valueOf(excludeRemoteId);
+        if (effectiveExclude > 0) {
+            args[matchedIds.size()] = String.valueOf(effectiveExclude);
         }
 
         Map<Integer, List<String>> hintMap = new LinkedHashMap<>();

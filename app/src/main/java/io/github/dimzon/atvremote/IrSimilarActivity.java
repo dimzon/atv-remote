@@ -83,7 +83,7 @@ public final class IrSimilarActivity extends Activity {
                 File file = IrCatalogUnpacker.ensureCatalog(this);
                 final IrCatalog opened = new IrCatalog(file);
                 final List<IrCatalog.SimilarRemote> found = opened.findSimilar(
-                        file, target.buttons.values(), target.catalogRemoteId);
+                        file, target.buttons, target.catalogRemoteId);
                 ui.post(() -> {
                     if (destroyed) {
                         try {
