@@ -59,6 +59,7 @@ final class IrRemoteEditor {
 
     private int selectedRow = -1;
     private int selectedCell = -1;
+    private String placingKey;
     private View decorBorder;
     private View decorHandle;
 
@@ -136,12 +137,58 @@ final class IrRemoteEditor {
         layout = baseline.copy();
         selectedRow = -1;
         selectedCell = -1;
+        placingKey = null;
         render();
         listener.onSelectionChanged();
     }
 
+    boolean isPlacing() {
+        return placingKey != null;
+    }
+
+    String placingKey() {
+        return placingKey;
+    }
+
+    void beginPlacement(String key) {
+        if (key == null || key.isEmpty()) {
+            return;
+        }
+        placingKey = key;
+        selectedRow = -1;
+        selectedCell = -1;
+        cleanupDrag();
+        render();
+        scroll.scrollTo(0, 0);
+        listener.onSelectionChanged();
+    }
+
+    void cancelPlacement() {
+        if (placingKey == null) {
+            return;
+        }
+        placingKey = null;
+        render();
+        listener.onSelectionChanged();
+    }
+
+    private void placeAt(int row, int cell) {
+        if (placingKey == null || row < 0 || cell < 0) {
+            return;
+        }
+        if (layout.placeExtra(placingKey, row, cell)) {
+            placingKey = null;
+            selectedRow = row;
+            selectedCell = cell;
+            listener.onLayoutChanged(layout);
+            render();
+            listener.onSelectionChanged();
+        }
+    }
+
     void dispose() {
         handler.removeCallbacksAndMessages(null);
+        placingKey = null;
         cleanupDrag();
         removeOverlay(ghostView);
         ghostView = null;
@@ -295,7 +342,12 @@ final class IrRemoteEditor {
         normalizeSelection();
 
         TextView hint = new TextView(activity);
-        hint.setText(R.string.ir_editor_hint);
+        if (placingKey != null) {
+            hint.setText(activity.getString(R.string.ir_editor_place_hint,
+                    IrRemoteActivity.labelFor(placingKey)));
+        } else {
+            hint.setText(R.string.ir_editor_hint);
+        }
         hint.setTextColor(0xFFB0BEC5);
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         hint.setGravity(Gravity.CENTER);
@@ -547,6 +599,9 @@ final class IrRemoteEditor {
 
         @Override
         public boolean onTouch(View v, MotionEvent ev) {
+            if (placingKey != null) {
+                return true;
+            }
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     downX = lastRawX = ev.getRawX();
@@ -640,7 +695,7 @@ final class IrRemoteEditor {
                     downY = lastRawY = ev.getRawY();
                     moved = false;
                     active = false;
-                    pending = draggable;
+                    pending = placingKey == null && draggable;
                     if (pending) {
                         handler.postDelayed(longPress, LONG_PRESS_MS);
                     }
@@ -648,6 +703,9 @@ final class IrRemoteEditor {
                 case MotionEvent.ACTION_MOVE:
                     lastRawX = ev.getRawX();
                     lastRawY = ev.getRawY();
+                    if (placingKey != null) {
+                        return true;
+                    }
                     if (!active) {
                         float dx = lastRawX - downX;
                         float dy = lastRawY - downY;
@@ -667,7 +725,11 @@ final class IrRemoteEditor {
                     if (active) {
                         finishButtonDrag(lastRawX, lastRawY, true);
                     } else if (!moved) {
-                        if (row >= 0) {
+                        if (placingKey != null) {
+                            if (row >= 0 && cell >= 0) {
+                                placeAt(row, cell);
+                            }
+                        } else if (row >= 0) {
                             if (key != null && remote.has(key)) {
                                 selectCell(row, cell);
                             } else {

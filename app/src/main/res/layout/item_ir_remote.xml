@@ -17,6 +17,9 @@
             <TextView android:id="@+id/ir_model" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:textSize="12sp"
                 android:textColor="#FFB0BEC5" />
+            <TextView android:id="@+id/ir_id" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:textSize="11sp"
+                android:textColor="#99B0BEC5" android:visibility="gone" />
             <TextView android:id="@+id/ir_shared" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:textSize="11sp"
                 android:textColor="#FF80CBC4" android:visibility="gone" />

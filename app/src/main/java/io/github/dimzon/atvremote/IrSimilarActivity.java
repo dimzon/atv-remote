@@ -66,6 +66,9 @@ public final class IrSimilarActivity extends Activity {
                 IrCatalog.SimilarRemote row = items.get(position);
                 ((TextView) view.findViewById(R.id.ir_brand)).setText(row.item.brand);
                 ((TextView) view.findViewById(R.id.ir_model)).setText(row.item.model);
+                TextView idView = view.findViewById(R.id.ir_id);
+                idView.setVisibility(View.VISIBLE);
+                idView.setText(getString(R.string.ir_remote_id, row.item.remoteId));
                 TextView shared = view.findViewById(R.id.ir_shared);
                 shared.setVisibility(View.VISIBLE);
                 shared.setText(getString(R.string.ir_similar_shared, row.sharedSignals));

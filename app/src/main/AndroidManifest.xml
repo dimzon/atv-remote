@@ -61,6 +61,10 @@
             android:name=".IrSimilarActivity"
             android:screenOrientation="portrait"
             android:exported="false" />
+        <activity
+            android:name=".IrSignalPoolActivity"
+            android:screenOrientation="portrait"
+            android:exported="false" />
 
         <service
             android:name=".ConnectionService"

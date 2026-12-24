@@ -58,6 +58,13 @@ public final class IrCatalogActivity extends Activity {
                 IrCatalog.Item item = items.get(position);
                 ((TextView) view.findViewById(R.id.ir_brand)).setText(item.brand);
                 ((TextView) view.findViewById(R.id.ir_model)).setText(item.model);
+                TextView idView = view.findViewById(R.id.ir_id);
+                if (item.remoteId > 0) {
+                    idView.setVisibility(View.VISIBLE);
+                    idView.setText(getString(R.string.ir_remote_id, item.remoteId));
+                } else {
+                    idView.setVisibility(View.GONE);
+                }
                 return view;
             }
         };

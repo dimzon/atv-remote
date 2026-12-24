@@ -15,6 +15,8 @@
         <TextView android:id="@+id/ir_title"
             android:layout_width="0dp" android:layout_weight="1"
             android:layout_height="wrap_content"
+            android:background="?android:attr/selectableItemBackground"
+            android:padding="4dp"
             android:textSize="22sp" android:textStyle="bold" android:textColor="#FFE8EAF2" />
         <ImageButton android:id="@+id/ir_edit"
             android:layout_width="44dp" android:layout_height="44dp"

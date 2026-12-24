@@ -130,27 +130,28 @@ public final class MainActivity extends ListActivity {
         });
         getListView().setOnItemLongClickListener((parent, view, position, id) -> {
             Object item = items.get(position);
-            if (!(item instanceof Device) && !(item instanceof IrRemoteStore.Summary)) {
+            if (item instanceof IrRemoteStore.Summary) {
+                final IrRemoteStore.Summary summary = (IrRemoteStore.Summary) item;
+                new AlertDialog.Builder(this)
+                        .setTitle(summary.name)
+                        .setItems(new String[]{
+                                getString(R.string.rename),
+                                getString(R.string.delete)
+                        }, (dialog, which) -> {
+                            if (which == 0) {
+                                showRenameIrRemoteDialog(summary);
+                            } else {
+                                confirmDeleteItem(summary);
+                            }
+                        })
+                        .setNegativeButton(R.string.cancel, null)
+                        .show();
+                return true;
+            }
+            if (!(item instanceof Device)) {
                 return false;
             }
-            final String name = item instanceof Device
-                    ? ((Device) item).name
-                    : ((IrRemoteStore.Summary) item).name;
-            new AlertDialog.Builder(this)
-                    .setTitle(R.string.delete_tv_title)
-                    .setMessage(getString(R.string.delete_tv_message, name))
-                    .setPositiveButton(R.string.delete, (dialog, which) -> {
-                        if (item instanceof Device) {
-                            repository.remove((Device) item);
-                        } else {
-                            irStore.remove(((IrRemoteStore.Summary) item).uid);
-                        }
-                        refresh();
-                        Toast.makeText(this, getString(R.string.deleted_tv, name),
-                                Toast.LENGTH_SHORT).show();
-                    })
-                    .setNegativeButton(R.string.cancel, null)
-                    .show();
+            confirmDeleteItem(item);
             return true;
         });
 
@@ -254,7 +255,11 @@ public final class MainActivity extends ListActivity {
                 } else {
                     IrRemoteStore.Summary s = (IrRemoteStore.Summary) item;
                     name.setText(s.name);
-                    state.setText(getString(R.string.ir_badge) + " · " + s.deviceType);
+                    String stateText = getString(R.string.ir_badge) + " · " + s.deviceType;
+                    if (s.catalogRemoteId > 0) {
+                        stateText += " · " + getString(R.string.ir_remote_id, s.catalogRemoteId);
+                    }
+                    state.setText(stateText);
                     icon.setImageResource(R.drawable.ic_power);
                     badge.setVisibility(View.GONE);
                 }
@@ -268,6 +273,45 @@ public final class MainActivity extends ListActivity {
         Intent intent = new Intent(this, IrRemoteActivity.class);
         intent.putExtra("uid", summary.uid);
         startActivity(intent);
+    }
+
+    private void showRenameIrRemoteDialog(final IrRemoteStore.Summary summary) {
+        final android.widget.EditText input = new android.widget.EditText(this);
+        input.setSingleLine(true);
+        input.setText(summary.name);
+        input.setSelection(input.getText().length());
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.rename_remote_title)
+                .setView(input)
+                .setPositiveButton(R.string.save_name, (dialog, which) -> {
+                    String newName = input.getText().toString().trim();
+                    if (!newName.isEmpty() && irStore.rename(summary.uid, newName)) {
+                        refresh();
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+    }
+
+    private void confirmDeleteItem(final Object item) {
+        final String name = item instanceof Device
+                ? ((Device) item).name
+                : ((IrRemoteStore.Summary) item).name;
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.delete_tv_title)
+                .setMessage(getString(R.string.delete_tv_message, name))
+                .setPositiveButton(R.string.delete, (dialog, which) -> {
+                    if (item instanceof Device) {
+                        repository.remove((Device) item);
+                    } else {
+                        irStore.remove(((IrRemoteStore.Summary) item).uid);
+                    }
+                    refresh();
+                    Toast.makeText(this, getString(R.string.deleted_tv, name),
+                            Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
     }
 
     private void openIrCatalog() {

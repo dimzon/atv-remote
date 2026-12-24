@@ -43,6 +43,7 @@ public final class IrRemoteActivity extends Activity {
     public static final String EXTRA_CANDIDATE_INDEX = "candidate_index";
 
     private static final long VOLUME_REPEAT_MS = 150;
+    private static final int REQUEST_POOL = 4001;
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -54,6 +55,8 @@ public final class IrRemoteActivity extends Activity {
     private LinearLayout container;
     private CandidatePager pager;
     private TextView titleView;
+    private TextView subtitleView;
+    private int poolCount;
     private Button modeToggle;
     private Button saveButton;
     private Button similarButton;
@@ -131,8 +134,8 @@ public final class IrRemoteActivity extends Activity {
         preview = !store.isSaved(uid);
         findViewById(R.id.ir_back).setOnClickListener(v -> finish());
         titleView = findViewById(R.id.ir_title);
-        ((TextView) findViewById(R.id.ir_subtitle)).setText(
-                getString(R.string.ir_badge) + " · " + remote.deviceType);
+        subtitleView = findViewById(R.id.ir_subtitle);
+        titleView.setOnClickListener(v -> promptRename());
         contentHost = findViewById(R.id.ir_content_host);
         layouts = IrLayouts.get(this);
         modeToggle = findViewById(R.id.ir_mode_toggle);
@@ -157,6 +160,10 @@ public final class IrRemoteActivity extends Activity {
             return;
         }
         store.save(remote);
+        IrRemote saved = store.load(remote.uid);
+        if (saved != null) {
+            remote.templateId = saved.templateId;
+        }
         preview = false;
         Toast.makeText(this, R.string.ir_remote_saved, Toast.LENGTH_SHORT).show();
         if (candidateMode) {
@@ -284,6 +291,7 @@ public final class IrRemoteActivity extends Activity {
             layout.sanitize(remote.buttons.keySet());
         }
         editing = true;
+        poolCount = store.countPool(remote.uid);
         editButton.setVisibility(View.GONE);
         modeToggle.setVisibility(View.GONE);
         saveButton.setVisibility(View.GONE);
@@ -323,8 +331,12 @@ public final class IrRemoteActivity extends Activity {
     }
 
     private Button editPanelButton(int textRes, boolean enabled, Runnable action) {
+        return editPanelButton(getString(textRes), enabled, action);
+    }
+
+    private Button editPanelButton(String text, boolean enabled, Runnable action) {
         Button b = new Button(this);
-        b.setText(textRes);
+        b.setText(text);
         b.setAllCaps(false);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         b.setTextColor(enabled ? 0xFFE8EAF2 : 0x59E8EAF2);
@@ -341,33 +353,66 @@ public final class IrRemoteActivity extends Activity {
         }
         editPanel.removeAllViews();
 
-        LinearLayout context = new LinearLayout(this);
-        context.setOrientation(LinearLayout.HORIZONTAL);
-        if (editor.hasCellSelection()) {
-            context.addView(editPanelButton(R.string.ir_editor_width_minus, true,
-                    () -> editor.resizeSelected(-1)), weighted(1, 0));
-            context.addView(editPanelButton(R.string.ir_editor_width_plus, true,
-                    () -> editor.resizeSelected(1)), weighted(1, dp(4)));
-            context.addView(editPanelButton(R.string.ir_editor_to_extra, true,
-                    () -> editor.removeSelectedToExtra()), weighted(1.4f, dp(4)));
-        } else if (editor.hasRowSelection()) {
-            int row = editor.selectedRow();
-            int rows = editor.layout().rows().size();
-            context.addView(editPanelButton(R.string.ir_editor_row_up, row > 0,
-                    () -> editor.moveSelectedRowBy(-1)), weighted(0.6f, 0));
-            context.addView(editPanelButton(R.string.ir_editor_row_down, row < rows - 1,
-                    () -> editor.moveSelectedRowBy(1)), weighted(0.6f, dp(4)));
-            context.addView(editPanelButton(R.string.ir_editor_add_row, true,
-                    () -> editor.insertRowAfterSelected()), weighted(1.3f, dp(4)));
-            context.addView(editPanelButton(R.string.ir_editor_delete_row,
-                    editor.isSelectedRowEmpty(),
-                    () -> editor.deleteSelectedRow()), weighted(1.6f, dp(4)));
+        if (editor.isPlacing()) {
+            LinearLayout placeRow = new LinearLayout(this);
+            placeRow.setOrientation(LinearLayout.HORIZONTAL);
+            placeRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView placeHint = new TextView(this);
+            placeHint.setText(getString(R.string.ir_editor_place_hint,
+                    labelFor(editor.placingKey())));
+            placeHint.setTextColor(0xFFFFD54F);
+            placeHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            placeRow.addView(placeHint, new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            Button later = editPanelButton(R.string.ir_editor_place_later, true,
+                    () -> editor.cancelPlacement());
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            llp.setMarginStart(dp(4));
+            placeRow.addView(later, llp);
+            editPanel.addView(placeRow, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         } else {
-            context.addView(editPanelButton(R.string.ir_editor_add_row, true,
-                    () -> editor.insertRowAfterSelected()), weighted(1, 0));
+            LinearLayout context = new LinearLayout(this);
+            context.setOrientation(LinearLayout.HORIZONTAL);
+            if (editor.hasCellSelection()) {
+                context.addView(editPanelButton(R.string.ir_editor_width_minus, true,
+                        () -> editor.resizeSelected(-1)), weighted(1, 0));
+                context.addView(editPanelButton(R.string.ir_editor_width_plus, true,
+                        () -> editor.resizeSelected(1)), weighted(1, dp(4)));
+                context.addView(editPanelButton(R.string.ir_editor_to_extra, true,
+                        () -> editor.removeSelectedToExtra()), weighted(1.4f, dp(4)));
+            } else if (editor.hasRowSelection()) {
+                int row = editor.selectedRow();
+                int rows = editor.layout().rows().size();
+                context.addView(editPanelButton(R.string.ir_editor_row_up, row > 0,
+                        () -> editor.moveSelectedRowBy(-1)), weighted(0.6f, 0));
+                context.addView(editPanelButton(R.string.ir_editor_row_down, row < rows - 1,
+                        () -> editor.moveSelectedRowBy(1)), weighted(0.6f, dp(4)));
+                context.addView(editPanelButton(R.string.ir_editor_add_row, true,
+                        () -> editor.insertRowAfterSelected()), weighted(1.3f, dp(4)));
+                context.addView(editPanelButton(R.string.ir_editor_delete_row,
+                        editor.isSelectedRowEmpty(),
+                        () -> editor.deleteSelectedRow()), weighted(1.6f, dp(4)));
+            } else {
+                context.addView(editPanelButton(R.string.ir_editor_add_row, true,
+                        () -> editor.insertRowAfterSelected()), weighted(1, 0));
+            }
+            editPanel.addView(context, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+            LinearLayout tools = new LinearLayout(this);
+            tools.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            tlp.topMargin = dp(4);
+            tools.addView(editPanelButton(getString(R.string.ir_editor_pool, poolCount), true,
+                    this::openPool), weighted(1, 0));
+            tools.addView(editPanelButton(R.string.ir_editor_template, true,
+                    this::onRepickTemplate), weighted(1.3f, dp(4)));
+            editPanel.addView(tools, tlp);
         }
-        editPanel.addView(context, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
@@ -379,6 +424,73 @@ public final class IrRemoteActivity extends Activity {
         actions.addView(editPanelButton(R.string.ir_editor_reset, true,
                 this::confirmResetLayout), weighted(1.4f, dp(4)));
         editPanel.addView(actions, alp);
+    }
+
+    private void openPool() {
+        if (!editing || remote == null) {
+            return;
+        }
+        Intent intent = new Intent(this, IrSignalPoolActivity.class);
+        intent.putExtra("uid", remote.uid);
+        startActivityForResult(intent, REQUEST_POOL);
+    }
+
+    private void onRepickTemplate() {
+        if (remote == null || editor == null) {
+            return;
+        }
+        final IrLayouts.Variant best = layouts.selectOptimal(remote.buttons.keySet());
+        if (best == null) {
+            return;
+        }
+        boolean hasOverride = store.loadLayout(remote.uid) != null;
+        if (best.id.equals(remote.templateId) && !hasOverride) {
+            Toast.makeText(this, R.string.ir_template_optimal, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.ir_template_repick_title)
+                .setMessage(getString(R.string.ir_template_repick_message, best.id))
+                .setPositiveButton(R.string.ir_template_repick_action, (dialog, which) -> {
+                    if (remote == null || editor == null) {
+                        return;
+                    }
+                    remote.templateId = best.id;
+                    store.setTemplateId(remote.uid, best.id);
+                    store.removeLayout(remote.uid);
+                    editor.resetLayout(layouts.baseline(best, remote.buttons.keySet()));
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_POOL || remote == null) {
+            return;
+        }
+        IrRemote updated = store.load(remote.uid);
+        if (updated != null) {
+            remote.buttons.clear();
+            remote.buttons.putAll(updated.buttons);
+            remote.name = updated.name;
+            remote.templateId = updated.templateId;
+        }
+        poolCount = store.countPool(remote.uid);
+        String placeKey = resultCode == RESULT_OK && data != null
+                ? data.getStringExtra(IrSignalPoolActivity.EXTRA_PLACE_KEY) : null;
+        if (editing && editor != null) {
+            if (placeKey != null && !placeKey.isEmpty()
+                    && !editor.layout().placedKeys().contains(placeKey)) {
+                editor.beginPlacement(placeKey);
+            } else {
+                editor.render();
+                updateEditPanel();
+            }
+        } else if (updated != null) {
+            renderSingle();
+        }
     }
 
     private void confirmResetLayout() {
@@ -593,6 +705,46 @@ public final class IrRemoteActivity extends Activity {
         } else {
             titleView.setText(remote.name);
         }
+        updateSubtitle();
+    }
+
+    private void updateSubtitle() {
+        if (subtitleView == null || remote == null) {
+            return;
+        }
+        String text = getString(R.string.ir_badge) + " · " + remote.deviceType;
+        if (remote.catalogRemoteId > 0) {
+            text += " · " + getString(R.string.ir_remote_id, remote.catalogRemoteId);
+        }
+        subtitleView.setText(text);
+    }
+
+    private void promptRename() {
+        if (remote == null || candidateMode || preview) {
+            return;
+        }
+        final android.widget.EditText input = new android.widget.EditText(this);
+        input.setSingleLine(true);
+        input.setText(remote.name);
+        input.setSelection(input.getText().length());
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.rename_remote_title)
+                .setView(input)
+                .setPositiveButton(R.string.save_name, (dialog, which) -> {
+                    if (remote == null) {
+                        return;
+                    }
+                    String newName = input.getText().toString().trim();
+                    if (newName.isEmpty()) {
+                        return;
+                    }
+                    if (store.rename(remote.uid, newName)) {
+                        remote.name = newName;
+                        updateTitle();
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
     }
 
     private IrCatalog ensureCatalog() throws IOException {

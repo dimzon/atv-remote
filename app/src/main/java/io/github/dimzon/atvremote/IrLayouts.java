@@ -9,9 +9,9 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -85,7 +85,7 @@ public final class IrLayouts {
     static IrLayouts parse(String text) throws Exception {
         JSONObject root = new JSONObject(text);
         JSONObject types = root.getJSONObject("types");
-        Map<String, List<Variant>> map = new HashMap<>();
+        Map<String, List<Variant>> map = new LinkedHashMap<>();
         Iterator<String> typeIt = types.keys();
         while (typeIt.hasNext()) {
             String typeName = typeIt.next();
@@ -129,6 +129,14 @@ public final class IrLayouts {
         return new IrLayouts(map);
     }
 
+    public List<Variant> allVariants() {
+        List<Variant> out = new ArrayList<>();
+        for (List<Variant> list : byType.values()) {
+            out.addAll(list);
+        }
+        return out;
+    }
+
     public List<Variant> variants(String deviceType) {
         List<Variant> list = deviceType == null ? null : byType.get(deviceType);
         if (list == null) {
@@ -137,45 +145,63 @@ public final class IrLayouts {
         return list == null ? Collections.<Variant>emptyList() : list;
     }
 
-    /** Same best-cover choice as the original full-remote renderer. */
-    public Variant select(String deviceType, Set<String> availableKeys) {
+    /**
+     * Best template across ALL layout variants (device type ignored):
+     * max matched buttons, then fewer empty template slots, then smaller template,
+     * then deterministic variant id order.
+     */
+    public Variant selectOptimal(Set<String> availableKeys) {
+        return selectOptimal(allVariants(), availableKeys);
+    }
+
+    static Variant selectOptimal(List<Variant> variants, Set<String> availableKeys) {
         Variant best = null;
-        int bestCover = -1;
+        int bestMatched = -1;
+        int bestMissing = Integer.MAX_VALUE;
         int bestSize = Integer.MAX_VALUE;
-        for (Variant v : variants(deviceType)) {
-            int cover = 0;
+        for (Variant v : variants) {
+            int matched = 0;
             for (String key : v.keys) {
                 if (availableKeys.contains(key)) {
-                    cover++;
+                    matched++;
                 }
             }
-            if (cover > bestCover || (cover == bestCover && v.keys.size() < bestSize)) {
-                bestCover = cover;
-                bestSize = v.keys.size();
+            int missing = v.keys.size() - matched;
+            boolean better;
+            if (matched != bestMatched) {
+                better = matched > bestMatched;
+            } else if (missing != bestMissing) {
+                better = missing < bestMissing;
+            } else if (v.keys.size() != bestSize) {
+                better = v.keys.size() < bestSize;
+            } else {
+                better = best != null && v.id.compareTo(best.id) < 0;
+            }
+            if (best == null || better) {
                 best = v;
+                bestMatched = matched;
+                bestMissing = missing;
+                bestSize = v.keys.size();
             }
         }
         return best;
     }
 
+    public Variant select(String deviceType, Set<String> availableKeys) {
+        return selectOptimal(availableKeys);
+    }
+
     public Variant select(String deviceType, IrRemote remote) {
-        return select(deviceType, remote.buttons.keySet());
+        return selectOptimal(remote.buttons.keySet());
     }
 
     public Variant byId(String deviceType, String templateId) {
         if (templateId == null || templateId.isEmpty()) {
             return null;
         }
-        for (Variant v : variants(deviceType)) {
+        for (Variant v : allVariants()) {
             if (templateId.equals(v.id)) {
                 return v;
-            }
-        }
-        for (List<Variant> list : byType.values()) {
-            for (Variant v : list) {
-                if (templateId.equals(v.id)) {
-                    return v;
-                }
             }
         }
         return null;
@@ -187,7 +213,7 @@ public final class IrLayouts {
         }
         Variant variant = byId(remote.deviceType, remote.templateId);
         if (variant == null) {
-            variant = select(remote.deviceType, remote.buttons.keySet());
+            variant = selectOptimal(remote.buttons.keySet());
         }
         return baseline(variant, remote.buttons.keySet());
     }

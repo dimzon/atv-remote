@@ -20,7 +20,7 @@ import java.util.Map;
  */
 public final class IrRemoteStore {
     private static final String DB_NAME = "atv-ir.db";
-    private static final int DB_VERSION = 4;
+    private static final int DB_VERSION = 5;
 
     public static final class Summary {
         public final String uid;
@@ -28,13 +28,16 @@ public final class IrRemoteStore {
         public final String brand;
         public final String model;
         public final String deviceType;
+        public final int catalogRemoteId;
 
-        Summary(String uid, String name, String brand, String model, String deviceType) {
+        Summary(String uid, String name, String brand, String model, String deviceType,
+                int catalogRemoteId) {
             this.uid = uid;
             this.name = name;
             this.brand = brand;
             this.model = model;
             this.deviceType = deviceType;
+            this.catalogRemoteId = catalogRemoteId;
         }
     }
 
@@ -50,11 +53,13 @@ public final class IrRemoteStore {
         List<Summary> out = new ArrayList<>();
         SQLiteDatabase db = helper.getReadableDatabase();
         try (Cursor c = db.query("ir_remotes",
-                new String[]{"uid", "name", "brand", "model", "device_type"},
+                new String[]{"uid", "name", "brand", "model", "device_type",
+                        "catalog_remote_id"},
                 "saved=1", null, null, null, "name COLLATE NOCASE, uid")) {
             while (c.moveToNext()) {
+                int cid = c.isNull(5) ? 0 : c.getInt(5);
                 out.add(new Summary(c.getString(0), c.getString(1), c.getString(2),
-                        c.getString(3), c.getString(4)));
+                        c.getString(3), c.getString(4), cid));
             }
         }
         return out;
@@ -102,21 +107,32 @@ public final class IrRemoteStore {
             }
         }
         if (templateId == null || templateId.isEmpty()) {
-            IrLayouts.Variant v = IrLayouts.get(context).select(deviceType, buttons.keySet());
+            IrLayouts.Variant v = IrLayouts.get(context).selectOptimal(buttons.keySet());
             if (v != null) {
                 templateId = v.id;
-                IrRemoteStore.this.updateTemplateId(uid, templateId);
+                setTemplateId(uid, templateId);
             }
         }
         return new IrRemote(uid, name, brand, model, deviceType, buttons,
                 templateId, catalogRemoteId);
     }
 
-    private void updateTemplateId(String uid, String templateId) {
+    public void setTemplateId(String uid, String templateId) {
         SQLiteDatabase db = helper.getWritableDatabase();
         ContentValues cv = new ContentValues();
         cv.put("template_id", templateId);
         db.update("ir_remotes", cv, "uid=?", new String[]{uid});
+    }
+
+    public boolean rename(String uid, String newName) {
+        String name = newName == null ? "" : newName.trim();
+        if (name.isEmpty()) {
+            return false;
+        }
+        SQLiteDatabase db = helper.getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        cv.put("name", name);
+        return db.update("ir_remotes", cv, "uid=?", new String[]{uid}) > 0;
     }
 
     /** Saves/updates a remote as a visible entry in the main list. */
@@ -138,8 +154,7 @@ public final class IrRemoteStore {
     private void write(IrRemote remote, int saved) {
         String templateId = remote.templateId;
         if (templateId == null || templateId.isEmpty()) {
-            IrLayouts.Variant v = IrLayouts.get(context).select(
-                    remote.deviceType, remote.buttons.keySet());
+            IrLayouts.Variant v = IrLayouts.get(context).selectOptimal(remote.buttons.keySet());
             if (v != null) {
                 templateId = v.id;
             }
@@ -203,12 +218,147 @@ public final class IrRemoteStore {
         db.delete("ir_layouts", "uid=?", new String[]{uid});
     }
 
+    public List<IrPoolSignal> loadPool(String uid) {
+        List<IrPoolSignal> out = new ArrayList<>();
+        SQLiteDatabase db = helper.getReadableDatabase();
+        try (Cursor c = db.query("ir_signal_pool",
+                new String[]{"freq", "wide", "pattern", "hint"},
+                "uid=?", new String[]{uid}, null, null, "id")) {
+            while (c.moveToNext()) {
+                IrSignal signal = new IrSignal(c.getInt(0), c.getInt(1), c.getBlob(2));
+                out.add(new IrPoolSignal(signal, c.isNull(3) ? null : c.getString(3)));
+            }
+        }
+        return out;
+    }
+
+    public int countPool(String uid) {
+        SQLiteDatabase db = helper.getReadableDatabase();
+        try (Cursor c = db.rawQuery(
+                "SELECT COUNT(*) FROM ir_signal_pool WHERE uid=?", new String[]{uid})) {
+            return c.moveToFirst() ? c.getInt(0) : 0;
+        }
+    }
+
+    /** Adds pool signals, skipping duplicates and signals already assigned to buttons. */
+    public int addPool(String uid, List<IrPoolSignal> signals) {
+        if (signals == null || signals.isEmpty()) {
+            return 0;
+        }
+        SQLiteDatabase db = helper.getWritableDatabase();
+        int added = 0;
+        db.beginTransaction();
+        try {
+            java.util.Set<String> buttonSigs = new java.util.HashSet<>();
+            try (Cursor c = db.query("ir_buttons",
+                    new String[]{"freq", "wide", "pattern"},
+                    "uid=?", new String[]{uid}, null, null, null)) {
+                while (c.moveToNext()) {
+                    buttonSigs.add(sigKey(c.getInt(0), c.getInt(1), c.getBlob(2)));
+                }
+            }
+            for (IrPoolSignal item : signals) {
+                if (item == null || item.signal == null) {
+                    continue;
+                }
+                IrSignal s = item.signal;
+                if (buttonSigs.contains(sigKey(s.freq, s.wide, s.rawPattern()))) {
+                    continue;
+                }
+                ContentValues cv = new ContentValues();
+                cv.put("uid", uid);
+                cv.put("freq", s.freq);
+                cv.put("wide", s.wide);
+                cv.put("pattern", s.rawPattern());
+                cv.put("hint", item.hint);
+                long row = db.insertWithOnConflict("ir_signal_pool", null, cv,
+                        SQLiteDatabase.CONFLICT_IGNORE);
+                if (row != -1) {
+                    added++;
+                }
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        return added;
+    }
+
+    public void removePoolSignal(String uid, IrSignal signal) {
+        if (signal == null) {
+            return;
+        }
+        SQLiteDatabase db = helper.getWritableDatabase();
+        db.execSQL("DELETE FROM ir_signal_pool WHERE uid=? AND freq=? AND wide=? AND pattern=?",
+                new Object[]{uid, signal.freq, signal.wide, signal.rawPattern()});
+    }
+
+    /**
+     * Assigns {@code signal} to button {@code key}; if the key already existed
+     * with another signal, the old signal is returned to the pool. The used
+     * signal is removed from the pool.
+     */
+    public boolean assignButton(String uid, String key, IrSignal signal) {
+        String cleanKey = key == null ? "" : key.trim();
+        if (cleanKey.isEmpty() || signal == null) {
+            return false;
+        }
+        SQLiteDatabase db = helper.getWritableDatabase();
+        db.beginTransaction();
+        try {
+            int oldFreq = 0;
+            int oldWide = 0;
+            byte[] oldPattern = null;
+            boolean hadOld = false;
+            try (Cursor c = db.query("ir_buttons",
+                    new String[]{"freq", "wide", "pattern"},
+                    "uid=? AND button_key=?", new String[]{uid, cleanKey}, null, null, null)) {
+                if (c.moveToFirst()) {
+                    hadOld = true;
+                    oldFreq = c.getInt(0);
+                    oldWide = c.getInt(1);
+                    oldPattern = c.getBlob(2);
+                }
+            }
+            if (hadOld && !(oldFreq == signal.freq && oldWide == signal.wide
+                    && java.util.Arrays.equals(oldPattern, signal.rawPattern()))) {
+                ContentValues pv = new ContentValues();
+                pv.put("uid", uid);
+                pv.put("freq", oldFreq);
+                pv.put("wide", oldWide);
+                pv.put("pattern", oldPattern);
+                pv.putNull("hint");
+                db.insertWithOnConflict("ir_signal_pool", null, pv,
+                        SQLiteDatabase.CONFLICT_IGNORE);
+            }
+            db.execSQL("DELETE FROM ir_signal_pool WHERE uid=? AND freq=? AND wide=? AND pattern=?",
+                    new Object[]{uid, signal.freq, signal.wide, signal.rawPattern()});
+            ContentValues bv = new ContentValues();
+            bv.put("uid", uid);
+            bv.put("button_key", cleanKey);
+            bv.put("freq", signal.freq);
+            bv.put("wide", signal.wide);
+            bv.put("pattern", signal.rawPattern());
+            db.insertWithOnConflict("ir_buttons", null, bv, SQLiteDatabase.CONFLICT_REPLACE);
+            db.setTransactionSuccessful();
+            return true;
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    private static String sigKey(int freq, int wide, byte[] pattern) {
+        return freq + ":" + wide + ":" + java.util.Arrays.hashCode(pattern)
+                + ":" + (pattern == null ? 0 : pattern.length);
+    }
+
     public void remove(String uid) {
         SQLiteDatabase db = helper.getWritableDatabase();
         db.beginTransaction();
         try {
             db.delete("ir_buttons", "uid=?", new String[]{uid});
             db.delete("ir_layouts", "uid=?", new String[]{uid});
+            db.delete("ir_signal_pool", "uid=?", new String[]{uid});
             db.delete("ir_remotes", "uid=?", new String[]{uid});
             db.setTransactionSuccessful();
         } finally {
@@ -225,6 +375,7 @@ public final class IrRemoteStore {
             if (deleted > 0) {
                 db.delete("ir_buttons", "uid=?", new String[]{uid});
                 db.delete("ir_layouts", "uid=?", new String[]{uid});
+                db.delete("ir_signal_pool", "uid=?", new String[]{uid});
             }
             db.setTransactionSuccessful();
         } finally {
@@ -262,6 +413,14 @@ public final class IrRemoteStore {
             db.execSQL("CREATE TABLE ir_layouts("
                     + "uid TEXT PRIMARY KEY, "
                     + "json TEXT NOT NULL)");
+            db.execSQL("CREATE TABLE ir_signal_pool("
+                    + "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                    + "uid TEXT NOT NULL, "
+                    + "freq INTEGER NOT NULL, "
+                    + "wide INTEGER NOT NULL, "
+                    + "pattern BLOB NOT NULL, "
+                    + "hint TEXT, "
+                    + "UNIQUE(uid, freq, wide, pattern))");
         }
 
         @Override
@@ -282,6 +441,16 @@ public final class IrRemoteStore {
                 db.execSQL("CREATE TABLE IF NOT EXISTS ir_layouts("
                         + "uid TEXT PRIMARY KEY, "
                         + "json TEXT NOT NULL)");
+            }
+            if (oldVersion < 5) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS ir_signal_pool("
+                        + "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                        + "uid TEXT NOT NULL, "
+                        + "freq INTEGER NOT NULL, "
+                        + "wide INTEGER NOT NULL, "
+                        + "pattern BLOB NOT NULL, "
+                        + "hint TEXT, "
+                        + "UNIQUE(uid, freq, wide, pattern))");
             }
         }
     }

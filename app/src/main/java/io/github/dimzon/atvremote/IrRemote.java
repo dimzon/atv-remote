@@ -9,12 +9,12 @@ import java.util.Map;
 /** Self-contained saved IR remote snapshot. */
 public final class IrRemote {
     public final String uid;
-    public final String name;
+    public String name;
     public final String brand;
     public final String model;
     public final String deviceType;
     /** Template variant id (e.g. TV-03) fixed at first save; baseline for reset. */
-    public final String templateId;
+    public String templateId;
     /** Catalog tv_search.remote_id this remote came from (0 if unknown). */
     public final int catalogRemoteId;
     public final Map<String, IrSignal> buttons;
