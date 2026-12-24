@@ -35,6 +35,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import io.github.dimzon.atvremote.core.CetusClient;
 import io.github.dimzon.atvremote.core.DroidMoteClient;
+import io.github.dimzon.atvremote.core.TvqaClient;
 import io.github.dimzon.atvremote.core.IdentityStore;
 import io.github.dimzon.atvremote.core.RemoteTvAdb;
 import io.github.dimzon.atvremote.core.RemoteTvUgoos;
@@ -223,6 +224,9 @@ public final class MainActivity extends ListActivity {
         }
         if ("droidmote".equals(protocol)) {
             return "DroidMote";
+        }
+        if ("tvqa".equals(protocol)) {
+            return "tvQA";
         }
         return protocol == null ? "" : protocol;
     }
@@ -515,6 +519,11 @@ public final class MainActivity extends ListActivity {
                         if (!isActiveEndpoint(host, DroidMoteClient.PORT)
                                 && isAlive(host, DroidMoteClient.PORT)) {
                             scanQueue.enqueue(host, DroidMoteClient.PORT, host, "scan");
+                            anyTcp = true;
+                        }
+                        if (!isActiveEndpoint(host, TvqaClient.DEFAULT_PORT)
+                                && isAlive(host, TvqaClient.DEFAULT_PORT)) {
+                            scanQueue.enqueue(host, TvqaClient.DEFAULT_PORT, host, "scan");
                             anyTcp = true;
                         }
                         if (!isActiveEndpoint(host, RemoteTvUgoos.TCP_PORT)

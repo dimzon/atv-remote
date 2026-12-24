@@ -35,6 +35,9 @@ public final class ProtocolIcon {
         if ("droidmote".equals(protocol)) {
             return R.drawable.ic_proto_droidmote;
         }
+        if ("tvqa".equals(protocol)) {
+            return R.drawable.ic_proto_tvqa;
+        }
         return R.drawable.ic_proto_v1;
     }
 }

@@ -329,10 +329,10 @@ public final class ConnectionService extends Service {
         if (device == null || identity == null) {
             return;
         }
-        // У ugoos, Cetus, Zank, ADB и DroidMote нет TLS-сертификата: fingerprint из пробы.
+        // У ugoos, Cetus, Zank, ADB, DroidMote и tvQA нет TLS-сертификата: fingerprint из пробы.
         if ((!"ugoos".equals(device.protocol) && !"cetus".equals(device.protocol)
                 && !"zank".equals(device.protocol) && !"adb".equals(device.protocol)
-                && !"droidmote".equals(device.protocol))
+                && !"droidmote".equals(device.protocol) && !"tvqa".equals(device.protocol))
                 || device.fingerprint == null || device.fingerprint.isEmpty()) {
             device.fingerprint = identity.fingerprintFor(device.key());
         }

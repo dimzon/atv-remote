@@ -14,6 +14,7 @@ import io.github.dimzon.atvremote.core.Proto;
 import io.github.dimzon.atvremote.core.UgoosProbe;
 import io.github.dimzon.atvremote.core.ProtocolLog;
 import io.github.dimzon.atvremote.core.DroidMoteClient;
+import io.github.dimzon.atvremote.core.TvqaClient;
 import io.github.dimzon.atvremote.core.RemoteTvAdb;
 import io.github.dimzon.atvremote.core.RemoteTvUgoos;
 import java.io.DataInputStream;
@@ -54,13 +55,13 @@ public final class TvProber {
             return results;
         }
         // Специфичный порт протокола (5555 ADB, 2302 DroidMote, 54555 Ugoos, 12305 Cetus,
-        // 1028 Zank) — пробуем только его: полная проба всех протоколов на каждый такой
-        // кандидат душила очередь скана таймаутами по 900 мс, и ADB-строки запаздывали
+        // 1028 Zank, 15000 tvQA) — пробуем только его: полная проба всех протоколов на каждый
+        // такой кандидат душила очередь скана таймаутами по 900 мс, и ADB-строки запаздывали
         // на минуты. Полный обход — только для «google-портов» (6466 и прочих): там
         // Cetus/Zank/Ugoos находятся попутно.
         boolean specific = port == RemoteTvAdb.DEFAULT_PORT || port == DroidMoteClient.PORT
                 || port == RemoteTvUgoos.TCP_PORT || port == CetusClient.PORT
-                || port == ZankClient.PORT;
+                || port == ZankClient.PORT || port == TvqaClient.DEFAULT_PORT;
         // ADB (шестой протокол) — пробуем, когда порт адреса 5555: ручное добавление с явным
         // портом или скан подсети (префильтр ставит хост в очередь именно с портом 5555).
         if (port == RemoteTvAdb.DEFAULT_PORT) {
@@ -76,6 +77,14 @@ public final class TvProber {
             if (tryDroidMote(host, port, fallbackName, log, droidmote)) {
                 droidmote.port = DroidMoteClient.PORT;
                 results.add(droidmote);
+            }
+        }
+        // tvQA (восьмой протокол) — демон «ADB Speed Up» на порту 15000.
+        if (port == TvqaClient.DEFAULT_PORT) {
+            Result tvqa = new Result();
+            if (tryTvqa(host, port, fallbackName, log, tvqa)) {
+                tvqa.port = TvqaClient.DEFAULT_PORT;
+                results.add(tvqa);
             }
         }
         // CetusPlay (четвёртый протокол) — UDP 12305; discovery тихий: без toast на ТВ
@@ -128,6 +137,23 @@ public final class TvProber {
     }
 
     /** Zank Remote: UDP 1028; `getName` возвращает `Brand Model`, сопряжения нет. */
+    /** tvQA: HTTP-демон на 15000 — живой ответ на /adb?cmd= (даже ошибка 4xx/5xx). */
+    private static boolean tryTvqa(String host, int port, String name, ProtocolLog log,
+                                   Result result) {
+        TvqaClient client = new TvqaClient(host, port, 900);
+        if (!client.alive()) {
+            log.log("tvqa probe " + host + ":" + port + " failed");
+            return false;
+        }
+        log.log("probe " + host + ":" + port + " tvqa detected");
+        result.tv = true;
+        result.protocol = RemoteTV.TVQA;
+        result.paired = false;
+        result.fingerprint = "tvqa:" + host;
+        result.name = name == null || name.isEmpty() ? host : name;
+        return true;
+    }
+
     /** DroidMote: парольная авторизация — ответ «password ok» (или «password error»). */
     private static boolean tryDroidMote(String host, int port, String name, ProtocolLog log,
                                         Result result) {

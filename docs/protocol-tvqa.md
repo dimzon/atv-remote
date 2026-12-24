@@ -1,6 +1,8 @@
 # Протокол tvQuickActions (HTTP API) — восьмой протокол (план)
 
-> Статус: спецификация по декомпилу, реализация не начата. Живая проверка не выполнялась.
+> Статус: спецификация по декомпилу + **живая проверка 2026-12-25 на .21** (tvQA 3.7.0,
+> демон 15000); клиент реализован: `core-protocol/TvqaClient.java` + `RemoteTvTvqa.java`
+> (JVM-тест `RemoteTvTvqaLoopbackTest`, живой прогон FocusBoard B1→B2→B1).
 
 tvQuickActions (автор vodik7 / Oleksandr Hamlii, домены `tvdevinfo.com`) — приложение-агент,
 которое пользователь **сам ставит на бокс**. Начиная с 3.7 оно умеет поднимать на боксе
@@ -224,25 +226,46 @@ mouse toggle» (автор темы vodik7, активный хелпер FishBo
 - Крэкнутые Pro 3.7 — не целевая платформа; их legacy HTTP 15000 совместим, но
   демона может не быть («ADB Speed Up» опционален).
 
-## Живая проверка (план, по правилам AGENTS)
+## Живая проверка — результаты (2026-12-25, .21, tvQA Pro 3.7.0, демон 15000)
 
-На стенде с tvQA (спросить у владельца — стенд не из списка .21–.24, либо по явной
-команде поставить Direct-сборку на .23/.24-класс бокс):
+Пробные GET без параметров (живой демон):
+- `GET /` → 404 `Invalid endpoint`; `GET /keyevent` → 500 `Missing or invalid 'keycode'`;
+  `GET /task`, `GET /swipe` → 500 `error`; `GET /adb?cmd=` → 400 `Missing or invalid command`.
 
-1. Включить HTTP Server, порт 7878; `curl http://<ip>:7878/api/app-info` — fingerprint.
-2. Обратимые кнопки: `/keyevent?keycode=20&action=0` + `action=1` (вниз), сверить
-   скриншотами до/после (фокус сдвинулся/вернулся), затем D-pad туда-обратно.
-3. Мышь: `/swipe?action=…` малым смещением; сверить по скриншоту положения курсора.
-4. `/text?…` — подобрать параметры (живой ввод в testfield, как для IME-моста).
-5. Зафиксировать в этом файле фактические имена параметров и семантику `screenState` 3/4.
+Подтверждено живьём (FocusBoard на `.21`, лог `filesDir/inputlog.txt`):
+- `GET /keyevent?keycode=22&action=0` → 200 `ok` → `KEY action=0 key=22` → **FOCUS B1→B2**
+  (eventTime→лог: ~6 мс); `action=1` → 200 `ok` → `KEY action=1 key=22`.
+  DPAD_LEFT (21) вернул фокус B2→B1. Формат `/keyevent?keycode=<Android int>&action=0|1`
+  (смысл action: 0=DOWN, 1=UP — сходится с плейсхолдерами веб-пульта 3.10).
+- `GET /adb?cmd=echo+hello_from_shell` → 200 `Command executed successfully`.
+  **stdout этот демон не возвращает** (в отличие от 3.10 через Binder-пайп) — `shell()`
+  в клиенте возвращает тело ответа, а не вывод команды.
+- Демон `:i` один раз нативно упал при смене задачи (`onTaskCreated → p0.d.nativeControl →
+  fpsControlCommand → std::terminate` в liba/libb, креш AFR-кода); после починки
+  владельцем демон стабилен, но риск держим в уме: при падении демона порт 15000 закрыт
+  до перезапуска (`netstat -tln | grep 15000`).
 
-## Реализация (набросок)
+Ещё не подтверждено (TODO под живые прогоны):
+- `/swipe` семантика (action/x/x2/y2/id/dur) и `/text` параметры; `screenState` 3/4.
+- Поведение 3.10 HTTP API (порт 7878): `/api/app-info`, `/keyevent` — тот же формат.
 
-- `core-protocol`: `RemoteTvTvqa extends RemoteTV` — HTTP GET на
-  `http://<host>:<port>`, таблица Android keycodes как есть (транслировать не надо —
-  параметр `keycode` принимает Android-код), hold-репеты локально, трекпад/мышь поверх
-  `/keyevent` + `/swipe`.
-- Discovery: `TvqaProbe` (GET `/api/app-info`, таймаут ~500 мс, порты 7878/15000);
-  в карточку устройства — поле порта.
-- Строка в матрице возможностей + иконка протокола (стиль da58d5d), docs/protocol-tvqa.md
-  обновить после живой проверки.
+Вывод: в v1 клиента — только клавиши (`/keyevent`), трекпад клиентский (жест→клавиша),
+мышь/текст/голос выключены (`supportsMouse/CommitText/VoiceSearch = false`).
+
+## Реализация (сделано)
+
+- `core-protocol/TvqaClient.java` — HTTP GET-транспорт (HttpURLConnection, без зависимостей):
+  `keyevent(action, keyCode)`, `task(screenState)`, `swipe(...)`, `adb(cmd)`, `alive()`.
+- `core-protocol/RemoteTvTvqa.java` — восьмой протокол (`RemoteTV.TVQA = "tvqa"`):
+  health-проверка в `openLink()` (`/adb?cmd=` → любой HTTP-ответ = жив), `sendKey` →
+  `/keyevent?keycode=&action=`, `taskScreen()` и `shell()` — публичные фичи вне контракта.
+  v1: клавиши; трекпад клиентский (`supportsTouchpad=false`); мышь/текст/голос — false.
+- Тест: `RemoteTvTvqaLoopbackTest` (мок HttpServer: health, keyevent 0/1, task, adb, ошибки).
+- Регистрация в приложении: `TvProber` (порт 15000 → `tryTvqa`), `MainActivity`
+  (метка «tvQA», скан 15000), `ProtocolIcon` (+ `ic_proto_tvqa.xml` — молния),
+  `ConnectionService` (tvQA в списке протоколов без TLS), `port_auto` во всех 4 локалях.
+- README: список поддержки, матрица возможностей (tvQA: голос Нет⁹, трекпад Да², мышь Нет,
+  клавиатура Нет⁹), ссылка на docs.
+
+TODO: `/swipe` (мышь/тач), `/text` (клавиатура), голос телефонным recognizer'ом — после
+живого подтверждения эндпоинтов; 3.10 HTTP API 7878 — когда будет активирована.
