@@ -1,0 +1,109 @@
+@startuml state-screens-to-be
+!theme plain
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 13
+skinparam dpi 160
+skinparam shadowing false
+skinparam state {
+  BackgroundColor #F5F9FF
+  BorderColor #2F5D8A
+  ArrowColor #2F5D8A
+  FontColor #16212B
+}
+skinparam note {
+  BackgroundColor #FFF8E1
+  BorderColor #C9A227
+}
+
+hide empty description
+top to bottom direction
+
+[*] --> Main
+
+state "MainActivity — «Устройства»\nсписок / пустое состояние / скан\nрежим chooser — без ИК и добавления" as Main
+state "AddDeviceSheet\nНайти в сети · ТВ по IP · ИК-пульт" as AddSheet
+state "AddTvActivity\n1 Адрес → 2 Проверка →\n3 Кандидаты (если > 1) → 4 PIN" as AddTv
+state "RemoteActivity — «Пульт»\nD-Pad · Трекпад · Клавиатура · ПУЛЬТ\n+ DeviceSwitcherSheet / ProtocolInfoSheet" as Remote
+state "SettingsActivity — «Настройки»\nПульт · Мышь/гиро · ИК · Диагностика · О программе" as Settings
+state "LogActivity\n«Лог протокола»" as Log
+state "LicenseActivity\n«Лицензия»" as License
+state "IrEmittersActivity — «ИК-излучатели»\nтелефон* + сетевые, статусы online/offline,\ndefault, добавить/проверить/переименовать/удалить" as IREmit
+state "AddIrEmitterActivity\n«Найти в сети» / «По IP» → проверка связи" as IRAdd
+
+state "ИК-поток" as IR {
+  state "IrCatalogActivity\nпоиск + чипы брендов + Автоподбор" as IRCatalog
+  state "IrAutoPickActivity\nпроверка / результаты / автоскан" as IRAutoPick
+  state "IrRemoteActivity\nпревью / галерея кандидатов" as IRPreview
+  state "IrRemoteActivity\nсохранённый: мини / полный" as IRSaved
+  state "Режим редактора\nUndo/Redo · удаление · баннер" as IREdit
+  state "IrSignalPoolActivity\nпул сигналов" as IRPool
+  state "IrSimilarActivity\nпохожие пульты" as IRSimilar
+  IRCatalog --> IRAutoPick : карточка «Автоподбор»
+  IRCatalog --> IRPreview : тап по пульту
+  IRAutoPick --> IRPreview : выбран кандидат
+  IRPreview --> IRSaved : «Сохранить в список»
+  IRSaved --> IREdit : «Изменить»
+  IREdit --> IRPool : «Сигналы (N)»
+  IRPool --> IREdit : «В кнопку» → размещение
+  IRSaved --> IRSimilar : «Похожие»
+  IRSimilar --> IRPreview : выбрать похожий
+}
+
+Main --> AddSheet : «Добавить устройство»
+AddSheet --> AddTv : «Добавить ТВ по IP»
+AddSheet --> Main : «Найти ТВ в сети» →\nзапуск скана в секции «ТВ в сети»
+AddSheet --> IRCatalog : «Подобрать ИК-пульт»
+AddTv --> Remote : CONNECTED (после PIN)
+Main --> Remote : тап по ТВ /\nавтозапуск последнего пульта
+Main --> IRCatalog : «Подобрать ИК-пульт»
+Main --> IREmit : чип/строка «ИК-излучатель: … ▾» /\nнет ИК-передатчика в телефоне
+Main --> Settings : ⋮ → «Настройки»
+Remote --> Settings : ⋮ → «Настройки»
+Settings --> IREmit : «ИК-излучатели»
+IREmit --> IRAdd : «Добавить излучатель»
+IRAdd --> IREmit : сохранён / «Отмена» / Back
+AddSheet --> IREmit : нет активного излучателя →\n«Подключить сетевой ИК-излучатель»
+Remote --> Main : «Все ТВ…» (chooser) →\nвыбор ТВ возвращает в Remote
+Settings --> Log : «Лог протокола»
+Settings --> License : «Лицензия»
+
+note right of Remote
+  **Хедер Remote:** [←] [протокол] Имя ТВ ▾ [⋮]
+  • тап по имени/протоколу → DeviceSwitcherSheet
+  • ⋮ → Настройки / О подключении → ProtocolInfoSheet
+  **Низ:** таб-бар (D-Pad | Трекпад | Клавиатура | ПУЛЬТ)
+  + нижний ряд действий (Back, Home, Play, Mic, Menu, Mute)
+  Drawer удалён; «Подключение/О программе/Лицензия»
+  переехали в Switcher и Settings.
+end note
+
+note left of AddTv
+  Back в мастере — шаг назад;
+  на шаге PIN — отмена сессии (cancelPairing).
+  Ошибка не закрывает экран — поля доступны снова.
+end note
+
+note bottom of IR
+  Back: IRCatalog → Main; IRPreview → IRCatalog;
+  IRAutoPick → IRCatalog; IRSaved → Main или IRCatalog
+  (в зависимости от входа); IREdit → IRSaved;
+  IRPool → IREdit; IRSimilar → IRSaved.
+  Чип «Излучатель: … ▾» (IrCatalog/IrAutoPick/IrPreview/
+  IRSaved/IRPool) → EmitterPickerSheet: выбор на пульт
+  (ir_remotes.emitter_uid) или по умолчанию.
+  Если излучатель offline — ошибка + «Повторить»/
+  «Выбрать другой», без молчаливого fallback.
+end note
+
+note bottom of IREmit
+  Удаление привязанного излучателя — с предупреждением
+  и сбросом привязок на «по умолчанию».
+  Встроенный телефонный ИК-передатчик — неудаляемая
+  строка, если `ConsumerIrManager.hasIrEmitter()`.
+end note
+
+note bottom of Settings
+  Обновление приложения и «О программе» встроены в Settings:
+  одна кнопка «Проверить обновления» + строка «Лицензия».
+end note
+@enduml

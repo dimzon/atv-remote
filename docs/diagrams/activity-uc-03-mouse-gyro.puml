@@ -1,0 +1,61 @@
+@startuml activity-uc-03-mouse-gyro
+!theme plain
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam dpi 160
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F5F9FF
+  BorderColor #2F5D8A
+  ArrowColor #2F5D8A
+  DiamondBackgroundColor #FFF6E5
+  DiamondBorderColor #B26A00
+  FontColor #16212B
+}
+skinparam note {
+  BackgroundColor #FFF8E1
+  BorderColor #C9A227
+}
+
+start
+:Пульт подключён (CONNECTED);
+:Открыть вкладку «Трекпад»;
+if (tv.supportsMouse()?) then (нет)
+  :Чипы «МЫШЬ» / «ГИРО» скрыты;\nтрекпад: сырые жесты (v1) или\nжест → клавиша (остальные);
+  stop
+else (да)
+  :Показать чип «МЫШЬ» (выключен);
+endif
+:Тап «МЫШЬ» → режим курсора включён;\nwireTrackpad(): mouseMove() / mouseClick();
+if (GyroMouse.available()?) then (нет)
+  :Чип «ГИРО» скрыт;
+else (да)
+  :Показать чип «ГИРО»;
+endif
+repeat
+  if (действие?) then (движение пальца)
+    :mouseMove(dx, dy) → курсор на ТВ;
+  elseif (тап) then
+    :mouseClick() → клик на ТВ\n(смещение < 24 px);
+  elseif (тап «ГИРО») then
+    :gyroMode = on/off;\nнаклон телефона → mouseMove();\nтап пальцем → mouseClick();\nonPause/onResume — датчик вкл/выкл;
+  elseif (выключить «МЫШЬ») then
+    :gyro off; вернуть обычные жесты трекпада;
+    stop
+  endif
+repeat while (продолжать?) is (да)
+-> нет;
+:Уйти с вкладки — ряд trackpad_modes скрыт,\nсостояние mouseMode / gyroMode сохраняется;
+stop
+
+note right
+  **Порог тапа:** 24 px (TrackpadView).
+  **Датчики:** TYPE_GAME_ROTATION_VECTOR →
+  TYPE_ROTATION_VECTOR → акселерометр (наклон).
+  **Протоколы с мышью:** Ugoos, CetusPlay,
+  Zank, ADB (с инжектором), DroidMote, tvQA.
+  **v1 / v2:** мыши нет — только жесты.
+  **Колесо:** RemoteTV.mouseWheel() есть в ядре,
+  в UI пока не подключено.
+end note
+@enduml

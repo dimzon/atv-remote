@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_remote">
+
+    <include layout="@layout/view_top_bar" />
+
+    <LinearLayout android:orientation="vertical"
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:gravity="center" android:padding="24dp">
+
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="center" android:textSize="18sp" android:textStyle="bold"
+            android:textColor="@color/color_text_primary"
+            android:text="@string/ir_emitters_empty_title" />
+
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="center" android:paddingTop="8dp"
+            android:textSize="14sp" android:lineSpacingExtra="4dp"
+            android:textColor="@color/color_text_secondary"
+            android:text="@string/ir_emitters_empty_text" />
+
+        <Button android:id="@+id/ir_emitters_add"
+            style="@style/Widget.Passatizhi.Button"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="@string/ir_emitters_add" />
+    </LinearLayout>
+</LinearLayout>

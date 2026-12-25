@@ -191,4 +191,17 @@
     <string name="ir_pool_replace_title">Кнопка уже есть</string>
     <string name="ir_pool_replace_message">Заменить сигнал кнопки «%1$s»? Старый сигнал вернётся в пул.</string>
     <string name="ir_pool_replace_action">Заменить</string>
+    <string name="settings_title">Настройки</string>
+    <string name="settings_section_ir">ИК-пульты</string>
+    <string name="settings_ir_emitters_hint">Встроенный передатчик и сетевые (Tuya и другие)</string>
+    <string name="settings_section_diagnostics">Диагностика</string>
+    <string name="settings_placeholder_note">Остальные настройки появятся в следующих версиях.</string>
+    <string name="ir_emitters_title">ИК-излучатели</string>
+    <string name="ir_emitters_empty_title">Сетевые ИК-излучатели</string>
+    <string name="ir_emitters_empty_text">Подключение сетевых ИК-излучателей (Tuya и других) появится позже. Сейчас используется встроенный ИК-передатчик телефона.</string>
+    <string name="ir_emitters_add">Добавить излучатель</string>
+    <string name="add_ir_emitter_placeholder">Мастер подключения сетевого ИК-излучателя (Tuya и другие) — в разработке.</string>
+    <string name="log_copy">Копировать</string>
+    <string name="log_copied">Скопировано</string>
+    <string name="log_empty">Лог пуст</string>
 </resources>

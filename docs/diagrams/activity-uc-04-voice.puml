@@ -1,0 +1,56 @@
+@startuml activity-uc-04-voice
+!theme plain
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam dpi 160
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F5F9FF
+  BorderColor #2F5D8A
+  ArrowColor #2F5D8A
+  DiamondBackgroundColor #FFF6E5
+  DiamondBorderColor #B26A00
+  FontColor #16212B
+}
+skinparam swimlane {
+  BorderColor #2F5D8A
+  TitleFontColor #1F4E79
+  TitleFontSize 13
+}
+
+|Пользователь|
+start
+:Пульт подключён (CONNECTED);
+:Удерживать кнопку микрофона\n(push-to-talk);
+|RemoteActivity|
+if (протокол даёт PCM-канал? v1 / v2) then (да)
+  if (разрешение RECORD_AUDIO?) then (нет)
+    :Системный запрос разрешения;
+    if (отказано?) then (да)
+      :Toast «Без доступа к микрофону…»;
+      stop
+    endif
+  endif
+  :startVoiceSearch();
+  |ТВ|
+  :Открыть микрофон;
+  |RemoteActivity|
+  :VoiceRecorder → sendVoice(pcm);\nиконка «дышит» по уровню;
+  |Пользователь|
+  :Отпустить кнопку;
+  |RemoteActivity|
+  :stopVoiceSearch();
+  |ТВ|
+  :Распознать запрос\nи показать результаты;
+  stop
+else (ADB / DroidMote)
+  :Запустить RecognizerIntent\n(язык телефона; RU/BY/UA → ru-RU);
+  |Пользователь|
+  :Произнести запрос\nв системном UI;
+  |RemoteActivity|
+  :launchAssistant() на ТВ;\nчерез 700 мс — commitText + Enter;
+  |ТВ|
+  :Открыть ассистента с запросом;
+  stop
+endif
+@enduml

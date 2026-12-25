@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_remote">
+
+    <include layout="@layout/view_top_bar" />
+
+    <TextView android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:gravity="center" android:padding="24dp"
+        android:textSize="14sp" android:lineSpacingExtra="4dp"
+        android:textColor="@color/color_text_secondary"
+        android:text="@string/add_ir_emitter_placeholder" />
+</LinearLayout>

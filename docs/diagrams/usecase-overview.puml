@@ -1,0 +1,73 @@
+@startuml usecase-overview
+!theme plain
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 13
+skinparam dpi 160
+skinparam shadowing false
+skinparam usecase {
+  BackgroundColor #F5F9FF
+  BorderColor #2F5D8A
+  ArrowColor #2F5D8A
+  FontColor #16212B
+}
+skinparam rectangle {
+  BackgroundColor #FFFFFF
+  BorderColor #2F5D8A
+  FontColor #16212B
+}
+skinparam actor {
+  BackgroundColor #FFFFFF
+  BorderColor #2F5D8A
+  FontColor #16212B
+}
+
+left to right direction
+
+actor "Пользователь\n(владелец ТВ)" as User
+actor "ТВ-бокс /\nAndroid TV" as TV
+actor "ИК-телевизор" as IRTV
+actor "Сетевой\nИК-излучатель" as NetIR
+actor "GitHub\nReleases" as GH
+
+rectangle "Пассатижи" {
+  usecase "UC-01\nПодключить ТВ по сети\nи выполнить сопряжение" as UC1
+  usecase "UC-02\nУправлять ТВ\nс экрана пульта" as UC2
+  usecase "UC-03\nУправлять курсором\n(мышь / гиро)" as UC3
+  usecase "UC-04\nГолосовой поиск\nи ввод текста" as UC4
+  usecase "UC-05\nПереключать ТВ\nи вести список" as UC5
+  usecase "UC-06\nПодобрать\nИК-пульт" as UC6
+  usecase "UC-07\nНастроить ИК-пульт\nпод себя" as UC7
+  usecase "UC-08\nОбслуживать приложение\n(обновление, лог)" as UC8
+  usecase "UC-09\nПодключить сетевой\nИК-излучатель" as UC9
+
+  usecase "Найти ТВ:\nmDNS / скан / вручную" as U1a
+  usecase "Ввести код\nс экрана ТВ" as U1b
+  usecase "Автоподбор:\nмастер / автоскан" as U6a
+  usecase "Редактор раскладки\nи пул сигналов" as U7a
+}
+
+User --> UC1
+User --> UC2
+User --> UC5
+User --> UC6
+User --> UC8
+User --> UC4
+User --> UC9
+
+UC3 .> UC2 : <<extend>>
+UC4 .> UC2 : <<extend>>
+UC7 .> UC6 : <<extend>>
+UC9 .> UC6 : <<extend>>
+UC9 .> UC7 : <<extend>>
+
+UC1 ..> U1a : <<include>>
+UC1 ..> U1b : <<include>>
+UC6 ..> U6a : <<extend>>
+UC7 ..> U7a : <<include>>
+
+UC1 -- TV
+UC2 -- TV
+UC6 -- IRTV
+UC9 -- NetIR
+UC8 -- GH
+@enduml

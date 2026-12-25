@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Общая шапка новых экранов: назад (48dp) + заголовок. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="horizontal"
+    android:layout_width="match_parent"
+    android:layout_height="@dimen/top_bar_height"
+    android:gravity="center_vertical"
+    android:paddingStart="4dp"
+    android:paddingEnd="8dp">
+
+    <ImageButton android:id="@+id/top_back"
+        style="@style/Widget.Passatizhi.TopBarButton"
+        android:src="@drawable/ic_back"
+        android:contentDescription="@string/back" />
+
+    <TextView android:id="@+id/top_title"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:layout_marginStart="4dp"
+        android:layout_marginEnd="8dp"
+        android:textAppearance="@style/TextAppearance.Passatizhi.TopBarTitle" />
+</LinearLayout>

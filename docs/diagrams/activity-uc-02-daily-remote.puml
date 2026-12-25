@@ -1,0 +1,60 @@
+@startuml activity-uc-02-daily-remote
+!theme plain
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam dpi 160
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F5F9FF
+  BorderColor #2F5D8A
+  ArrowColor #2F5D8A
+  DiamondBackgroundColor #FFF6E5
+  DiamondBorderColor #B26A00
+  FontColor #16212B
+}
+skinparam swimlane {
+  BorderColor #2F5D8A
+  TitleFontColor #1F4E79
+  TitleFontSize 13
+}
+
+|Пользователь|
+start
+:Открыть «Пассатижи»;
+if (нужный ТВ — текущий?) then (да)
+  :Тап по строке ТВ\n(или по уведомлению);
+else (нет)
+  :Гамбургер → «Подключение»\n(chooser без ИК-пультов) →\nвыбрать другой ТВ;
+endif
+|RemoteActivity|
+:Шапка: имя ТВ + значок протокола;\nстрока статуса;
+if (PAIRING_REQUIRED / PAIRING?) then (да)
+  :Экран «Сопряжение» (UC-01);
+  stop
+else (CONNECTED)
+  :Пульт готов;\nвкладка по умолчанию — D-Pad;
+endif
+
+|Пользователь|
+repeat
+  :Выбрать действие на пульте;
+  |RemoteActivity|
+  :Отправить команду по режиму:\n• D-Pad: сектор / OK\n  (pressAndHold → releaseKey)\n• Трекпад: «МЫШЬ» → mouseMove/Click;\n  v1 → motion(); остальные → жест = D-pad/OK\n• ПУЛЬТ: питание, настройки, info, вход,\n  цифры 0–9, громкость/каналы, транспорт\n• Клавиатура → UC-04\n• Быстрые: Back / Home / Play-Pause /\n  Menu / Mute / громкость кнопками телефона;
+  |ТВ|
+  :Выполнить команду\n(навигация, ввод, громкость…);
+  |RemoteActivity|
+  if (связь потеряна?) then (да)
+    :RECONNECTING / CONNECTION_LOST:\nстатус и автопереподключение;
+    if (восстановлено?) then (да)
+      :CONNECTED;
+    else (FAILED)
+      :Ошибка: сменить ТВ\nили повторить;
+      stop
+    endif
+  endif
+  |Пользователь|
+repeat while (продолжать управление?) is (да)
+-> нет;
+:Свернуть приложение /\nвернуться в список;
+stop
+@enduml

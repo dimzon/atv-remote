@@ -1,0 +1,57 @@
+@startuml activity-uc-07-ir-customize
+!theme plain
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam dpi 160
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F5F9FF
+  BorderColor #2F5D8A
+  ArrowColor #2F5D8A
+  DiamondBackgroundColor #FFF6E5
+  DiamondBorderColor #B26A00
+  FontColor #16212B
+}
+skinparam swimlane {
+  BorderColor #2F5D8A
+  TitleFontColor #1F4E79
+  TitleFontSize 13
+}
+
+|Пользователь|
+start
+:Открыть сохранённый ИК-пульт;
+if (режим?) then (Мини-пульт)
+  :Питание / CH ±;\nсвайп вверх/вниз = каналы;\nгромкость — кнопками телефона;
+  stop
+else (Полный пульт)
+  :Кнопки по шаблону + блок «Ещё»;
+  if (править раскладку?) then (нет)
+    :Тап по кнопке → ИК-сигнал + вибрация;
+    :Тап по заголовку → переименовать;
+    :«Похожие» → IrSimilarActivity;
+    stop
+  else (да: карандаш)
+    :Режим редактирования\n(каждое изменение сохраняется сразу);
+    repeat
+      if (действие?) then (кнопка)
+        :Долгое нажатие + перетаскивание:\nобмен / перенос в пустую ячейку / в «Ещё»;
+      elseif (ячейка) then
+        :Выбрать ячейку: ширина − / +,\n«В „Ещё“»;
+      elseif (строка) then
+        :Тянуть за ручку ⋮⋮;\n↑ / ↓, + строка, удалить пустую;
+      elseif (пул сигналов) then
+        :«Сигналы (N)» → IrSignalPoolActivity;
+        :«Собрать суперсет похожих»;\nтап по сигналу → проверка на ТВ;
+        :«В кнопку» → известная / своё имя →\nподтвердить замену → разместить в ячейке;
+      elseif (шаблон) then
+        :«Подобрать шаблон» → подтвердить →\nприменить оптимальный;
+      elseif (сброс) then
+        :«Сброс к шаблону» → подтвердить;
+      endif
+    repeat while (продолжать правку?) is (да)
+    :«Готово» или Back → выйти из редактора;
+    stop
+  endif
+endif
+@enduml

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_remote">
+
+    <include layout="@layout/view_top_bar" />
+
+    <ScrollView android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1">
+
+        <TextView android:id="@+id/log_text"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:padding="@dimen/screen_padding"
+            android:textSize="12.5sp" android:fontFamily="monospace"
+            android:lineSpacingExtra="2dp"
+            android:textColor="@color/color_text_primary"
+            android:textIsSelectable="true" />
+    </ScrollView>
+
+    <LinearLayout android:orientation="horizontal"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:paddingStart="@dimen/screen_padding" android:paddingEnd="@dimen/screen_padding"
+        android:paddingBottom="@dimen/screen_padding">
+
+        <Button android:id="@+id/log_copy"
+            style="@style/Widget.Passatizhi.Button"
+            android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content"
+            android:text="@string/log_copy" />
+
+        <Button android:id="@+id/log_clear"
+            style="@style/Widget.Passatizhi.Button"
+            android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:text="@string/clear_log" />
+    </LinearLayout>
+</LinearLayout>

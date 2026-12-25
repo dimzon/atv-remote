@@ -1,0 +1,59 @@
+@startuml sequence-pairing
+!theme plain
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam dpi 160
+skinparam shadowing false
+skinparam sequence {
+  ArrowColor #2F5D8A
+  LifeLineBorderColor #9FB3C8
+  ParticipantBorderColor #2F5D8A
+  ParticipantBackgroundColor #F5F9FF
+  ActorBorderColor #2F5D8A
+  ActorBackgroundColor #FFFFFF
+  GroupBorderColor #B26A00
+  GroupBackgroundColor #FFF8E7
+  NoteBackgroundColor #FFF8E1
+  NoteBorderColor #C9A227
+}
+
+autonumber
+
+actor "Пользователь" as U
+participant "MainActivity /\nAddDeviceFlow" as UI
+participant "ConnectionService" as SVC
+participant "RemoteTV\n(ядро)" as TVC
+participant "ТВ-бокс" as TV
+
+U -> UI : «Добавить ТВ»: IP, порт (пусто = авто)
+UI -> UI : TvProber.probeAll()\nпротокол, признак paired
+UI -> SVC : connect(candidate)
+SVC -> TVC : RemoteTV.create(protocol)\nconnect()
+TVC -> TV : открыть соединение
+TV --> TVC : требуется сопряжение
+TVC --> SVC : onState(PAIRING_REQUIRED)
+SVC --> UI : onState(PAIRING_REQUIRED)
+UI -> UI : показать поле «Код с экрана ТВ»\nи кнопку «Сопрячь»
+UI -> SVC : pair("")
+SVC -> TVC : startPairing(awaitPairingPin)
+TVC -> TV : открыть сессию сопряжения
+TV --> U : показать код на экране ТВ
+U -> UI : ввести код → «Сопрячь»
+UI -> SVC : submitPin(pin)
+SVC -> TVC : submitPairingPin(pin)
+TVC -> TV : PIN + обмен сертификатом/ключом
+TV --> TVC : успех
+TVC --> SVC : onState(CONNECTED)
+SVC -> SVC : rememberDevice()\nupsert Device(paired = true)
+SVC --> UI : onState(CONNECTED)
+UI -> UI : закрыть диалог, refresh()
+UI --> U : ТВ появился в списке
+U -> UI : тап по ТВ в списке
+UI -> UI : startActivity(RemoteActivity,\nhost / port / name / protocol / fingerprint)
+
+note over TVC, TV
+  Обрыв связи: RECONNECTING → автопереподключение.
+  Отмена сопряжения: cancelPairing() → вернуть прежний активный ТВ.
+  Повторный вход: STATE_CONNECTED без PIN (сертификат уже сохранён).
+end note
+@enduml

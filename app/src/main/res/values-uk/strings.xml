@@ -191,4 +191,17 @@
     <string name="ir_pool_replace_title">Кнопка вже є</string>
     <string name="ir_pool_replace_message">Замінити сигнал кнопки «%1$s»? Старий сигнал повернеться до пулу.</string>
     <string name="ir_pool_replace_action">Замінити</string>
+    <string name="settings_title">Налаштування</string>
+    <string name="settings_section_ir">ІК-пульти</string>
+    <string name="settings_ir_emitters_hint">Вбудований передавач і мережеві (Tuya та інші)</string>
+    <string name="settings_section_diagnostics">Діагностика</string>
+    <string name="settings_placeholder_note">Інші налаштування стануть доступними в наступних версіях.</string>
+    <string name="ir_emitters_title">ІК-випромінювачі</string>
+    <string name="ir_emitters_empty_title">Мережеві ІК-випромінювачі</string>
+    <string name="ir_emitters_empty_text">Підключення мережевих ІК-випромінювачів (Tuya та інших) стане доступним пізніше. Зараз використовується вбудований ІК-передавач телефона.</string>
+    <string name="ir_emitters_add">Додати випромінювач</string>
+    <string name="add_ir_emitter_placeholder">Майстер підключення мережевого ІК-випромінювача (Tuya та інші) — у розробці.</string>
+    <string name="log_copy">Копіювати</string>
+    <string name="log_copied">Скопійовано</string>
+    <string name="log_empty">Лог порожній</string>
 </resources>

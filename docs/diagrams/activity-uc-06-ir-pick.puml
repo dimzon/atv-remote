@@ -1,0 +1,73 @@
+@startuml activity-uc-06-ir-pick
+!theme plain
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam dpi 160
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F5F9FF
+  BorderColor #2F5D8A
+  ArrowColor #2F5D8A
+  DiamondBackgroundColor #FFF6E5
+  DiamondBorderColor #B26A00
+  FontColor #16212B
+}
+skinparam note {
+  BackgroundColor #FFF8E1
+  BorderColor #C9A227
+}
+
+start
+:«Добавить ИК-пульт»;
+if (есть активный ИК-излучатель?\nтелефон или сетевой, UC-09) then (нет)
+  :Нет излучателя:\n«Подключить сетевой ИК-излучатель» (UC-09)\nили «Отмена»;
+  stop
+else (да)
+  if (каталог распакован?) then (нет)
+    :ProgressDialog «Подготовка каталога»\n(LZMA → SQLite в кэше);
+  endif
+endif
+:IrCatalogActivity:\nпоиск по бренду / модели / ID;
+if (способ подбора?) then (вручную из списка)
+  :Тап по пульту → предпросмотр\n(галерея кандидатов, свайп ←/→);
+  :Проверить кнопки на реальном ТВ;
+  if (подошёл?) then (да)
+    :«Сохранить в список» →\nсохранённый пульт (→ UC-07);
+    stop
+  else (нет)
+    :Свайп к следующему кандидату;
+    stop
+  endif
+else (Автоподбор в мастере)
+  :IrAutoPickActivity:\nгруппы по тестовому сигналу\n(power → популярность);
+  repeat
+    :«Проверить» — отправить сигнал;
+    if (ТВ среагировал?) then (да)
+      :«Сработало» → уточнение\n(vol_up / vol_down / mute)\nили список подходящих пультов;
+    else (нет)
+      :«Не сработало» →\nследующая группа;
+    endif
+  repeat while (продолжать проверку?) is (да)
+  -> нет;
+  :Выбрать пульт из результатов →\nгалерея кандидатов;
+  if (подошёл?) then (да)
+    :«Сохранить в список»;
+  else (нет)
+    :Свайп к следующему / «Закрыть»;
+  endif
+  stop
+endif
+
+note right
+  **Автоскан:** сигналы группам подряд
+  (пауза 50 мс, экран не гаснет) →
+  пользователь жмёт «СТОП — ТВ среагировал» →
+  окно реакции 3 с (+4 с ожидания) →
+  пул кандидатов от свежих к старым.
+  **В мастере всегда доступны:**
+  «Шаг назад» (Back), «Остановить/Продолжить»,
+  «Закрыть» — выход из любой точки.
+  **Если не найдено:** «Не удалось подобрать
+  пульт» → уточнить бренд / выбрать вручную.
+end note
+@enduml

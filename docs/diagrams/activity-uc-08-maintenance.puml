@@ -1,0 +1,77 @@
+@startuml activity-uc-08-maintenance
+!theme plain
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam dpi 160
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F5F9FF
+  BorderColor #2F5D8A
+  ArrowColor #2F5D8A
+  DiamondBackgroundColor #FFF6E5
+  DiamondBorderColor #B26A00
+  FontColor #16212B
+}
+skinparam note {
+  BackgroundColor #FFF8E1
+  BorderColor #C9A227
+}
+
+start
+:Запуск приложения;
+:ConnectionService.startForeground():\nпостоянное уведомление с текстом состояния\n(тап → RemoteActivity);
+if (Android 13+ и нет POST_NOTIFICATIONS?) then (да)
+  :Системный запрос разрешения;
+endif
+if (действие обслуживания?) then («О программе»)
+  :Диалог «О программе»:\nописание, «Версия X · GPL-3.0»;
+  :«Проверить версию» или «Обновить» →\nUpdateChecker.check() (GitHub Releases API);
+  if (доступна новая версия?) then (нет)
+    :Toast «У вас последняя версия»;
+    stop
+  else (да)
+    :Диалог «Доступна версия X (N МБ). Обновить?»;
+    if (подтверждено?) then (нет)
+      :Отмена;
+      stop
+    else (да)
+      :ProgressDialog «Скачивание обновления…»\n(0–100%);
+      if (загрузка успешна?) then (нет)
+        :Toast «Не удалось обновить: …»;
+        stop
+      else (да)
+        :PackageInstaller: системный диалог\nустановки APK (REQUEST_INSTALL_PACKAGES);
+        if (установлено?) then (да)
+          :Новая версия запущена;
+        else (отмена / ошибка)
+          :Остаёмся на текущей версии / Toast;
+        endif
+        stop
+      endif
+    endif
+  endif
+elseif («Лицензия») then
+  :Диалог «Лицензия»:\nтекст GPL-3.0 (res/raw/license);
+  :OK → закрыть;
+  stop
+elseif («Лог» на главном) then
+  :Диалог «Лог протокола»:\nснимок ProtocolLogStore;
+  if («Очистить лог»?) then (да)
+    :ProtocolLogStore.clear();
+  else (OK)
+  endif
+  stop
+else (тап по уведомлению)
+  :Открыть RemoteActivity\n(текущее состояние подключения);
+  stop
+endif
+
+note right
+  Состояния в строке статуса и уведомлении:
+  CONNECTING, PAIRING_REQUIRED, PAIRING, CONNECTED,
+  RECONNECTING, CONNECTION_LOST, FAILED, DISCONNECTED.
+  Ошибки подключения показываются текстом/Toast.
+  «Проверить версию» и «Обновить» сейчас вызывают
+  одну и ту же проверку (кандидат на объединение).
+end note
+@enduml

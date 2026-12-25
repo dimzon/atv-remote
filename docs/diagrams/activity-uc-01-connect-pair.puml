@@ -1,0 +1,75 @@
+@startuml activity-uc-01-connect-pair
+!theme plain
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam dpi 160
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F5F9FF
+  BorderColor #2F5D8A
+  ArrowColor #2F5D8A
+  DiamondBackgroundColor #FFF6E5
+  DiamondBorderColor #B26A00
+  FontColor #16212B
+}
+skinparam swimlane {
+  BorderColor #2F5D8A
+  TitleFontColor #1F4E79
+  TitleFontSize 13
+}
+
+|Пользователь|
+start
+:Открыть экран «Подключение»;
+if (ТВ уже есть в списке?) then (да)
+  :Тап по ТВ в списке;
+else (нет)
+  fork
+    :Автопоиск mDNS (v1/v2)\nи проба запомненных;
+  fork again
+    :«Сканировать» подсеть;
+  fork again
+    :«Добавить ТВ»:\nIP + порт (или авто);
+  end fork
+  |Приложение|
+  :Проба протокола:\nv1/v2, Ugoos, Cetus, Zank,\nADB, DroidMote, tvQA;
+  if (ТВ найден?) then (нет)
+    :Статус «ТВ не отвечает» /\nдиалог ошибки;
+    stop
+  else (да)
+    :Запись ТВ в списке\n(protocol, fingerprint, paired);
+  endif
+  |Пользователь|
+  :Выбрать найденный ТВ;
+endif
+
+|Приложение|
+:RemoteActivity →\nConnectionService.connect(ТВ);
+|ТВ|
+if (ТВ знает этот пульт?) then (да)
+  |Приложение|
+  :Подключение к управляющему порту;
+else (нет)
+  |Приложение|
+  :PAIRING_REQUIRED:\nпоказать экран «Сопряжение»;
+  :Запустить сессию pair("");
+  |ТВ|
+  :Показать код на экране ТВ\n(v1 — 4 hex, v2 — 6,\nUgoos — 5 цифр);
+  |Пользователь|
+  :Ввести код → «Сопрячь»;
+  |Приложение|
+  :submitPairingPin();\nсохранить сертификат/ключ;
+endif
+
+|Приложение|
+if (Состояние CONNECTED?) then (да)
+  :rememberDevice():\nТВ сохранён, paired = true;
+  :Показать пульт,\nстатус «Подключено»;
+  |Пользователь|
+  :Управлять ТВ (UC-02…UC-05);
+  stop
+else (ошибка / таймаут / отмена)
+  :Показать причину;\n«Отмена» — вернуть прежний ТВ;
+  stop
+endif
+@enduml

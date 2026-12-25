@@ -1,0 +1,92 @@
+@startuml state-screens
+!theme plain
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam dpi 160
+skinparam shadowing false
+skinparam state {
+  BackgroundColor #F5F9FF
+  BorderColor #2F5D8A
+  ArrowColor #2F5D8A
+  FontColor #16212B
+  CompositeBackgroundColor #FFFFFF
+}
+skinparam note {
+  BackgroundColor #FFF8E1
+  BorderColor #C9A227
+}
+
+hide empty description
+
+[*] --> MainList
+
+state "MainActivity — «Подключение»" as MainList {
+  state "Список ТВ и ИК-пультов" as List
+  state "Сканирование подсети" as Scan
+  state "Диалог «Добавить ТВ»\n(адрес → проверка → PIN)" as AddDlg
+  state "Диалог «Лог протокола»" as LogDlg
+  [*] --> List
+  List --> Scan : «Сканировать»
+  Scan --> List : готово / «Прервать»
+  List --> AddDlg : «Добавить ТВ»
+  AddDlg --> List : отмена / ошибка / успех
+  List --> LogDlg : «Лог»
+  LogDlg --> List : OK / «Очистить лог»
+}
+
+state "RemoteActivity — «Пульт»" as Remote {
+  state "Подключение / сопряжение" as Connecting
+  state "Экран «Сопряжение»\n(PIN с экрана ТВ)" as Pairing
+  state "CONNECTED — рабочая область" as Connected {
+    state "D-Pad" as TabDpad
+    state "Трекпад\n(МЫШЬ / ГИРО)" as TabTrack
+    state "Клавиатура\n(IME-зеркало)" as TabKbd
+    state "ПУЛЬТ\n(клавиши / цифры / рокеры)" as TabHw
+    [*] --> TabDpad
+    TabDpad --> TabTrack : вкладка
+    TabTrack --> TabKbd : вкладка
+    TabKbd --> TabHw : вкладка
+    TabHw --> TabDpad : вкладка
+    TabTrack --> TabTrack : «МЫШЬ» / «ГИРО»
+  }
+  state "Переподключение" as Reconn
+  state "Ошибка (FAILED)" as Failed
+  [*] --> Connecting
+  Connecting --> Pairing : PAIRING_REQUIRED
+  Connecting --> Connected : CONNECTED (paired)
+  Pairing --> Connected : CONNECTED
+  Pairing --> MainList : «Отмена»
+  Connected --> Reconn : обрыв связи
+  Reconn --> Connected : восстановлено
+  Reconn --> Failed : FAILED
+  Connected --> Connected : drawer: О программе / Лицензия / Подключение
+}
+
+state "ИК-поток" as IR {
+  state "IrCatalogActivity\nпоиск по каталогу" as IRCatalog
+  state "IrAutoPickActivity\nмастер / автоскан" as IRAutoPick
+  state "IrRemoteActivity\nпредпросмотр / галерея кандидатов" as IRPreview
+  state "IrRemoteActivity\nсохранённый: мини / полный" as IRSaved
+  state "Режим редактора\n(IrRemoteEditor)" as IREdit
+  state "IrSignalPoolActivity\nпул сигналов" as IRPool
+  state "IrSimilarActivity\nпохожие пульты" as IRSimilar
+  [*] --> IRCatalog
+  IRCatalog --> IRAutoPick : «Автоподбор»
+  IRCatalog --> IRPreview : тап по пульту
+  IRAutoPick --> IRPreview : выбрать кандидата
+  IRPreview --> IRSaved : «Сохранить в список»
+  IRSaved --> IREdit : карандаш (полный пульт)
+  IREdit --> IRPool : «Сигналы (N)»
+  IRPool --> IREdit : «В кнопку» → разместить
+  IREdit --> IRSaved : «Готово» / Back
+  IRSaved --> IRSimilar : «Похожие»
+  IRSimilar --> IRPreview : выбрать похожий
+}
+
+MainList --> Remote : тап по ТВ
+MainList --> IRCatalog : «Добавить ИК-пульт»
+Remote --> MainList : «Отмена» в сопряжении\nили chooser из drawer
+IRPreview --> IRCatalog : Back
+IRSaved --> MainList : Back
+IRCatalog --> MainList : Back
+@enduml

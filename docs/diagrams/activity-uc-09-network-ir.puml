@@ -1,0 +1,82 @@
+@startuml activity-uc-09-network-ir
+!theme plain
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam dpi 160
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F5F9FF
+  BorderColor #2F5D8A
+  ArrowColor #2F5D8A
+  DiamondBackgroundColor #FFF6E5
+  DiamondBorderColor #B26A00
+  FontColor #16212B
+}
+skinparam note {
+  BackgroundColor #FFF8E1
+  BorderColor #C9A227
+}
+
+start
+:Точка входа:\n• Settings → «ИК-излучатели»\n• Main → «ИК-излучатель: … ▾»\n• нет встроенного ИК-передатчика (UC-06/07);
+:IrEmittersActivity:\nтелефон* + сетевые излучатели\n(* если есть железо) + статус online/offline;
+if (действие?) then (Добавить)
+  :AddIrEmitterActivity:\n«Найти в сети» (driver discovery)\nили «По IP» (name, IP, порт, ключ);
+  :Проверка связи (probe, таймаут);
+  if (излучатель отвечает?) then (нет)
+    :Inline-ошибка + «Повторить» /\n«Как настроить?» (IrEmitterHelpSheet);
+    stop
+  else (да)
+    :Сохранить в IrEmitterStore;\nесли активного не было —\nназначить по умолчанию;
+    stop
+  endif
+elseif (Выбрать / привязать) then
+  :EmitterPickerSheet:\n«По умолчанию» | Телефон* | Сетевые\n(в сети / не в сети) + «Настроить…»;
+  :Привязка к пульту (ir_remotes.emitter_uid)\nили default (UiSettings);
+  stop
+elseif (Отправить ИК-сигнал) then
+  :Резолв излучателя:\nпривязка пульта → default →\nтелефон → первый online сетевой;
+  if (выбранный излучатель в сети?) then (нет)
+    :Ошибка «Излучатель не в сети» /\n«Не удалось отправить»;\n«Повторить» / «Выбрать другой»;\nБЕЗ молчаливого fallback на другой;
+    stop
+  else (да)
+    :Очередь network-драйвера:\nsend(IrSignal: freq + pattern);
+    if (успех?) then (да)
+      :Haptic; при автоскане —\nпауза с учётом RTT;
+    else (нет)
+      :Ошибка + «Повторить» /\n«Выбрать другой»;
+    endif
+    stop
+  endif
+else (Управлять списком)
+  :Меню строки: переименовать / сделать по умолчанию /\nпроверить связь / изменить адрес / удалить;
+  if (удаляется привязанный?) then (да)
+    :Предупреждение; привязки\nсбрасываются на «по умолчанию»;
+  endif
+  stop
+endif
+
+note right
+  **Допущение:** драйвер излучателя умеет
+  отправлять raw-паттерн (freq + pattern)
+  или предоставляет эквивалентный API.
+  Если конкретная модель работает только
+  облачными/выученными кодами — это
+  отдельный драйвер и объём интеграции.
+
+  **Пример — Tuya Wi-Fi IR blaster:**
+  LAN-протокол (discovery UDP 6667,
+  control TCP 6668, AES + localKey),
+  привязка через Tuya IoT Cloud (QR/логин)
+  или ручной localKey; отправка DP ir_send.
+  Формат ИК-кода Tuya проверить спайком.
+
+  **Сеть:** тот же LAN (`network_hash`);
+  авторизация/токен — в параметрах драйвера.
+  **Тайминги:** таймаут отправки и
+  RTT-пауза в автоскане настраиваются
+  драйвером; экран не гаснет.
+  **Привязка:** per-remote override
+  хранится в `ir_remotes.emitter_uid`.
+end note
+@enduml

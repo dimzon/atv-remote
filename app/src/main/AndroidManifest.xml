@@ -67,6 +67,27 @@
             android:screenOrientation="portrait"
             android:exported="false" />
 
+        <activity
+            android:name=".SettingsActivity"
+            android:screenOrientation="portrait"
+            android:exported="false" />
+        <activity
+            android:name=".LogActivity"
+            android:screenOrientation="portrait"
+            android:exported="false" />
+        <activity
+            android:name=".LicenseActivity"
+            android:screenOrientation="portrait"
+            android:exported="false" />
+        <activity
+            android:name=".IrEmittersActivity"
+            android:screenOrientation="portrait"
+            android:exported="false" />
+        <activity
+            android:name=".AddIrEmitterActivity"
+            android:screenOrientation="portrait"
+            android:exported="false" />
+
         <service
             android:name=".ConnectionService"
             android:exported="false"

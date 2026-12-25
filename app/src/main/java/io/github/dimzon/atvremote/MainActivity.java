@@ -109,6 +109,8 @@ public final class MainActivity extends ListActivity {
         Button cancel = findViewById(R.id.chooser_cancel);
         cancel.setVisibility(chooser ? View.VISIBLE : View.GONE);
         cancel.setOnClickListener(v -> finish());
+        findViewById(R.id.settings).setOnClickListener(
+                v -> startActivity(new Intent(this, SettingsActivity.class)));
 
         findViewById(R.id.add).setOnClickListener(v -> showAddDialog());
         // Одна кнопка: пока идёт скан — «Прервать», иначе «Сканировать».

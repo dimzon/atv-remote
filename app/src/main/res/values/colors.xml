@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="color_text_primary">#FFE8EAF2</color>
+    <color name="color_text_secondary">#FFB0BEC5</color>
+    <color name="color_accent">#FF7FB3FF</color>
+    <color name="color_success">#FF9CFFB0</color>
+    <color name="color_warning">#FFFFD54F</color>
+    <color name="color_danger">#FFFFA198</color>
+    <color name="color_scrim">#99000000</color>
+</resources>

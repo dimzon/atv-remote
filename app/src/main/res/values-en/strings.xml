@@ -191,4 +191,17 @@
     <string name="ir_pool_replace_title">Button already exists</string>
     <string name="ir_pool_replace_message">Replace the signal of “%1$s”? The old signal will return to the pool.</string>
     <string name="ir_pool_replace_action">Replace</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_section_ir">IR remotes</string>
+    <string name="settings_ir_emitters_hint">Built-in emitter and network emitters (Tuya and others)</string>
+    <string name="settings_section_diagnostics">Diagnostics</string>
+    <string name="settings_placeholder_note">Other settings will appear in future versions.</string>
+    <string name="ir_emitters_title">IR emitters</string>
+    <string name="ir_emitters_empty_title">Network IR emitters</string>
+    <string name="ir_emitters_empty_text">Connecting network IR emitters (Tuya and others) will appear later. The built-in phone IR emitter is used for now.</string>
+    <string name="ir_emitters_add">Add emitter</string>
+    <string name="add_ir_emitter_placeholder">Network IR emitter setup (Tuya and others) is under development.</string>
+    <string name="log_copy">Copy</string>
+    <string name="log_copied">Copied</string>
+    <string name="log_empty">Log is empty</string>
 </resources>

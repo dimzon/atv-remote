@@ -1,0 +1,65 @@
+@startuml activity-uc-05-switch-list
+!theme plain
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam dpi 160
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F5F9FF
+  BorderColor #2F5D8A
+  ArrowColor #2F5D8A
+  DiamondBackgroundColor #FFF6E5
+  DiamondBorderColor #B26A00
+  FontColor #16212B
+}
+skinparam note {
+  BackgroundColor #FFF8E1
+  BorderColor #C9A227
+}
+
+start
+:MainActivity «Подключение» (onResume):\nmDNS + проба запомненных + refresh;
+:Список текущей сети:\nсначала сетевые ТВ (имя, host:port · протокол,\n«не сопряжён», галочка «текущий»),\nзатем сохранённые ИК-пульты (ИК · тип · ID N);
+if (действие пользователя?) then (тап по сетевому ТВ)
+  :Открыть RemoteActivity;\n(если chooser=true — закрыть chooser);
+  stop
+elseif (гамбургер → «Подключение» из пульта) then
+  :MainActivity chooser:\nтолько сетевые ТВ + кнопка «Отмена»;
+  if (выбран другой ТВ?) then (да)
+    :RemoteActivity.onNewIntent:\nобновить шапку, service.connect();
+  else (нет / «Отмена»)
+    :Вернуться на пульт без изменений;
+  endif
+  stop
+elseif (тап по ИК-пульту) then
+  :Открыть IrRemoteActivity\n(сохранённый пульт);
+  stop
+elseif (long-press по сетевому ТВ) then
+  :Диалог «Удалить “имя”?»;
+  if (подтверждено?) then (да)
+    :repository.remove(); refresh();\nToast «Удалено: имя»;
+  else (нет)
+    :Отмена;
+  endif
+  stop
+elseif (long-press по ИК-пульту) then
+  :Меню: «Переименовать» / «Удалить»;
+  if (переименовать?) then (да)
+    :Диалог «Имя пульта» → сохранить;\nrefresh();
+  elseif (удалить?) then
+    :Подтверждение → remove(); refresh();\nToast «Удалено: имя»;
+  else (отмена)
+  endif
+  stop
+else (без действия)
+  stop
+endif
+
+note right
+  Список фильтруется по текущей сети (`network_hash`):
+  устройства другой сети не показываются.
+  Chooser из пульта скрывает ИК-строки.
+  Наблюдение: удаление активного ТВ убирает строку,
+  но ConnectionService не получает `disconnect()`.
+end note
+@enduml

@@ -1,0 +1,68 @@
+@startuml sequence-ime-voice
+!theme plain
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam dpi 160
+skinparam shadowing false
+skinparam sequence {
+  ArrowColor #2F5D8A
+  LifeLineBorderColor #9FB3C8
+  ParticipantBorderColor #2F5D8A
+  ParticipantBackgroundColor #F5F9FF
+  ActorBorderColor #2F5D8A
+  ActorBackgroundColor #FFFFFF
+  GroupBorderColor #B26A00
+  GroupBackgroundColor #FFF8E7
+  NoteBackgroundColor #FFF8E1
+  NoteBorderColor #C9A227
+}
+
+autonumber
+
+actor "Пользователь" as U
+participant "RemoteActivity" as UI
+participant "ConnectionService /\nVoiceRecorder" as SVC
+participant "RemoteTV\n(ядро)" as TVC
+participant "ТВ" as TV
+
+== Голосовой поиск (v1 / v2, PCM-канал) ==
+U -> UI : удерживать кнопку микрофона
+UI -> TVC : startVoiceSearch()
+TVC -> TV : запрос голосового ввода
+TV --> TVC : onVoiceStarted (открыть микрофон)
+TVC --> SVC : onVoiceStarted
+SVC -> SVC : VoiceRecorder.start(voiceFormat)
+loop пока палец удерживает кнопку
+  SVC -> TVC : sendVoice(pcm)
+  TVC -> TV : PCM-поток
+  SVC --> UI : onVoiceLevel(level)\nмасштаб иконки
+end
+U -> UI : отпустить кнопку
+UI -> TVC : stopVoiceSearch()
+TVC -> TV : закрыть поток
+TV --> TVC : распознанный запрос / onVoiceStopped
+TVC --> UI : onVoiceStopped
+
+note over UI, TV
+  ADB / DroidMote: PCM-канала нет — распознаёт телефон
+  (RecognizerIntent), затем launchAssistant() на ТВ,
+  через 700 мс commitText() + performEditorAction().
+end note
+
+== Ввод текста и авто-IME ==
+TV -> TVC : SHOWIME (ImeInfo: поле, actionId)
+TVC --> SVC : onShowIme(info)
+SVC --> UI : onShowIme(info)
+UI -> UI : запомнить вкладку;\nпоказать «Клавиатура» + подпись поля
+loop набор текста на телефоне
+  U -> UI : символ / backspace
+  UI -> TVC : setComposingText(текст, 1)
+  TVC -> TV : composing-текст
+end
+U -> UI : «Отправить текст» / Enter
+UI -> TVC : commitText() /\nperformEditorAction(actionId)
+TVC -> TV : зафиксировать текст / действие
+TV --> TVC : HIDE_IME
+TVC --> UI : onHideIme()
+UI -> UI : очистить поле,\nвернуть прежнюю вкладку
+@enduml

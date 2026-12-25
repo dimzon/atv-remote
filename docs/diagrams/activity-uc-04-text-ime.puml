@@ -1,0 +1,57 @@
+@startuml activity-uc-04-text-ime
+!theme plain
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam dpi 160
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F5F9FF
+  BorderColor #2F5D8A
+  ArrowColor #2F5D8A
+  DiamondBackgroundColor #FFF6E5
+  DiamondBorderColor #B26A00
+  FontColor #16212B
+}
+skinparam swimlane {
+  BorderColor #2F5D8A
+  TitleFontColor #1F4E79
+  TitleFontSize 13
+}
+
+|Пользователь|
+start
+:Пульт подключён (CONNECTED);
+|ТВ|
+if (ТВ сам открыл поле ввода? SHOWIME) then (да)
+  :SHOWIME: ImeInfo(поле, actionId);
+  |RemoteActivity|
+  :Запомнить текущую вкладку;\nпереключить на «Клавиатура»;\nподпись «Ввод на ТВ: поле»;
+else (нет — вручную)
+  |Пользователь|
+  :Вкладка «Клавиатура»;
+endif
+|Пользователь|
+repeat
+  :Набирать текст /\nbackspace;
+  |RemoteActivity|
+  :setComposingText(текст, 1)\nна каждое изменение;
+  |ТВ|
+  :Показать текст в поле\n(живое зеркало);
+  |Пользователь|
+repeat while (продолжать ввод?) is (да)
+-> нет;
+:«Отправить текст» или Enter;
+|RemoteActivity|
+:commitText() /\nperformEditorAction(actionId);
+|ТВ|
+:Применить текст / действие;
+if (IME-сессия была открыта ТВ?) then (да)
+  :HIDE_IME;
+  |RemoteActivity|
+  :Очистить поле;\nвернуть прежнюю вкладку;
+else (нет)
+  |RemoteActivity|
+  :Очистить поле;
+endif
+stop
+@enduml

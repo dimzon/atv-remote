@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="screen_padding">16dp</dimen>
+    <dimen name="top_bar_height">56dp</dimen>
+    <dimen name="touch_target">48dp</dimen>
+    <dimen name="row_min_height">64dp</dimen>
+    <dimen name="section_spacing_top">20dp</dimen>
+</resources>
