@@ -167,7 +167,10 @@ public final class TvProber {
         return true;
     }
 
-    /** DroidMote: парольная авторизация — ответ «password ok» (или «password error»). */
+    /**
+     * DroidMote: парольная авторизация — ответ «password ok» / «password error»,
+     * либо обфусцированный «43'u%4&&...» (тот же успех, см. {@link DroidMoteClient}).
+     */
     private static boolean tryDroidMote(String host, int port, String name, ProtocolLog log,
                                         Result result) {
         java.net.Socket socket = new java.net.Socket();
@@ -176,17 +179,25 @@ public final class TvProber {
             socket.setSoTimeout(900);
             java.io.PrintWriter out = new java.io.PrintWriter(new java.io.OutputStreamWriter(
                     socket.getOutputStream(), java.nio.charset.StandardCharsets.US_ASCII), true);
-            out.println("passwg:" + DroidMoteClient.DEFAULT_PASSWORD);
+            // Строго одиночный LF: println() на Windows шлёт CR+LF, и сервер получает
+            // пароль «password\r» (живой баг, ловили на .21; так же в DroidMoteClient).
+            out.print("passwg:" + DroidMoteClient.DEFAULT_PASSWORD);
+            out.write(10);
+            out.flush();
             java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(
                     socket.getInputStream(), java.nio.charset.StandardCharsets.US_ASCII));
             String line = in.readLine();
-            if (line == null || !line.contains("password")) {
+            if (line == null) {
+                return false;
+            }
+            boolean ok = line.contains("password ok") || line.contains("43'u%4&&");
+            if (!ok && !line.contains("password error")) {
                 return false;
             }
             log.log("probe " + host + ":" + port + " droidmote detected: " + line.trim());
             result.tv = true;
             result.protocol = RemoteTV.DROIDMOTE;
-            result.paired = line.contains("password ok");
+            result.paired = ok;
             result.fingerprint = "droidmote:" + host;
             result.name = name == null || name.isEmpty() ? host : name;
             return true;
