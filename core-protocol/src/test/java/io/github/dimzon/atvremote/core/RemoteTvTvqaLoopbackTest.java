@@ -123,7 +123,8 @@ public class RemoteTvTvqaLoopbackTest {
             assertTrue(tvqa.taskScreen(2));
             assertTrue(requests.contains("/task?screenState=2"));
             assertEquals("hello from shell", tvqa.shell("echo hi"));
-            assertTrue(requests.contains("/adb?cmd=echo+hi"));
+            // Пробел в /adb — %20 (не '+'): 3.10 (живой .24) '+' не декодирует в sh-команде.
+            assertTrue(requests.contains("/adb?cmd=echo%20hi"));
             assertNull(tvqa.shell("exit 1")); // не-2xx → null, не исключение
 
             // Текст: /text?text= с UTF-8 percent-encoding (пробел — '+', кириллица — %D0…).
@@ -178,6 +179,34 @@ public class RemoteTvTvqaLoopbackTest {
                     InetAddress.getLoopbackAddress().getHostAddress(),
                     server.getAddress().getPort(), 500);
             assertFalse("404 от чужого HTTP-сервера не tvQA", client.alive());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    public void aliveAccepts310JsonSignatureAndRejectsLegacyDisabled() throws Exception {
+        HttpServer server = HttpServer.create(
+                new java.net.InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        final String[] bodyRef = {""};
+        server.createContext("/", (HttpExchange ex) -> {
+            byte[] body = bodyRef[0].getBytes();
+            ex.sendResponseHeaders(400, body.length);
+            try (OutputStream out = ex.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        server.start();
+        try {
+            TvqaClient client = new TvqaClient(
+                    InetAddress.getLoopbackAddress().getHostAddress(),
+                    server.getAddress().getPort(), 500);
+            // HttpApiServer 3.10 (живой .24, /adb?cmd=): 400 JSON c Missing 'cmd' parameter.
+            bodyRef[0] = "{\"error\":\"Missing 'cmd' parameter\"}";
+            assertTrue("3.10-подпись должна приниматься", client.alive());
+            // Выключенный легаси-порт 3.10 — не tvQA-демон (не путать с живым сервером).
+            bodyRef[0] = "{\"error\":\"legacy_port_disabled\",\"message\":\"Port 15000 is disabled\"}";
+            assertFalse("legacy_port_disabled не считается живым", client.alive());
         } finally {
             server.stop(0);
         }

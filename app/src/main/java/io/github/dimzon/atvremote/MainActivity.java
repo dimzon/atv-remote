@@ -526,6 +526,11 @@ public final class MainActivity extends ListActivity {
                             scanQueue.enqueue(host, TvqaClient.DEFAULT_PORT, host, "scan");
                             anyTcp = true;
                         }
+                        if (!isActiveEndpoint(host, TvqaClient.API_PORT)
+                                && isAlive(host, TvqaClient.API_PORT)) {
+                            scanQueue.enqueue(host, TvqaClient.API_PORT, host, "scan");
+                            anyTcp = true;
+                        }
                         if (!isActiveEndpoint(host, RemoteTvUgoos.TCP_PORT)
                                 && isAlive(host, RemoteTvUgoos.TCP_PORT)) {
                             scanQueue.enqueue(host, RemoteTvUgoos.TCP_PORT, host, "scan");

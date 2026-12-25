@@ -228,8 +228,8 @@ final class AddDeviceFlow {
                     }
                 }
                 if (!hasTvqa) {
-                    TvProber.Result tvqa = TvProber.probeTvqa(h, TvqaClient.DEFAULT_PORT,
-                            name, host.log());
+                    // port<=0: пробует оба порта — 15000 (3.7/легаси) и 7878 (HTTP API 3.10).
+                    TvProber.Result tvqa = TvProber.probeTvqa(h, 0, name, host.log());
                     if (tvqa != null) {
                         results.add(tvqa);
                     }

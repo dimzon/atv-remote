@@ -20,8 +20,10 @@ import java.util.Locale;
  * 'keycode'» и т.п.), текст зависит от версии — клиент смотрит только код статуса.
  */
 public final class TvqaClient {
-    /** Дефолтный порт legacy-демона («ADB Speed Up» 3.5–3.7). */
+    /** Дефолтный порт legacy-демона («ADB Speed Up» 3.5–3.7) и легаси-акцептора 3.10. */
     public static final int DEFAULT_PORT = 15000;
+    /** Основной порт HTTP API 3.10+ («HTTP Server», http_server_port по умолчанию). */
+    public static final int API_PORT = 7878;
 
     private final String host;
     private final int port;
@@ -151,9 +153,14 @@ public final class TvqaClient {
                 + "&source=" + SOURCE_MOUSE + "&ay=" + dir);
     }
 
-    /** Shell-команда от имени shell-UID демона; тело ответа — вывод команды. */
+    /**
+     * Shell-команда от имени shell-UID демона; тело ответа — вывод команды.
+     * Пробел кодируем %20 (не '+'): 3.10 (живой .24) не декодирует '+' в /adb,
+     * и команда `echo+hi` уходит в sh буквально.
+     */
     public Response adb(String command) throws Exception {
-        return get("/adb?cmd=" + URLEncoder.encode(command, StandardCharsets.UTF_8.name()));
+        return get("/adb?cmd=" + URLEncoder.encode(command, StandardCharsets.UTF_8.name())
+                .replace("+", "%20"));
     }
 
     /** Текст в активное поле ввода; кодировка — UTF-8 percent-encoding (кириллица работает). */
@@ -162,16 +169,18 @@ public final class TvqaClient {
     }
 
     /**
-     * Проверка живости именно демона tvQA 3.7: /adb?cmd= без команды даёт 400
-     * "Missing or invalid command" (живой бокс .21); 404 и ответы чужих HTTP-серверов
-     * (включая legacy_port_disabled) tvQA не считаются.
+     * Проверка живости tvQA: /adb?cmd= без команды даёт
+     * 400 "Missing or invalid command" (демон 3.7, живой .21) или
+     * 400 {"error":"Missing 'cmd' parameter"} (HttpApiServer 3.10, живой .24);
+     * 404 и ответы чужих HTTP-серверов (включая legacy_port_disabled) не считаются.
      */
     public boolean alive() {
         try {
             Response r = get("/adb?cmd=");
             String body = r.body == null ? "" : r.body.toLowerCase(Locale.ROOT);
             if (r.code == 400 && (body.contains("missing or invalid")
-                    || body.contains("@@err@@"))) {
+                    || body.contains("@@err@@")
+                    || (body.contains("missing") && body.contains("cmd")))) {
                 return true;
             }
             return r.ok() && body.contains("command executed");

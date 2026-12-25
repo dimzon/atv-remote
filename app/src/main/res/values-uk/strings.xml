@@ -5,7 +5,7 @@
     <string name="device_name">Ім\'я</string>
     <string name="device_ip">IP-адреса</string>
     <string name="device_port">Порт (6466)</string>
-    <string name="port_auto">Порт (порожньо — авто: 6466/6467 Google, 54555 Ugoos, 12305 CetusPlay, 1028 Zank, 5555 ADB, 2302 DroidMote, 15000 tvQA)</string>
+    <string name="port_auto">Порт (порожньо — авто: 6466/6467 Google, 54555 Ugoos, 12305 CetusPlay, 1028 Zank, 5555 ADB, 2302 DroidMote, 15000/7878 tvQA)</string>
     <string name="connect">Підключитися</string>
     <string name="disconnect">Відключитися</string>
     <string name="pairing_title">Спарювання</string>

@@ -55,13 +55,14 @@ public final class TvProber {
             return results;
         }
         // Специфичный порт протокола (5555 ADB, 2302 DroidMote, 54555 Ugoos, 12305 Cetus,
-        // 1028 Zank, 15000 tvQA) — пробуем только его: полная проба всех протоколов на каждый
-        // такой кандидат душила очередь скана таймаутами по 900 мс, и ADB-строки запаздывали
-        // на минуты. Полный обход — только для «google-портов» (6466 и прочих): там
-        // Cetus/Zank/Ugoos находятся попутно.
+        // 1028 Zank, 15000/7878 tvQA) — пробуем только его: полная проба всех протоколов на
+        // каждый такой кандидат душила очередь скана таймаутами по 900 мс, и ADB-строки
+        // запаздывали на минуты. Полный обход — только для «google-портов» (6466 и прочих):
+        // там Cetus/Zank/Ugoos находятся попутно.
         boolean specific = port == RemoteTvAdb.DEFAULT_PORT || port == DroidMoteClient.PORT
                 || port == RemoteTvUgoos.TCP_PORT || port == CetusClient.PORT
-                || port == ZankClient.PORT || port == TvqaClient.DEFAULT_PORT;
+                || port == ZankClient.PORT || port == TvqaClient.DEFAULT_PORT
+                || port == TvqaClient.API_PORT;
         // ADB (шестой протокол) — пробуем, когда порт адреса 5555: ручное добавление с явным
         // портом или скан подсети (префильтр ставит хост в очередь именно с портом 5555).
         if (port == RemoteTvAdb.DEFAULT_PORT) {
@@ -79,11 +80,12 @@ public final class TvProber {
                 results.add(droidmote);
             }
         }
-        // tvQA (восьмой протокол) — демон «ADB Speed Up» на порту 15000.
-        if (port == TvqaClient.DEFAULT_PORT) {
+        // tvQA (восьмой протокол): 3.7 — демон «ADB Speed Up» на 15000; 3.10 — HttpApiServer
+        // на 7878 (основной) и опциональный легаси-акцептор на 15000 (API одинаковый).
+        if (port == TvqaClient.DEFAULT_PORT || port == TvqaClient.API_PORT) {
             Result tvqa = new Result();
             if (tryTvqa(host, port, fallbackName, log, tvqa)) {
-                tvqa.port = TvqaClient.DEFAULT_PORT;
+                tvqa.port = port;
                 results.add(tvqa);
             }
         }
@@ -136,18 +138,21 @@ public final class TvProber {
         return all.isEmpty() ? new Result() : all.get(0);
     }
 
-    /** Отдельная проба tvQA (для ручного ввода IP без порта). */
+    /** Отдельная проба tvQA (для ручного ввода IP без порта); port<=0 — 15000 (3.7) и 7878 (3.10). */
     public static Result probeTvqa(String host, int port, String fallbackName, ProtocolLog log) {
         if (host == null) {
             return null;
         }
-        int p = port <= 0 ? TvqaClient.DEFAULT_PORT : port;
-        Result result = new Result();
-        if (!tryTvqa(host, p, fallbackName, log, result)) {
-            return null;
+        int[] candidates = port > 0 ? new int[]{port}
+                : new int[]{TvqaClient.DEFAULT_PORT, TvqaClient.API_PORT};
+        for (int p : candidates) {
+            Result result = new Result();
+            if (tryTvqa(host, p, fallbackName, log, result)) {
+                result.port = p;
+                return result;
+            }
         }
-        result.port = p;
-        return result;
+        return null;
     }
 
     /** tvQA: HTTP-демон 3.7 на 15000 — живой ответ на /adb?cmd= (Missing or invalid command). */

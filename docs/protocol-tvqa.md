@@ -69,7 +69,7 @@ mDNS tvQA не объявляет (только их ADB-discovery `_adb-tls-con
 | `/swipe` | `action=<MotionEvent action>`, `x`, `y` (пиксели экрана), `x2`, `y2`, `id`, `dur`; плюс `source`, `button`, `scroll`, `ax`, `ay` | **подтверждено на .21** (см. ниже): action 0=DOWN / 2=MOVE / 1=UP; `source=8194` (SOURCE_MOUSE) → hover/button/scroll! |
 | `/touch` | как `/swipe` (тот же парсер) | одноместный тач |
 | `/task` | `screenState=<int>` | 3.7 `g()`: 0 → экран off, 1 → on, 2 → toggle; 3/4 → доп. состояния (семантика уточнить живьём) |
-| `/adb` | `cmd=<urlencoded shell>` | произвольная shell-команда; вывод stdout text/plain. Демон не поднят → **503** `Binder server is not active or reachable` |
+| `/adb` | `cmd=<urlencoded shell>` | произвольная shell-команда; вывод stdout text/plain. 3.7: `+`/`%20` декодируются, stdout НЕ возвращается (`Command executed successfully`), демон не поднят → 503. 3.10: stdout возвращается, но пробел ТОЛЬКО `%20` (`+` не декодируется!) |
 | `/screenshot` | `_t=<мс>` (cache-buster) | ответ `image/png` |
 | `/text` | `text=<urlencoded>` (UTF-8 percent-encoding; пробел `+` или `%20`) | **подтверждено на .21**: `Hello` и `Привет мир` доходят точно, кириллица ОК. Внимание при отладке с Windows: Git Bash отдаёт кириллицу в curl.exe в CP1251 — кодировать надо %D0.. явно (или из Android/Java URLEncoder UTF-8) |
 | `/toast`, `/intent`, `/gamepad`, `/native`, `/dream`, `/exit`, `/classes` | пути есть в 3.10-роутере, параметры не подтверждены | живая проверка |
@@ -294,9 +294,37 @@ mouse toggle» (автор темы vodik7, активный хелпер FishBo
   владельцем демон стабилен, но риск держим в уме: при падении демона порт 15000 закрыт
   до перезапуска (`netstat -tln | grep 15000`).
 
+## Живая проверка 3.10 — результаты (2026-12-25, .24, tvQA 3.10.0 Direct, взломанная)
+
+Слушают **оба порта** (`netstat`: `:::7878`, `:::15000`, tcp6 wildcard): 7878 — основной
+HttpApiServer, 15000 — его же LegacyAcceptor; **API на обоих идентичен**. Процесса
+`app_process` нет — 3.10 инжектит без отдельного демона.
+
+- `GET /api/app-info` → `{"packageName":"dev.vodik7.tvquickactions.direct","versionName":"3.10.0"}`
+  (200; fingerprint 3.10; на 3.7 `.21` этот путь → 404 `Invalid endpoint`).
+- `GET /` → HTML «tvQuickActions – Remote Manager»; `GET /ui` → 200, 647445 байт;
+  `GET /api/keycodes` → JSON `[{"keycode":0,"name":"KEYCODE_UNKNOWN"},…]`.
+- `GET /keyevent?keycode=22&action=0` → 200 `ok` → FocusBoard `KEY action=0 key=22`,
+  `FOCUS B1→B2` (тот же формат, что 3.7; работает **без** демона).
+- `GET /text?text=Hello+world`, `?text=Hello%20world`, `?text=%D0%9F…%20…` → все 200,
+  в testfield легло `Hello worldHello worldПривет мир` — т.е. `+` и `%20` оба = пробел,
+  кириллица UTF-8 ОК.
+- `GET /adb?cmd=echo%20hello_310` → `hello_310` (200) — **stdout возвращается** (через
+  Binder-пайп) И **пробел только `%20`**: `cmd=echo+hello_310` уходит в sh буквально
+  (`sh: echo+hello_310: not found`) — 3.10 НЕ декодирует `+` в `/adb`. `getprop
+  ro.build.version.release` → `9`. Ошибка без cmd: 400 JSON `{"error":"Missing 'cmd' parameter"}`
+  (3.7: текст `Missing or invalid command`).
+- **Мышь/тач 3.10 — один-в-один с 3.7**: hover `action=7&source=8194` → `GENERIC action=7`
+  + HOVER; down `action=0&source=8194&button=1` → TOUCH0 + `GENERIC action=11`;
+  up `action=1&source=8194` → `GENERIC action=12` + TOUCH1 → CLICK; колесо `action=8` с
+  `ay=1` и с `scroll=1` → `GENERIC action=8`; `/touch?x=&y=` → тап (source 4098, tool 0).
+- Системный диалог «Отладка по USB» с ключом `2F:67:74:88:D8:C2:A4:93:8F:C9:FE:72:…`
+  (не наш ПК, а tvQA-ключ) — подтверждён «ОК, всегда»; после этого всё выше работает.
+
 Ещё не подтверждено (TODO под живые прогоны):
-- `screenState` 3/4; ось/направление колеса (`ay` ±1).
-- Поведение 3.10 HTTP API (порт 7878): `/api/app-info`, `/keyevent` — тот же формат.
+- `screenState` 3/4; направление колеса (`ay` ±1) и axis-значения `scroll`.
+- 3.10: `legacy_port_disabled`-ответ 15000 при выключенном легаси-порте (по декомпилу —
+  `{"error":"legacy_port_disabled"}`, живьём не ловили — на .24 легаси включён).
 
 Вывод: в v1 клиента — клавиши (`/keyevent`), текст (`/text`, UTF-8 с кириллицей) и
 **мышь** (`/swipe`+`source=8194`, виртуальный курсор 1920x1080 px); трекпад клиентский
@@ -307,9 +335,12 @@ mouse toggle» (автор темы vodik7, активный хелпер FishBo
 
 - `core-protocol/TvqaClient.java` — HTTP GET-транспорт (HttpURLConnection, без зависимостей):
   `keyevent(action, keyCode)`, `task(screenState)`, `swipe(...)`, `adb(cmd)`, `text(text)`,
-  `mouseMove/mouseButton/mouseScroll`, `screenSize()`, `alive()`. `alive()` проверяет
-  сигнатуру tvQA 3.7 на `/adb?cmd=` (HTTP 400 «Missing or invalid command»; 404/чужие
-  HTTP-серверы/`legacy_port_disabled` не считаются tvQA).
+  `mouseMove/mouseButton/mouseScroll`, `screenSize()`, `alive()`. Константы портов:
+  `DEFAULT_PORT=15000` (демон 3.7 / легаси 3.10), `API_PORT=7878` (HttpApiServer 3.10).
+  `adb()` кодирует пробел как `%20` (3.10 не декодирует `+`). `alive()` принимает
+  сигнатуры обеих версий: 3.7 — 400 «Missing or invalid command»/`@@ERR@@`/200
+  «Command executed»; 3.10 — 400 JSON `{"error":"Missing 'cmd' parameter"}`; 404/чужие
+  HTTP-серверы/`legacy_port_disabled` не считаются tvQA.
 - `core-protocol/RemoteTvTvqa.java` — восьмой протокол (`RemoteTV.TVQA = "tvqa"`):
   health-проверка в `openLink()`, `sendKey` → `/keyevent?keycode=&action=`,
   `sendCommitText` → `/text?text=` (UTF-8), мышь: `sendMouseMove` →
@@ -323,12 +354,13 @@ mouse toggle» (автор темы vodik7, активный хелпер FishBo
   (`supportsTouchpad=false`); голос — false.
 - Тест: `RemoteTvTvqaLoopbackTest` (мок HttpServer: health, keyevent 0/1, task, adb, text,
   mouse, калибровка /screenshot, отказ чужому HTTP-серверу с 404).
-- Регистрация в приложении: `TvProber` (порт 15000 → `tryTvqa`; при ручном вводе IP без
-  порта — фолбэк-проба 15000 через `probeTvqa`), `MainActivity` (метка «tvQA», скан
-  15000), `ProtocolIcon` (+ `ic_proto_tvqa.xml` — молния), `ConnectionService` (tvQA в
-  списке протоколов без TLS), `port_auto` во всех 4 локалях.
+- Регистрация в приложении: `TvProber` (порты 15000 и 7878 → `tryTvqa`; при ручном
+  вводе IP без порта `probeTvqa(..., 0, ...)` пробует оба), `MainActivity` (метка «tvQA»,
+  скан 15000 и 7878), `ProtocolIcon` (+ `ic_proto_tvqa.xml` — молния), `ConnectionService`
+  (tvQA в списке протоколов без TLS), `port_auto` во всех 4 локалях (15000/7878).
 - README: список поддержки, матрица возможностей (tvQA: голос Нет⁹, трекпад Да²,
   мышь Да, клавиатура Да), ссылка на docs.
 
-TODO: голос телефонным recognizer'ом; 3.10 — бета, не целевая платформа (её HTTP API 7878
-и `/api/app-info` не используются).
+TODO: голос телефонным recognizer'ом; в 3.10 можно использовать `/api/app-info` как
+точный fingerprint версии и `/api/*` (CRUD) — пока не нужно; `/screenshot` для калибровки
+экрана на 3.10 (на 3.7 его нет).
