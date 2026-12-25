@@ -57,6 +57,14 @@ public class TuyaLanLearnTest {
                             TuyaFrameCodec.readRawFrame(in), LOCAL_KEY, true);
                     assertEquals(0x05, f3.cmd);
                     byte[] skey = deriveSession35(f1.payload, REMOTE_NONCE);
+                    // study_exit (сброс перед study)
+                    TuyaFrameCodec.Frame reset = TuyaFrameCodec.decodeFromClient(
+                            TuyaFrameCodec.readRawFrame(in), skey, true);
+                    JsonObject resetRoot = JsonParser.parseString(tailJson(reset.payload)).getAsJsonObject();
+                    assertTrue(resetRoot.getAsJsonObject("data").getAsJsonObject("dps")
+                            .get("201").getAsString().contains("\"control\":\"study_exit\""));
+                    out.write(TuyaFrameCodec.encode6699Reply(1000, 0x0D, 0,
+                            new byte[0], skey, false));
                     // study
                     TuyaFrameCodec.Frame study = TuyaFrameCodec.decodeFromClient(
                             TuyaFrameCodec.readRawFrame(in), skey, true);
@@ -112,6 +120,65 @@ public class TuyaLanLearnTest {
             mock.join(3000);
             assertTrue("study_exit should be sent", studyExitSeen.get());
             assertEquals("mock thread error: " + error.get(), null, error.get());
+        }
+    }
+
+    @Test
+    public void learnWaitsLongerThanAckTimeout() throws Exception {
+        AtomicReference<String> learned = new AtomicReference<>();
+        AtomicReference<String> error = new AtomicReference<>();
+        try (ServerSocket server = new ServerSocket(0)) {
+            Thread mock = new Thread(() -> {
+                try (Socket s = server.accept()) {
+                    InputStream in = s.getInputStream();
+                    OutputStream out = s.getOutputStream();
+                    TuyaFrameCodec.Frame f1 = TuyaFrameCodec.decodeFromClient(
+                            TuyaFrameCodec.readRawFrame(in), LOCAL_KEY, true);
+                    byte[] step2 = new byte[4 + 16 + 32];
+                    System.arraycopy(REMOTE_NONCE, 0, step2, 4, 16);
+                    System.arraycopy(TuyaFrameCodec.hmacSha256(LOCAL_KEY, f1.payload), 0, step2, 20, 32);
+                    out.write(TuyaFrameCodec.encodeRaw6699(1000, 0x04, step2, LOCAL_KEY));
+                    TuyaFrameCodec.Frame f3 = TuyaFrameCodec.decodeFromClient(
+                            TuyaFrameCodec.readRawFrame(in), LOCAL_KEY, true);
+                    assertEquals(0x05, f3.cmd);
+                    byte[] skey = deriveSession35(f1.payload, REMOTE_NONCE);
+                    // study_exit + study
+                    for (int i = 0; i < 2; i++) {
+                        TuyaFrameCodec.Frame f = TuyaFrameCodec.decodeFromClient(
+                                TuyaFrameCodec.readRawFrame(in), skey, true);
+                        out.write(TuyaFrameCodec.encode6699Reply(1001 + i, 0x0D, 0,
+                                new byte[0], skey, false));
+                    }
+                    // Имитируем паузу 4.2 с — больше ackTimeoutMs (3 с) и socketTimeoutMs (3 с).
+                    // Раньше reader умирал по Read timed out до прихода DP 202.
+                    Thread.sleep(4200);
+                    out.write(TuyaFrameCodec.encode6699Reply(1003, 0x08, 0,
+                            ("{\"dps\":{\"202\":\"" + LEARNED_B64 + "\"}}")
+                                    .getBytes(StandardCharsets.UTF_8), skey, false));
+                    TuyaFrameCodec.Frame exit = TuyaFrameCodec.decodeFromClient(
+                            TuyaFrameCodec.readRawFrame(in), skey, true);
+                    assertEquals(0x0D, exit.cmd);
+                    out.write(TuyaFrameCodec.encode6699Reply(1004, 0x0D, 0,
+                            new byte[0], skey, false));
+                } catch (Exception e) {
+                    error.set(e.toString());
+                }
+            });
+            mock.setDaemon(true);
+            mock.start();
+            try (TuyaLanClient client = new TuyaLanClient("127.0.0.1", server.getLocalPort(),
+                    DEV_ID, new String(LOCAL_KEY, StandardCharsets.US_ASCII),
+                    TuyaLanClient.Version.V3_5, ProtocolLog.NOOP)) {
+                client.setTimeouts(3000, 3000, 3000);
+                client.connect();
+                long startedAt = System.currentTimeMillis();
+                learned.set(client.learn(10000, null));
+                assertTrue("learn must wait for delayed DP 202",
+                        System.currentTimeMillis() - startedAt >= 4000);
+            }
+            mock.join(3000);
+            assertEquals("mock thread error: " + error.get(), null, error.get());
+            assertEquals(LEARNED_B64, learned.get());
         }
     }
 
