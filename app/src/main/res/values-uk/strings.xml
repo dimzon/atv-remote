@@ -236,4 +236,18 @@
     <string name="pair_wait_adb">Підтвердьте налагодження на екрані ТВ</string>
     <string name="protocol_help_generic">Переконайтеся, що ТВ увімкнений і в тій самій мережі. Для ADB підтвердьте налагодження на екрані ТВ; для tvQA увімкніть HTTP-сервер; для CetusPlay, Zank і DroidMote — відповідний сервер на ТВ.</string>
     <string name="protocol_help_action">Як підготувати?</string>
+    <string name="settings_section_remote">Пульт</string>
+    <string name="settings_haptics">Вібрація при натисканнях</string>
+    <string name="settings_volume_keys">Гучність кнопками телефона</string>
+    <string name="settings_volume_keys_hint">Поки відкритий пульт, кнопки гучності керують ТВ</string>
+    <string name="settings_start_tab">Стартова вкладка</string>
+    <string name="settings_open_last">Відкривати останній пульт під час запуску</string>
+    <string name="settings_section_mouse">Миша і гіро</string>
+    <string name="settings_mouse_sensitivity">Чутливість миші</string>
+    <string name="settings_gyro_sensitivity">Чутливість гіро</string>
+    <string name="settings_scale_format">%1$s×</string>
+    <string name="settings_ir_vibrate">Вібрація під час надсилання</string>
+    <string name="settings_check_updates">Перевірити оновлення</string>
+    <string name="settings_checking_updates">Перевіряємо оновлення…</string>
+    <string name="settings_downloading">Завантаження оновлення…</string>
 </resources>

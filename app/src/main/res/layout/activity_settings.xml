@@ -1,115 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:orientation="vertical"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/bg_remote">
+    android:orientation="vertical" android:layout_width="match_parent"
+    android:layout_height="match_parent" android:background="@drawable/bg_remote">
 
     <include layout="@layout/view_top_bar" />
 
     <ScrollView android:layout_width="match_parent"
         android:layout_height="0dp" android:layout_weight="1">
 
-        <LinearLayout android:orientation="vertical"
-            android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:padding="@dimen/screen_padding">
-
-            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:text="@string/settings_section_ir"
-                android:textAppearance="@style/TextAppearance.Passatizhi.Section" />
-
-            <LinearLayout android:id="@+id/row_ir_emitters"
-                android:orientation="horizontal" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:minHeight="@dimen/row_min_height"
-                android:gravity="center_vertical" android:paddingTop="8dp" android:paddingBottom="8dp"
-                android:clickable="true" android:focusable="true"
-                android:background="?android:attr/selectableItemBackground">
-
-                <LinearLayout android:orientation="vertical"
-                    android:layout_width="0dp" android:layout_weight="1"
-                    android:layout_height="wrap_content">
-                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:text="@string/ir_emitters_title"
-                        android:textAppearance="@style/TextAppearance.Passatizhi.RowTitle" />
-                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:text="@string/settings_ir_emitters_hint"
-                        android:textAppearance="@style/TextAppearance.Passatizhi.RowSubtitle" />
-                </LinearLayout>
-
-                <ImageView android:layout_width="20dp" android:layout_height="20dp"
-                    android:layout_marginStart="8dp"
-                    android:src="@drawable/ic_chevron_right"
-                    android:tint="@color/color_text_secondary"
-                    android:contentDescription="@null" />
-            </LinearLayout>
-
-            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/section_spacing_top"
-                android:text="@string/settings_section_diagnostics"
-                android:textAppearance="@style/TextAppearance.Passatizhi.Section" />
-
-            <LinearLayout android:id="@+id/row_log"
-                android:orientation="horizontal" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:minHeight="@dimen/row_min_height"
-                android:gravity="center_vertical" android:paddingTop="8dp" android:paddingBottom="8dp"
-                android:clickable="true" android:focusable="true"
-                android:background="?android:attr/selectableItemBackground">
-
-                <TextView android:layout_width="0dp" android:layout_weight="1"
-                    android:layout_height="wrap_content" android:text="@string/log_title"
-                    android:textAppearance="@style/TextAppearance.Passatizhi.RowTitle" />
-
-                <ImageView android:layout_width="20dp" android:layout_height="20dp"
-                    android:layout_marginStart="8dp"
-                    android:src="@drawable/ic_chevron_right"
-                    android:tint="@color/color_text_secondary"
-                    android:contentDescription="@null" />
-            </LinearLayout>
-
-            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/section_spacing_top"
-                android:text="@string/about"
-                android:textAppearance="@style/TextAppearance.Passatizhi.Section" />
-
-            <LinearLayout android:orientation="vertical"
-                android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:paddingTop="8dp" android:paddingBottom="8dp">
-
-                <TextView android:id="@+id/settings_version"
-                    android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:textSize="14sp" android:textStyle="bold"
-                    android:textColor="@color/color_text_primary" />
-
-                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:paddingTop="4dp" android:textSize="13sp"
-                    android:lineSpacingExtra="3dp"
-                    android:textColor="@color/color_text_secondary"
-                    android:text="@string/about_text" />
-            </LinearLayout>
-
-            <LinearLayout android:id="@+id/row_license"
-                android:orientation="horizontal" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:minHeight="@dimen/row_min_height"
-                android:gravity="center_vertical" android:paddingTop="8dp" android:paddingBottom="8dp"
-                android:clickable="true" android:focusable="true"
-                android:background="?android:attr/selectableItemBackground">
-
-                <TextView android:layout_width="0dp" android:layout_weight="1"
-                    android:layout_height="wrap_content" android:text="@string/license"
-                    android:textAppearance="@style/TextAppearance.Passatizhi.RowTitle" />
-
-                <ImageView android:layout_width="20dp" android:layout_height="20dp"
-                    android:layout_marginStart="8dp"
-                    android:src="@drawable/ic_chevron_right"
-                    android:tint="@color/color_text_secondary"
-                    android:contentDescription="@null" />
-            </LinearLayout>
-
-            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="24dp" android:textSize="12sp"
-                android:lineSpacingExtra="3dp"
-                android:textColor="@color/color_text_secondary"
-                android:text="@string/settings_placeholder_note" />
-        </LinearLayout>
+        <LinearLayout android:id="@+id/settings_container"
+            android:orientation="vertical" android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:padding="@dimen/screen_padding" />
     </ScrollView>
 </LinearLayout>

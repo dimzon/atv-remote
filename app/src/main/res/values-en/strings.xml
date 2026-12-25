@@ -236,4 +236,18 @@
     <string name="pair_wait_adb">Confirm debugging on the TV screen</string>
     <string name="protocol_help_generic">Make sure the TV is on and on the same network. For ADB, confirm debugging on the TV screen; for tvQA, enable the HTTP server; for CetusPlay, Zank and DroidMote, run the matching server on the TV.</string>
     <string name="protocol_help_action">How to prepare?</string>
+    <string name="settings_section_remote">Remote</string>
+    <string name="settings_haptics">Vibration on key press</string>
+    <string name="settings_volume_keys">Volume buttons control TV</string>
+    <string name="settings_volume_keys_hint">While the remote is open, volume buttons control the TV</string>
+    <string name="settings_start_tab">Start tab</string>
+    <string name="settings_open_last">Open last remote on launch</string>
+    <string name="settings_section_mouse">Mouse and gyro</string>
+    <string name="settings_mouse_sensitivity">Mouse sensitivity</string>
+    <string name="settings_gyro_sensitivity">Gyro sensitivity</string>
+    <string name="settings_scale_format">%1$s×</string>
+    <string name="settings_ir_vibrate">Vibration on send</string>
+    <string name="settings_check_updates">Check for updates</string>
+    <string name="settings_checking_updates">Checking for updates…</string>
+    <string name="settings_downloading">Downloading update…</string>
 </resources>
