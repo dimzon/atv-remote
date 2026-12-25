@@ -267,4 +267,7 @@
     <string name="ir_editor_redo">Паўтарыць</string>
     <string name="ir_editor_remove">Прыбраць з пульта</string>
     <string name="ir_editor_title">Рэдагаванне</string>
+    <string name="notif_rationale_title">Паказваць стан падключэння?</string>
+    <string name="notif_rationale_text">Дазвольце апавяшчэнне, каб бачыць стан падключэння і хутка адключацца са шторкі.</string>
+    <string name="notif_allow">Дазволіць</string>
 </resources>

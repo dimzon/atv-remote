@@ -39,6 +39,9 @@ public final class TrackpadView extends View {
         void onMove(float dx, float dy);
 
         void onClick();
+
+        /** Прокрутка колесом (двухпальцевый вертикальный свайп). */
+        void onWheel(int steps);
     }
 
     private Sender sender;
@@ -49,6 +52,10 @@ public final class TrackpadView extends View {
     private float lastX;
     private float lastY;
     private float movedPx;
+    private boolean twoFinger;
+    private boolean suppressClick;
+    private float wheelLastY;
+    private float wheelAccum;
 
     public TrackpadView(Context context, AttributeSet attrs) {
         super(context, attrs);
@@ -108,8 +115,35 @@ public final class TrackpadView extends View {
                 downX = lastX;
                 downY = lastY;
                 movedPx = 0;
+                twoFinger = false;
+                suppressClick = false;
+                wheelAccum = 0;
+                break;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                if (event.getPointerCount() >= 2) {
+                    twoFinger = true;
+                    suppressClick = true;
+                    wheelLastY = averageY(event);
+                    wheelAccum = 0;
+                }
                 break;
             case MotionEvent.ACTION_MOVE:
+                if (twoFinger && event.getPointerCount() >= 2) {
+                    float y = averageY(event);
+                    float dy = y - wheelLastY;
+                    wheelLastY = y;
+                    wheelAccum += dy;
+                    float threshold = Math.max(24f, getHeight() / 16f);
+                    while (Math.abs(wheelAccum) >= threshold) {
+                        int direction = wheelAccum > 0 ? -1 : 1;
+                        mouseSender.onWheel(direction);
+                        wheelAccum -= direction * threshold;
+                    }
+                    return true;
+                }
+                if (twoFinger) {
+                    return true;
+                }
                 float x = event.getX();
                 float y = event.getY();
                 float dx = x - lastX;
@@ -123,7 +157,21 @@ public final class TrackpadView extends View {
                     mouseSender.onMove(dx / width, dy / height);
                 }
                 break;
+            case MotionEvent.ACTION_POINTER_UP:
+                if (event.getPointerCount() <= 2) {
+                    twoFinger = false;
+                    if (event.getPointerCount() == 2) {
+                        int keep = event.getActionIndex() == 0 ? 1 : 0;
+                        lastX = event.getX(keep);
+                        lastY = event.getY(keep);
+                    }
+                }
+                break;
             case MotionEvent.ACTION_UP:
+                if (suppressClick) {
+                    suppressClick = false;
+                    break;
+                }
                 if (movedPx < TAP_SLOP_PX) {
                     mouseSender.onClick();
                 }
@@ -132,6 +180,15 @@ public final class TrackpadView extends View {
                 break;
         }
         return true;
+    }
+
+    private static float averageY(MotionEvent event) {
+        int count = event.getPointerCount();
+        float sum = 0f;
+        for (int i = 0; i < count; i++) {
+            sum += event.getY(i);
+        }
+        return count == 0 ? 0f : sum / count;
     }
 
     /** Локальный разбор жеста: один шаг на взмах, тап — OK. */

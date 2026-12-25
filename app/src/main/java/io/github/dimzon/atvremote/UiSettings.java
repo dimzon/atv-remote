@@ -81,4 +81,12 @@ public final class UiSettings {
     public void setIrDefaultEmitter(String value) {
         prefs.edit().putString("ir_default_emitter", value == null ? "" : value).apply();
     }
+
+    public boolean notificationsAsked() {
+        return prefs.getBoolean("notifications_asked", false);
+    }
+
+    public void setNotificationsAsked(boolean value) {
+        prefs.edit().putBoolean("notifications_asked", value).apply();
+    }
 }

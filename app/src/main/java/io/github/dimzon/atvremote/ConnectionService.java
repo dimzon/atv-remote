@@ -55,6 +55,8 @@ public final class ConnectionService extends Service {
 
     private static final String TAG = "AtvRemote";
     private static final String CHANNEL = "atv-remote";
+    public static final String ACTION_DISCONNECT =
+            "io.github.dimzon.atvremote.action.DISCONNECT";
     /** Сопряжение ждёт код с экрана ТВ не дольше двух минут. */
     private static final long PIN_TIMEOUT_SECONDS = 120;
 
@@ -165,6 +167,9 @@ public final class ConnectionService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_DISCONNECT.equals(intent.getAction())) {
+            disconnect();
+        }
         return START_STICKY;
     }
 
@@ -188,12 +193,29 @@ public final class ConnectionService extends Service {
         } else {
             builder = new Notification.Builder(this);
         }
-        return builder.setSmallIcon(android.R.drawable.stat_sys_warning)
-                .setContentTitle(getString(R.string.app_name))
+        String titleText = getString(R.string.app_name);
+        if (current != null && current.name != null && !current.name.isEmpty()) {
+            titleText = titleText + " · " + current.name;
+        }
+        builder.setSmallIcon(android.R.drawable.stat_sys_warning)
+                .setContentTitle(titleText)
                 .setContentText(stateText)
                 .setContentIntent(pi)
-                .setOngoing(true)
-                .build();
+                .setOngoing(true);
+        if (current != null) {
+            Intent disconnectIntent = new Intent(this, ConnectionService.class);
+            disconnectIntent.setAction(ACTION_DISCONNECT);
+            PendingIntent disconnectPi = PendingIntent.getService(this, 2, disconnectIntent,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel,
+                    getString(R.string.disconnect), disconnectPi);
+        }
+        Intent devicesIntent = new Intent(this, MainActivity.class);
+        PendingIntent devicesPi = PendingIntent.getActivity(this, 3, devicesIntent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        builder.addAction(android.R.drawable.ic_menu_manage,
+                getString(R.string.devices_title), devicesPi);
+        return builder.build();
     }
 
     private void updateNotification() {

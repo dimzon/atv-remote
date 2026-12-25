@@ -267,4 +267,7 @@
     <string name="ir_editor_redo">Redo</string>
     <string name="ir_editor_remove">Remove from remote</string>
     <string name="ir_editor_title">Editing</string>
+    <string name="notif_rationale_title">Show connection status?</string>
+    <string name="notif_rationale_text">Allow notifications to see connection status and disconnect quickly from the shade.</string>
+    <string name="notif_allow">Allow</string>
 </resources>

@@ -5,6 +5,7 @@ package io.github.dimzon.atvremote;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -13,6 +14,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.speech.RecognizerIntent;
@@ -38,14 +40,17 @@ import io.github.dimzon.atvremote.core.RemoteKey;
 import io.github.dimzon.atvremote.core.RemoteTV;
 import io.github.dimzon.atvremote.ui.DeviceSwitcherSheet;
 import io.github.dimzon.atvremote.ui.ProtocolInfoSheet;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 public final class RemoteActivity extends Activity {
     private static final int REQUEST_MIC = 1;
     private static final int REQUEST_VOICE_RECOGNIZE = 2;
     private static final int REQ_ADD_TV = 3;
+    private static final int REQUEST_NOTIF = 4;
 
     private ConnectionService service;
     private Device current;
@@ -147,6 +152,7 @@ public final class RemoteActivity extends Activity {
             }
             if (state == RemoteTV.State.CONNECTED) {
                 clearPin();
+                maybeAskNotifications();
             }
             updateBanner();
         }
@@ -479,6 +485,28 @@ public final class RemoteActivity extends Activity {
         }
     }
 
+    private void maybeAskNotifications() {
+        if (Build.VERSION.SDK_INT < 33) {
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        if (settings.notificationsAsked()) {
+            return;
+        }
+        settings.setNotificationsAsked(true);
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.notif_rationale_title)
+                .setMessage(R.string.notif_rationale_text)
+                .setPositiveButton(R.string.notif_allow, (d, w) ->
+                        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                                REQUEST_NOTIF))
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+    }
+
     private void showHeader(Device device) {
         if (titleView != null) {
             titleView.setText(device == null ? getString(R.string.connection) : device.name);
@@ -631,6 +659,14 @@ public final class RemoteActivity extends Activity {
                     RemoteTV t = tv();
                     if (t != null) {
                         t.mouseClick();
+                    }
+                }
+
+                @Override
+                public void onWheel(int steps) {
+                    RemoteTV t = tv();
+                    if (t != null) {
+                        t.mouseWheel(steps);
                     }
                 }
             });

@@ -267,4 +267,7 @@
     <string name="ir_editor_redo">Повторить</string>
     <string name="ir_editor_remove">Убрать из пульта</string>
     <string name="ir_editor_title">Редактирование</string>
+    <string name="notif_rationale_title">Показывать состояние подключения?</string>
+    <string name="notif_rationale_text">Разрешите уведомление, чтобы видеть состояние подключения и быстро отключаться из шторки.</string>
+    <string name="notif_allow">Разрешить</string>
 </resources>

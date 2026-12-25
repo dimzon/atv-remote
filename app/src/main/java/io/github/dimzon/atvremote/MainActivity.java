@@ -211,11 +211,6 @@ public final class MainActivity extends ListActivity {
 
         refresh();
 
-        if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
-        }
         scanQueue = new ScanQueue(new ScanQueue.Sink() {
             @Override
             public void scan(ScanQueue.Candidate candidate) {
