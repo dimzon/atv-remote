@@ -262,4 +262,5 @@
     <string name="proto_info_text">Text input</string>
     <string name="proto_info_mouse">Mouse / cursor</string>
     <string name="proto_info_trackpad">Trackpad</string>
+    <string name="ir_key_search_hint">Search button</string>
 </resources>

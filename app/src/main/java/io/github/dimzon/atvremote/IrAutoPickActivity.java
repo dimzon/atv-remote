@@ -16,6 +16,7 @@ import android.view.WindowManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.ListView;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.io.File;
@@ -49,6 +50,7 @@ public final class IrAutoPickActivity extends Activity {
     private TextView status;
     private TextView help;
     private TextView hint;
+    private ProgressBar progress;
     private Button test;
     private Button yes;
     private Button no;
@@ -157,6 +159,7 @@ public final class IrAutoPickActivity extends Activity {
         status = findViewById(R.id.ir_wizard_status);
         help = findViewById(R.id.ir_wizard_help);
         hint = findViewById(R.id.ir_wizard_hint);
+        progress = findViewById(R.id.ir_wizard_progress);
         test = findViewById(R.id.ir_wizard_test);
         yes = findViewById(R.id.ir_wizard_yes);
         no = findViewById(R.id.ir_wizard_no);
@@ -396,6 +399,10 @@ public final class IrAutoPickActivity extends Activity {
         list.setVisibility(View.GONE);
         scanStopButton.setVisibility(View.VISIBLE);
         setButtonEnabled(scanStopButton, true);
+        progress.setVisibility(View.VISIBLE);
+        progress.setIndeterminate(false);
+        progress.setMax(Math.max(1, total));
+        progress.setProgress(0);
         status.setText(getString(R.string.ir_wizard_scan_status, 1, total));
         io.execute(() -> {
             List<ScanEntry> entries = new ArrayList<>();
@@ -407,6 +414,7 @@ public final class IrAutoPickActivity extends Activity {
                 ui.post(() -> {
                     if (!destroyed && gen == scanGeneration && scanning) {
                         status.setText(getString(R.string.ir_wizard_scan_status, pos, total));
+                        progress.setProgress(Math.min(pos, Math.max(1, total)));
                     }
                 });
                 IrSignal sig = null;
@@ -617,12 +625,24 @@ public final class IrAutoPickActivity extends Activity {
             int noCount = currentNoSet != null ? currentNoSet.size() : 0;
             status.setText(getString(R.string.ir_wizard_refine_status,
                     signalLabel(refineKey), n, yesCount, noCount));
+            progress.setVisibility(View.VISIBLE);
+            progress.setIndeterminate(false);
+            progress.setMax(Math.max(1, n));
+            progress.setProgress(Math.max(0, n - yesCount));
         } else {
             help.setText(R.string.ir_wizard_help);
             int groupSize = currentGroup != null ? currentGroup.size() : 0;
             status.setText(getString(R.string.ir_wizard_group_status,
                     Math.max(0, groupPos) + 1, Math.max(1, totalGroups),
                     groupSize, remaining));
+            if (totalGroups > 0) {
+                progress.setVisibility(View.VISIBLE);
+                progress.setIndeterminate(false);
+                progress.setMax(totalGroups);
+                progress.setProgress(Math.min(totalGroups, Math.max(0, groupPos) + 1));
+            } else {
+                progress.setVisibility(View.GONE);
+            }
         }
     }
 
@@ -894,6 +914,9 @@ public final class IrAutoPickActivity extends Activity {
 
     private void showResults(List<IrCatalog.TestCandidate> pool, boolean terminal) {
         showingResults = true;
+        if (progress != null) {
+            progress.setVisibility(View.GONE);
+        }
         continueAvailable = !terminal;
         List<IrCatalog.Item> matched = new ArrayList<>();
         for (IrCatalog.TestCandidate c : pool) {
@@ -940,10 +963,13 @@ public final class IrAutoPickActivity extends Activity {
         probeTried = false;
         list.setVisibility(View.GONE);
         hint.setVisibility(View.GONE);
-        test.setVisibility(View.VISIBLE);
-        yes.setVisibility(View.VISIBLE);
-        no.setVisibility(View.VISIBLE);
-        disableQuestionButtons();
+        help.setVisibility(View.GONE);
+        test.setVisibility(View.GONE);
+        yes.setVisibility(View.GONE);
+        no.setVisibility(View.GONE);
+        if (progress != null) {
+            progress.setVisibility(View.GONE);
+        }
         undoButton.setVisibility(View.VISIBLE);
         setButtonEnabled(undoButton, !history.isEmpty());
         stopButton.setVisibility(View.GONE);

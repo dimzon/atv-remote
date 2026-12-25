@@ -18,6 +18,7 @@ import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
+import io.github.dimzon.atvremote.ui.ButtonKeyPickerSheet;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -53,6 +54,8 @@ public final class IrSignalPoolActivity extends Activity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_ir_signal_pool);
         Insets.apply(this);
+        ((TextView) findViewById(R.id.top_title)).setText(R.string.ir_pool_title);
+        findViewById(R.id.top_back).setOnClickListener(v -> finish());
         store = new IrRemoteStore(this);
         emitter = new IrEmitter(this);
         String uid = getIntent().getStringExtra("uid");
@@ -227,28 +230,19 @@ public final class IrSignalPoolActivity extends Activity {
     }
 
     private void showWellKnownDialog(IrPoolSignal row) {
-        Set<String> keys = new LinkedHashSet<>();
+        Set<String> keySet = new LinkedHashSet<>();
         if (row.hint != null) {
             for (String hintKey : row.hint.split(",")) {
                 if (!hintKey.isEmpty()) {
-                    keys.add(hintKey);
+                    keySet.add(hintKey);
                 }
             }
         }
         for (String key : IrButtonKeys.KEYS) {
-            keys.add(key);
+            keySet.add(key);
         }
-        final List<String> keyList = new ArrayList<>(keys);
-        CharSequence[] labels = new CharSequence[keyList.size()];
-        for (int i = 0; i < keyList.size(); i++) {
-            String key = keyList.get(i);
-            labels[i] = IrRemoteActivity.labelFor(key) + " · " + key;
-        }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.ir_pool_wellknown)
-                .setItems(labels, (dialog, which) -> assignKey(row.signal, keyList.get(which)))
-                .setNegativeButton(R.string.cancel, null)
-                .show();
+        final String[] keys = keySet.toArray(new String[0]);
+        ButtonKeyPickerSheet.show(this, keys, key -> assignKey(row.signal, key));
     }
 
     private void showCustomDialog(IrPoolSignal row) {

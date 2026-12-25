@@ -40,6 +40,8 @@ public final class IrSimilarActivity extends Activity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_ir_similar);
         Insets.apply(this);
+        ((TextView) findViewById(R.id.top_title)).setText(R.string.ir_similar_title);
+        findViewById(R.id.top_back).setOnClickListener(v -> finish());
         store = new IrRemoteStore(this);
         String uid = getIntent().getStringExtra("uid");
         if (uid == null) {

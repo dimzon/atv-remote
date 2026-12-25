@@ -1,34 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:orientation="vertical" android:layout_width="match_parent"
-    android:layout_height="match_parent" android:padding="16dp"
-    android:background="@drawable/bg_remote">
+    android:layout_height="match_parent" android:background="@drawable/bg_remote">
 
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="@string/ir_similar_title" android:textSize="24sp"
-        android:textStyle="bold" android:textColor="#FFE8EAF2"
-        android:paddingBottom="4dp" />
+    <include layout="@layout/view_top_bar" />
 
-    <TextView android:id="@+id/ir_similar_source"
-        android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:textSize="13sp" android:textColor="#FFB0BEC5"
-        android:paddingBottom="6dp" />
+    <LinearLayout android:orientation="vertical" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1"
+        android:paddingStart="@dimen/screen_padding" android:paddingEnd="@dimen/screen_padding"
+        android:paddingBottom="@dimen/screen_padding">
 
-    <TextView android:id="@+id/ir_similar_status"
-        android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:textSize="14sp" android:textColor="#FFE8EAF2"
-        android:paddingTop="2dp" android:paddingBottom="6dp" />
+        <TextView android:id="@+id/ir_similar_source"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textSize="13sp" android:textColor="@color/color_text_secondary"
+            android:paddingBottom="6dp" />
 
-    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp"
-        android:layout_weight="1" android:layout_marginTop="4dp">
-        <ListView android:id="@+id/ir_similar_list"
-            android:layout_width="match_parent" android:layout_height="match_parent"
-            android:divider="@null" android:dividerHeight="0dp"
-            android:visibility="gone" />
-        <TextView android:id="@+id/ir_similar_empty"
-            android:layout_width="match_parent" android:layout_height="match_parent"
-            android:gravity="center" android:text="@string/ir_similar_empty"
-            android:textColor="#FFB0BEC5" android:textSize="14sp"
-            android:visibility="gone" />
-    </FrameLayout>
+        <TextView android:id="@+id/ir_similar_status"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textSize="14sp" android:textColor="@color/color_text_primary"
+            android:paddingTop="2dp" android:paddingBottom="6dp" />
+
+        <FrameLayout android:layout_width="match_parent" android:layout_height="0dp"
+            android:layout_weight="1" android:layout_marginTop="4dp">
+            <ListView android:id="@+id/ir_similar_list"
+                android:layout_width="match_parent" android:layout_height="match_parent"
+                android:divider="@null" android:dividerHeight="0dp"
+                android:visibility="gone" />
+            <TextView android:id="@+id/ir_similar_empty"
+                android:layout_width="match_parent" android:layout_height="match_parent"
+                android:gravity="center" android:text="@string/ir_similar_empty"
+                android:textColor="@color/color_text_secondary" android:textSize="14sp"
+                android:visibility="gone" />
+        </FrameLayout>
+    </LinearLayout>
 </LinearLayout>

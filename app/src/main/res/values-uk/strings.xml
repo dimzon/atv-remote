@@ -262,4 +262,5 @@
     <string name="proto_info_text">Введення тексту</string>
     <string name="proto_info_mouse">Миша / курсор</string>
     <string name="proto_info_trackpad">Трекпад</string>
+    <string name="ir_key_search_hint">Пошук кнопки</string>
 </resources>

@@ -1040,7 +1040,7 @@ public final class IrRemoteActivity extends Activity {
         }
     }
 
-    static String labelFor(String key) {
+    public static String labelFor(String key) {
         switch (key) {
             case "power":
                 return "PWR";
