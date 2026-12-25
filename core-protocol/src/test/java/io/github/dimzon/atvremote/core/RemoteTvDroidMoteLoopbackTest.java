@@ -93,6 +93,11 @@ public class RemoteTvDroidMoteLoopbackTest {
 
             // Мышь: относительный курсор + клик BTN_LEFT + колесо; текст — клавишами US.
             tv.mouseMove(0.1f, -0.05f);
+            // RemoteTV батчит подряд идущие сдвиги — дождаться отправки первого.
+            deadline = System.currentTimeMillis() + 5000;
+            while (!lines.contains("x160y-80") && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20);
+            }
             tv.mouseMove(10f, 10f); // большой относительный сдвиг
             tv.mouseClick();
             tv.commitText("Hi1", 1);
