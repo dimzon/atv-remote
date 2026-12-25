@@ -12,7 +12,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
-import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -20,6 +19,9 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
@@ -61,6 +63,11 @@ public final class TuyaLanClient implements AutoCloseable {
         void onDisconnected();
     }
 
+    public interface LearnerListener {
+        /** Вызывается после отправки DP 201 study, до ожидания нажатия на пульт. */
+        void onStarted();
+    }
+
     private static final int DEFAULT_PORT = 6668;
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -81,6 +88,10 @@ public final class TuyaLanClient implements AutoCloseable {
     private byte[] sessionKey;
     private int seqno = 1;
     private boolean closed;
+    /** Постоянный reader: ответы на запросы и асинхронные DP-пуши (DP 202). */
+    private Thread readerThread;
+    private final BlockingQueue<TuyaFrameCodec.Frame> incoming = new LinkedBlockingQueue<>();
+    private final BlockingQueue<String> learnedCodes = new LinkedBlockingQueue<>();
 
     public TuyaLanClient(String host, int port, String devId, String localKey,
                          Version version, ProtocolLog log) {
@@ -141,6 +152,8 @@ public final class TuyaLanClient implements AutoCloseable {
             } else {
                 sessionKey = localKey.clone();
             }
+            incoming.clear();
+            startReader();
             log.log("tuya " + host + ":" + port + " connected v" + version.tag);
         } catch (IOException e) {
             closeSocketQuietly();
@@ -192,9 +205,10 @@ public final class TuyaLanClient implements AutoCloseable {
                 : TuyaFrameCodec.encode33(nextSeq(), 0x09,
                         body.getBytes(StandardCharsets.UTF_8), sessionKey, false);
         writeFrame(req);
-        TuyaFrameCodec.Frame resp = readFrame(sessionKey, version == Version.V3_5);
-        if (resp.retcode != 0) {
-            throw new IOException("heartbeat rejected: retcode=" + resp.retcode);
+        TuyaFrameCodec.Frame resp = awaitFrame(socketTimeoutMs);
+        if (resp == null || resp.retcode != 0) {
+            throw new IOException("heartbeat rejected: retcode="
+                    + (resp == null ? "timeout" : resp.retcode));
         }
         log.log("tuya " + host + " probe ok");
     }
@@ -233,22 +247,19 @@ public final class TuyaLanClient implements AutoCloseable {
                 throw new IOException("no ACK from device (command may have been delivered)");
             }
             socket.setSoTimeout(remain);
-            TuyaFrameCodec.Frame resp;
-            try {
-                resp = readFrame(sessionKey, version == Version.V3_5);
-            } catch (SocketTimeoutException e) {
+            TuyaFrameCodec.Frame resp = awaitFrame(remain);
+            if (resp == null) {
                 closeSocketQuietly();
-                throw new IOException("no ACK from device (command may have been delivered)", e);
+                throw new IOException("no ACK from device (command may have been delivered)");
             }
             if (resp.retcode != 0) {
                 throw new IOException("device rejected command: retcode=" + resp.retcode);
             }
             if (resp.cmd == cmd) {
-                deliverPushIfAny(resp.payload);
                 log.log("tuya " + host + " dps ack");
                 return;
             }
-            deliverPushIfAny(resp.payload);
+            // Иные кадры (асинхронные пуши) уже разобраны reader-потоком.
         }
     }
 
@@ -271,6 +282,33 @@ public final class TuyaLanClient implements AutoCloseable {
         sendDps(TuyaIrCodec.wrapDp201(inner.toString()));
     }
 
+    /** Запускает обучение ИК (DP 201 study), ждёт DP 202 и выходит из режима (study_exit).
+     *  Возвращает base64 сырых длительностей u16 LE; fallback-выход из study не бросает ошибку.
+     */
+    public String learn(long timeoutMs, LearnerListener learnerListener) throws IOException {
+        learnedCodes.clear();
+        studyStart();
+        if (learnerListener != null) {
+            learnerListener.onStarted();
+        }
+        String b64 = null;
+        try {
+            b64 = learnedCodes.poll(Math.max(1000, timeoutMs), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        try {
+            studyExit();
+        } catch (IOException ignored) {
+            // Хаб может закрыть соединение после обучения — это нормально.
+        }
+        if (b64 == null || b64.isEmpty()) {
+            throw new IOException("IR learning timeout (no DP 202 from hub)");
+        }
+        log.log("tuya " + host + " learned " + TuyaIrCodec.rawBase64ToPulses(b64).length + " durations");
+        return b64;
+    }
+
     public void studyStart() throws IOException {
         sendDps(TuyaIrCodec.wrapDp201(TuyaIrCodec.simpleCommandJson(TuyaIrCodec.STUDY)));
     }
@@ -279,11 +317,47 @@ public final class TuyaLanClient implements AutoCloseable {
         sendDps(TuyaIrCodec.wrapDp201(TuyaIrCodec.simpleCommandJson(TuyaIrCodec.STUDY_EXIT)));
     }
 
-    private void deliverPushIfAny(byte[] payload) {
-        Listener l = listener;
-        if (l == null || payload == null || payload.length == 0) {
+    private void startReader() {
+        final byte[] key = sessionKey;
+        final boolean gcm = version == Version.V3_5;
+        readerThread = new Thread(() -> {
+            while (!closed && socket != null && !socket.isClosed()) {
+                try {
+                    TuyaFrameCodec.Frame frame = TuyaFrameCodec.decodeFromDevice(
+                            TuyaFrameCodec.readRawFrame(in), key, gcm);
+                    dispatchPush(frame.payload);
+                    incoming.offer(frame);
+                } catch (IOException e) {
+                    if (!closed) {
+                        log.log("tuya " + host + " reader stopped: " + e.getMessage());
+                        closeSocketQuietly();
+                        Listener l = listener;
+                        if (l != null) {
+                            l.onDisconnected();
+                        }
+                    }
+                    return;
+                }
+            }
+        }, "tuya-ir-read");
+        readerThread.setDaemon(true);
+        readerThread.start();
+    }
+
+    private TuyaFrameCodec.Frame awaitFrame(int timeoutMs) throws IOException {
+        try {
+            return incoming.poll(Math.max(100, timeoutMs), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("interrupted while waiting for device", e);
+        }
+    }
+
+    private void dispatchPush(byte[] payload) {
+        if (payload == null || payload.length == 0) {
             return;
         }
+        Listener l = listener;
         String text = new String(TuyaFrameCodec.stripVersionHeader(payload), StandardCharsets.UTF_8)
                 .replace("\u0000", "").trim();
         if (!text.startsWith("{")) {
@@ -293,11 +367,20 @@ public final class TuyaLanClient implements AutoCloseable {
             JsonObject root = JsonParser.parseString(text).getAsJsonObject();
             JsonObject dps = root.has("dps") && root.get("dps").isJsonObject()
                     ? root.getAsJsonObject("dps") : null;
-            if (dps != null && dps.size() > 0) {
+            if (dps == null || dps.size() == 0) {
+                return;
+            }
+            if (dps.has("202") && dps.get("202").isJsonPrimitive()) {
+                String b64 = dps.get("202").getAsString();
+                if (!b64.isEmpty()) {
+                    learnedCodes.offer(b64);
+                }
+            }
+            if (l != null) {
                 l.onDpsPush(dps);
             }
         } catch (RuntimeException ignored) {
-            // Не-JSON ответы (например «json obj data unvalid») их нормальное состояние.
+            // Не-JSON ответы (например «json obj data unvalid») — нормальное состояние IR-хаба.
         }
     }
 
@@ -316,6 +399,12 @@ public final class TuyaLanClient implements AutoCloseable {
     }
 
     private void closeSocketQuietly() {
+        Thread r = readerThread;
+        readerThread = null;
+        if (r != null && r != Thread.currentThread()) {
+            r.interrupt();
+        }
+        incoming.clear();
         if (socket != null) {
             try {
                 socket.close();

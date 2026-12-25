@@ -1,0 +1,132 @@
+/*
+ * ATV Remote — собственный пульт для старого протокола Android TV Remote.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.dimzon.atvremote.core.tuya;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import io.github.dimzon.atvremote.core.ProtocolLog;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+import org.junit.Test;
+
+/** Smoke-тест обучения: study -> асинхронный DP 202 -> study_exit. */
+public class TuyaLanLearnTest {
+    private static final String DEV_ID = "bfac4dde3314fcebd8wu02";
+    private static final byte[] LOCAL_KEY = "0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] REMOTE_NONCE = "fedcba9876543210".getBytes(StandardCharsets.US_ASCII);
+    private static final int[] LEARNED_PULSES = {9000, 4500, 560, 560, 560, 1690, 560, 40000};
+    private static final String LEARNED_B64 =
+            Base64.getEncoder().encodeToString(TuyaIrCodec.pulsesToLeBytes(LEARNED_PULSES));
+
+    @Test
+    public void learnReceivesDp202AndSendsStudyExit() throws Exception {
+        AtomicBoolean started = new AtomicBoolean();
+        AtomicBoolean studyExitSeen = new AtomicBoolean();
+        AtomicReference<String> pushSeen = new AtomicReference<>();
+        AtomicReference<String> error = new AtomicReference<>();
+
+        try (ServerSocket server = new ServerSocket(0)) {
+            Thread mock = new Thread(() -> {
+                try (Socket s = server.accept()) {
+                    InputStream in = s.getInputStream();
+                    OutputStream out = s.getOutputStream();
+                    // Handshake 3.5
+                    TuyaFrameCodec.Frame f1 = TuyaFrameCodec.decodeFromClient(
+                            TuyaFrameCodec.readRawFrame(in), LOCAL_KEY, true);
+                    byte[] step2 = new byte[4 + 16 + 32];
+                    System.arraycopy(REMOTE_NONCE, 0, step2, 4, 16);
+                    System.arraycopy(TuyaFrameCodec.hmacSha256(LOCAL_KEY, f1.payload), 0, step2, 20, 32);
+                    out.write(TuyaFrameCodec.encodeRaw6699(1000, 0x04, step2, LOCAL_KEY));
+                    TuyaFrameCodec.Frame f3 = TuyaFrameCodec.decodeFromClient(
+                            TuyaFrameCodec.readRawFrame(in), LOCAL_KEY, true);
+                    assertEquals(0x05, f3.cmd);
+                    byte[] skey = deriveSession35(f1.payload, REMOTE_NONCE);
+                    // study
+                    TuyaFrameCodec.Frame study = TuyaFrameCodec.decodeFromClient(
+                            TuyaFrameCodec.readRawFrame(in), skey, true);
+                    assertEquals(0x0D, study.cmd);
+                    JsonObject root = JsonParser.parseString(tailJson(study.payload)).getAsJsonObject();
+                    assertTrue(root.getAsJsonObject("data").getAsJsonObject("dps")
+                            .get("201").getAsString().contains("\"control\":\"study\""));
+                    out.write(TuyaFrameCodec.encode6699Reply(1001, 0x0D, 0,
+                            new byte[0], skey, false));
+                    // DP 202 приходит асинхронно, до ACKstudy_exit
+                    out.write(TuyaFrameCodec.encode6699Reply(1002, 0x08, 0,
+                            ("{\"dps\":{\"202\":\"" + LEARNED_B64 + "\"}}")
+                                    .getBytes(StandardCharsets.UTF_8), skey, false));
+                    // study_exit
+                    TuyaFrameCodec.Frame exit = TuyaFrameCodec.decodeFromClient(
+                            TuyaFrameCodec.readRawFrame(in), skey, true);
+                    JsonObject exitRoot = JsonParser.parseString(tailJson(exit.payload)).getAsJsonObject();
+                    String dps201 = exitRoot.getAsJsonObject("data").getAsJsonObject("dps")
+                            .get("201").getAsString();
+                    studyExitSeen.set(dps201.contains("\"control\":\"study_exit\""));
+                    out.write(TuyaFrameCodec.encode6699Reply(1003, 0x0D, 0,
+                            new byte[0], skey, false));
+                } catch (Exception e) {
+                    error.set(e.toString());
+                }
+            });
+            mock.setDaemon(true);
+            mock.start();
+
+            try (TuyaLanClient client = new TuyaLanClient("127.0.0.1", server.getLocalPort(),
+                    DEV_ID, new String(LOCAL_KEY, StandardCharsets.US_ASCII),
+                    TuyaLanClient.Version.V3_5, ProtocolLog.NOOP)) {
+                client.setTimeouts(3000, 3000, 3000);
+                client.setListener(new TuyaLanClient.Listener() {
+                    @Override
+                    public void onDpsPush(JsonObject dps) {
+                        if (dps.has("202")) {
+                            pushSeen.set(dps.get("202").getAsString());
+                        }
+                    }
+
+                    @Override
+                    public void onDisconnected() {
+                    }
+                });
+                String b64 = client.learn(5000, () -> started.set(true));
+                assertEquals(LEARNED_B64, b64);
+                assertArrayEquals(LEARNED_PULSES, TuyaIrCodec.rawBase64ToPulses(b64));
+                assertTrue("onStarted should fire", started.get());
+                assertTrue("DP 202 push should reach listener",
+                        LEARNED_B64.equals(pushSeen.get()));
+            }
+            mock.join(3000);
+            assertTrue("study_exit should be sent", studyExitSeen.get());
+            assertEquals("mock thread error: " + error.get(), null, error.get());
+        }
+    }
+
+    private static String tailJson(byte[] payload) {
+        return new String(TuyaFrameCodec.stripVersionHeader(payload), StandardCharsets.UTF_8);
+    }
+
+    private static byte[] deriveSession35(byte[] clientNonce, byte[] remoteNonce) throws Exception {
+        byte[] xor = new byte[16];
+        for (int i = 0; i < 16; i++) {
+            xor[i] = (byte) (clientNonce[i] ^ remoteNonce[i]);
+        }
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(LOCAL_KEY, "AES"),
+                new GCMParameterSpec(128, Arrays.copyOf(clientNonce, 12)));
+        return Arrays.copyOf(cipher.doFinal(xor), 16);
+    }
+}

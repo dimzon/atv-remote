@@ -65,7 +65,14 @@ public final class TuyaLive {
             });
             client.probe();
             System.out.println("[ok] probe");
-            if (has(args, "--ir")) {
+            if (has(args, "--learn")) {
+                long timeout = Long.parseLong(arg(args, "--learn-timeout", "20000"));
+                System.out.println("[learn] point your ORIGINAL remote at the hub and press a button...");
+                String b64 = client.learn(timeout, () ->
+                        System.out.println("[learn] armed, waiting for DP 202..."));
+                System.out.println("[ok] learned " + TuyaIrCodec.rawBase64ToPulses(b64).length
+                        + " durations, base64=" + b64);
+            } else if (has(args, "--ir")) {
                 String[] pulses = arg(args, "--ir", "").split(",");
                 int[] pattern = new int[pulses.length];
                 for (int i = 0; i < pulses.length; i++) {
