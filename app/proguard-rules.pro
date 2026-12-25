@@ -6,4 +6,6 @@
 -keep,allowobfuscation @interface androidx.annotation.Keep
 -keep @androidx.annotation.Keep class *
 -keepclassmembers class * { @androidx.annotation.Keep *; }
+# Gson @Since/@Until (versioned archive models) rely on runtime annotations.
+-keepattributes *Annotation*
 -dontwarn com.google.gson.**

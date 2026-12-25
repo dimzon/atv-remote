@@ -68,6 +68,27 @@
             android:exported="false" />
 
         <activity
+            android:name=".IrImportActivity"
+            android:screenOrientation="portrait"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.pstr" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/x-passatizhi-remote" />
+            </intent-filter>
+        </activity>
+
+        <activity
             android:name=".AddTvActivity"
             android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize"
@@ -93,6 +114,12 @@
             android:name=".AddIrEmitterActivity"
             android:screenOrientation="portrait"
             android:exported="false" />
+
+        <provider
+            android:name=".IrShareProvider"
+            android:authorities="${applicationId}.irshare"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <service
             android:name=".ConnectionService"

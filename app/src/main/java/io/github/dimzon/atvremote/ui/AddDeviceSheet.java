@@ -13,7 +13,8 @@ public final class AddDeviceSheet {
     private AddDeviceSheet() {
     }
 
-    public static void show(Activity activity, Runnable onScan, Runnable onIp, Runnable onIr) {
+    public static void show(Activity activity, Runnable onScan, Runnable onIp, Runnable onIr,
+                            Runnable onImport) {
         View view = activity.getLayoutInflater().inflate(R.layout.sheet_add_device, null);
         final Dialog[] holder = new Dialog[1];
         view.findViewById(R.id.sheet_scan).setOnClickListener(v -> {
@@ -38,6 +39,14 @@ public final class AddDeviceSheet {
             }
             if (onIr != null) {
                 onIr.run();
+            }
+        });
+        view.findViewById(R.id.sheet_import).setOnClickListener(v -> {
+            if (holder[0] != null) {
+                holder[0].dismiss();
+            }
+            if (onImport != null) {
+                onImport.run();
             }
         });
         holder[0] = BottomSheet.show(activity, view);

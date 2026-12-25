@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_remote">
+
+    <include layout="@layout/view_top_bar" />
+
+    <ScrollView android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1"
+        android:fillViewport="true">
+        <LinearLayout android:orientation="vertical"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="center_horizontal"
+            android:padding="@dimen/screen_padding">
+
+            <ProgressBar android:id="@+id/ir_import_progress"
+                style="?android:attr/progressBarStyleLarge"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="32dp" />
+
+            <TextView android:id="@+id/ir_import_status"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:gravity="center"
+                android:textSize="18sp" android:textStyle="bold"
+                android:textColor="@color/color_text_primary" />
+
+            <TextView android:id="@+id/ir_import_details"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:gravity="center" android:lineSpacingExtra="4dp"
+                android:textSize="14sp"
+                android:textColor="@color/color_text_secondary"
+                android:visibility="gone" />
+        </LinearLayout>
+    </ScrollView>
+
+    <LinearLayout android:orientation="horizontal"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:padding="@dimen/screen_padding">
+
+        <Button android:id="@+id/ir_import_secondary"
+            style="@style/Widget.Passatizhi.Button"
+            android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content"
+            android:text="@string/cancel" />
+
+        <Button android:id="@+id/ir_import_primary"
+            style="@style/Widget.Passatizhi.Button"
+            android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:text="@string/ir_import_import"
+            android:textColor="@color/color_success"
+            android:visibility="gone" />
+    </LinearLayout>
+</LinearLayout>

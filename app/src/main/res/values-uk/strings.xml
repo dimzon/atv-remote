@@ -318,4 +318,26 @@
     <string name="ir_emitter_credentials_required">Введіть Access ID та Access Secret</string>
     <string name="ir_emitter_no_local_key">У вибраного пристрою немає LocalKey у хмарі</string>
     <string name="ir_emitter_cloud_error">Помилка хмари: %1$s</string>
+    <string name="ir_share_remote">Поділитися пультом</string>
+    <string name="ir_share_via">Надіслати пульт через…</string>
+    <string name="ir_share_failed">Не вдалося підготувати архів пульта</string>
+    <string name="ir_import_title">Імпорт ІЧ-пульта</string>
+    <string name="ir_import_reading">Читаємо архів…</string>
+    <string name="ir_import_import">Імпортувати</string>
+    <string name="ir_import_choose_file">Вибрати файл</string>
+    <string name="ir_import_close">Закрити</string>
+    <string name="ir_import_from_file">Імпортувати пульт із файлу</string>
+    <string name="ir_import_from_file_hint">Архів .pstr з «Пасатижів»</string>
+    <string name="ir_import_buttons_count">Кнопок: %1$d</string>
+    <string name="ir_import_layout_custom">Розкладка: змінена</string>
+    <string name="ir_import_pool_count">Сигналів у пулі: %1$d</string>
+    <string name="ir_import_success">Пульт імпортовано</string>
+    <string name="ir_import_error_not_ours">Це не архів пульта «Пасатижі»</string>
+    <string name="ir_import_error_newer">Архів створено новішою версією застосунку</string>
+    <string name="ir_import_error_corrupt">Не вдалося прочитати архів: файл пошкоджено</string>
+    <string name="ir_import_error_too_big">Архів завеликий</string>
+    <string name="ir_import_error_limits">В архіві занадто багато кнопок або сигналів</string>
+    <string name="ir_import_error_empty">В архіві немає кнопок пульта</string>
+    <string name="ir_import_error_io">Не вдалося відкрити файл</string>
+    <string name="ir_import_error_save">Не вдалося зберегти пульт</string>
 </resources>

@@ -318,4 +318,26 @@
     <string name="ir_emitter_credentials_required">Enter Access ID and Access Secret</string>
     <string name="ir_emitter_no_local_key">Selected device has no LocalKey in the cloud</string>
     <string name="ir_emitter_cloud_error">Cloud error: %1$s</string>
+    <string name="ir_share_remote">Share remote</string>
+    <string name="ir_share_via">Send remote via…</string>
+    <string name="ir_share_failed">Could not prepare the remote archive</string>
+    <string name="ir_import_title">Import IR remote</string>
+    <string name="ir_import_reading">Reading archive…</string>
+    <string name="ir_import_import">Import</string>
+    <string name="ir_import_choose_file">Choose file</string>
+    <string name="ir_import_close">Close</string>
+    <string name="ir_import_from_file">Import remote from file</string>
+    <string name="ir_import_from_file_hint">.pstr archive from Passatizhi</string>
+    <string name="ir_import_buttons_count">Buttons: %1$d</string>
+    <string name="ir_import_layout_custom">Layout: customized</string>
+    <string name="ir_import_pool_count">Pool signals: %1$d</string>
+    <string name="ir_import_success">Remote imported</string>
+    <string name="ir_import_error_not_ours">This is not a Passatizhi remote archive</string>
+    <string name="ir_import_error_newer">The archive was created by a newer app version</string>
+    <string name="ir_import_error_corrupt">Could not read the archive: the file is corrupted</string>
+    <string name="ir_import_error_too_big">The archive is too large</string>
+    <string name="ir_import_error_limits">Too many buttons or signals in the archive</string>
+    <string name="ir_import_error_empty">The archive has no remote buttons</string>
+    <string name="ir_import_error_io">Could not open the file</string>
+    <string name="ir_import_error_save">Could not save the remote</string>
 </resources>

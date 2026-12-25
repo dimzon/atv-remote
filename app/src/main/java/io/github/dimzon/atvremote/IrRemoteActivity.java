@@ -65,6 +65,7 @@ public final class IrRemoteActivity extends Activity {
     private Button modeFull;
     private Button saveButton;
     private Button similarButton;
+    private ImageButton shareButton;
     private ImageButton editButton;
     private LinearLayout editPanel;
     private IrLayouts layouts;
@@ -149,12 +150,14 @@ public final class IrRemoteActivity extends Activity {
         modeFull = findViewById(R.id.ir_mode_full);
         saveButton = findViewById(R.id.ir_save);
         similarButton = findViewById(R.id.ir_similar);
+        shareButton = findViewById(R.id.ir_share);
         editButton = findViewById(R.id.ir_edit);
         editPanel = findViewById(R.id.ir_edit_panel);
         saveButton.setOnClickListener(v -> onSaveClicked());
         modeMini.setOnClickListener(v -> setShowFull(false));
         modeFull.setOnClickListener(v -> setShowFull(true));
         similarButton.setOnClickListener(v -> openSimilar());
+        shareButton.setOnClickListener(v -> shareCurrentRemote());
         editButton.setOnClickListener(v -> enterEditMode());
         if (candidateMode) {
             setupGallery();
@@ -324,6 +327,9 @@ public final class IrRemoteActivity extends Activity {
     }
 
     private void updateEditButton() {
+        if (shareButton != null) {
+            shareButton.setVisibility(remote != null && !editing ? View.VISIBLE : View.GONE);
+        }
         if (editButton == null) {
             return;
         }
@@ -334,6 +340,18 @@ public final class IrRemoteActivity extends Activity {
             boolean similarVisible = remote != null && !editing && !candidateMode && !preview;
             similarButton.setVisibility(similarVisible ? View.VISIBLE : View.GONE);
         }
+    }
+
+    private void shareCurrentRemote() {
+        if (remote == null) {
+            return;
+        }
+        IrLayout layout = store.loadLayout(remote.uid);
+        if (layout != null) {
+            layout.sanitize(remote.buttons.keySet());
+        }
+        List<IrPoolSignal> pool = store.loadPool(remote.uid);
+        IrRemoteShare.share(this, remote, layout, pool);
     }
 
     private void openSimilar() {
@@ -358,6 +376,7 @@ public final class IrRemoteActivity extends Activity {
         }
         editing = true;
         poolCount = store.countPool(remote.uid);
+        updateEditButton();
         editButton.setVisibility(View.GONE);
         modeGroup.setVisibility(View.GONE);
         saveButton.setVisibility(View.GONE);

@@ -53,4 +53,18 @@
             android:text="@string/add_device_ir_hint" android:textSize="12.5sp"
             android:textColor="@color/color_text_secondary" />
     </LinearLayout>
+
+    <LinearLayout android:id="@+id/sheet_import"
+        android:orientation="vertical" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:minHeight="64dp"
+        android:gravity="center_vertical" android:paddingTop="10dp" android:paddingBottom="10dp"
+        android:background="?android:attr/selectableItemBackground"
+        android:clickable="true" android:focusable="true">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="@string/ir_import_from_file" android:textSize="16sp"
+            android:textColor="@color/color_text_primary" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="@string/ir_import_from_file_hint" android:textSize="12.5sp"
+            android:textColor="@color/color_text_secondary" />
+    </LinearLayout>
 </LinearLayout>

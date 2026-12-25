@@ -209,7 +209,7 @@ public final class MainActivity extends ListActivity {
         emptyAddIp.setOnClickListener(v -> openAddTv());
         emptyAddIr.setOnClickListener(v -> openIrClick());
         addButton.setOnClickListener(v -> AddDeviceSheet.show(this,
-                this::toggleScan, this::openAddTv, this::openIrClick));
+                this::toggleScan, this::openAddTv, this::openIrClick, this::openIrImport));
 
         refresh();
 
@@ -424,15 +424,37 @@ public final class MainActivity extends ListActivity {
 
     private void showIrMenu(final IrRemoteStore.Summary summary) {
         ActionSheet.show(this, summary.name, new String[]{
+                getString(R.string.ir_share_remote),
                 getString(R.string.rename),
                 getString(R.string.delete)
         }, index -> {
             if (index == 0) {
+                shareIrRemote(summary);
+            } else if (index == 1) {
                 showRenameIrRemoteDialog(summary);
             } else {
                 confirmDeleteIrRemote(summary);
             }
         });
+    }
+
+    private void shareIrRemote(final IrRemoteStore.Summary summary) {
+        IrRemote remote = irStore.load(summary.uid);
+        if (remote == null) {
+            return;
+        }
+        IrLayout layout = irStore.loadLayout(summary.uid);
+        if (layout != null) {
+            layout.sanitize(remote.buttons.keySet());
+        }
+        List<IrPoolSignal> pool = irStore.loadPool(summary.uid);
+        IrRemoteShare.share(this, remote, layout, pool);
+    }
+
+    private void openIrImport() {
+        Intent intent = new Intent(this, IrImportActivity.class);
+        intent.putExtra(IrImportActivity.EXTRA_PICK, true);
+        startActivity(intent);
     }
 
     private void showRenameDeviceDialog(final Device device) {
