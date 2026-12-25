@@ -4,8 +4,9 @@
 package io.github.dimzon.atvremote;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -14,18 +15,25 @@ import android.text.TextWatcher;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** TV catalog search/selection; runs queries off the main thread. */
+/** TV IR catalog: inline unpack progress, search, recent chips, autopick card. */
 public final class IrCatalogActivity extends Activity {
+    private static final String PREFS = "atv-ui";
+    private static final String RECENT_KEY = "ir_recent_queries";
+    private static final int MAX_RECENT = 8;
+
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final List<IrCatalog.Item> items = new ArrayList<>();
@@ -34,6 +42,12 @@ public final class IrCatalogActivity extends Activity {
     private EditText search;
     private ListView list;
     private TextView empty;
+    private View loading;
+    private ProgressBar loadingBar;
+    private View errorBox;
+    private TextView errorText;
+    private View chipsScroll;
+    private LinearLayout chips;
     private ArrayAdapter<IrCatalog.Item> adapter;
     private int generation;
     private boolean destroyed;
@@ -47,15 +61,42 @@ public final class IrCatalogActivity extends Activity {
         setContentView(R.layout.activity_ir_catalog);
         Insets.apply(this);
         store = new IrRemoteStore(this);
+        ((TextView) findViewById(R.id.top_title)).setText(R.string.ir_catalog_title);
+        findViewById(R.id.top_back).setOnClickListener(v -> finish());
         search = findViewById(R.id.ir_search);
         list = findViewById(R.id.ir_list);
         empty = findViewById(R.id.ir_empty);
+        loading = findViewById(R.id.ir_loading);
+        loadingBar = findViewById(R.id.ir_loading_bar);
+        errorBox = findViewById(R.id.ir_error);
+        errorText = findViewById(R.id.ir_error_text);
+        chipsScroll = findViewById(R.id.ir_chips_scroll);
+        chips = findViewById(R.id.ir_chips);
+        findViewById(R.id.ir_retry).setOnClickListener(v -> loadCatalog());
+
         adapter = new ArrayAdapter<IrCatalog.Item>(this, R.layout.item_ir_remote, items) {
             @Override
+            public int getViewTypeCount() {
+                return 2;
+            }
+
+            @Override
+            public int getItemViewType(int position) {
+                return items.get(position).remoteId < 0 ? 0 : 1;
+            }
+
+            @Override
             public View getView(int position, View convertView, ViewGroup parent) {
+                IrCatalog.Item item = items.get(position);
+                if (item.remoteId < 0) {
+                    View view = convertView != null ? convertView
+                            : getLayoutInflater().inflate(R.layout.item_ir_autopick, parent, false);
+                    ((TextView) view.findViewById(R.id.ir_auto_title)).setText(item.brand);
+                    ((TextView) view.findViewById(R.id.ir_auto_subtitle)).setText(item.model);
+                    return view;
+                }
                 View view = convertView != null ? convertView
                         : getLayoutInflater().inflate(R.layout.item_ir_remote, parent, false);
-                IrCatalog.Item item = items.get(position);
                 ((TextView) view.findViewById(R.id.ir_brand)).setText(item.brand);
                 ((TextView) view.findViewById(R.id.ir_model)).setText(item.model);
                 TextView idView = view.findViewById(R.id.ir_id);
@@ -72,6 +113,7 @@ public final class IrCatalogActivity extends Activity {
         list.setOnItemClickListener((parent, view, position, id) -> {
             IrCatalog.Item item = items.get(position);
             if (item.remoteId < 0) {
+                addRecent(search.getText().toString());
                 Intent intent = new Intent(this, IrAutoPickActivity.class);
                 intent.putExtra("query", search.getText().toString());
                 startActivity(intent);
@@ -94,9 +136,27 @@ public final class IrCatalogActivity extends Activity {
                 ui.postDelayed(doSearch, 250);
             }
         });
+        renderChips();
+        loadCatalog();
+    }
+
+    private void loadCatalog() {
+        if (destroyed) {
+            return;
+        }
+        errorBox.setVisibility(View.GONE);
+        empty.setVisibility(View.GONE);
+        list.setVisibility(View.GONE);
+        loading.setVisibility(View.VISIBLE);
+        loadingBar.setProgress(0);
         io.execute(() -> {
             try {
-                File file = IrCatalogUnpacker.ensureCatalog(this);
+                File file = IrCatalogUnpacker.ensureCatalog(this, (written, total) ->
+                        ui.post(() -> {
+                            if (!destroyed && total > 0) {
+                                loadingBar.setProgress((int) (written * 1000 / total));
+                            }
+                        }));
                 final IrCatalog opened = new IrCatalog(file);
                 ui.post(() -> {
                     if (destroyed) {
@@ -104,6 +164,8 @@ public final class IrCatalogActivity extends Activity {
                         return;
                     }
                     catalog = opened;
+                    loading.setVisibility(View.GONE);
+                    list.setVisibility(View.VISIBLE);
                     runSearch();
                 });
             } catch (Exception e) {
@@ -114,6 +176,15 @@ public final class IrCatalogActivity extends Activity {
                 });
             }
         });
+    }
+
+    private void showError(Exception e) {
+        loading.setVisibility(View.GONE);
+        list.setVisibility(View.GONE);
+        empty.setVisibility(View.GONE);
+        errorBox.setVisibility(View.VISIBLE);
+        errorText.setText(getString(R.string.ir_catalog_load_failed,
+                String.valueOf(e.getMessage())));
     }
 
     private void runSearch() {
@@ -156,6 +227,74 @@ public final class IrCatalogActivity extends Activity {
         });
     }
 
+    private void renderChips() {
+        chips.removeAllViews();
+        List<String> recent = recentQueries();
+        chipsScroll.setVisibility(recent.isEmpty() ? View.GONE : View.VISIBLE);
+        for (String query : recent) {
+            TextView chip = new TextView(this);
+            chip.setText(query);
+            chip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            chip.setTextColor(getColor(R.color.color_text_primary));
+            chip.setPadding(dp(10), dp(6), dp(10), dp(6));
+            chip.setBackgroundResource(R.drawable.glass_outline_chip);
+            chip.setClickable(true);
+            chip.setFocusable(true);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.setMarginEnd(dp(6));
+            chip.setOnClickListener(v -> search.setText(query));
+            chips.addView(chip, lp);
+        }
+    }
+
+    private List<String> recentQueries() {
+        String raw = getApplicationContext().getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString(RECENT_KEY, "");
+        List<String> out = new ArrayList<>();
+        if (!raw.isEmpty()) {
+            for (String part : raw.split("\n")) {
+                if (!part.trim().isEmpty()) {
+                    out.add(part.trim());
+                }
+            }
+        }
+        return out;
+    }
+
+    private void addRecent(String query) {
+        String q = query == null ? "" : query.trim();
+        if (q.isEmpty()) {
+            return;
+        }
+        List<String> recent = recentQueries();
+        recent.remove(q);
+        recent.add(0, q);
+        while (recent.size() > MAX_RECENT) {
+            recent.remove(recent.size() - 1);
+        }
+        SharedPreferences prefs =
+                getApplicationContext().getSharedPreferences(PREFS, MODE_PRIVATE);
+        prefs.edit().putString(RECENT_KEY, joinLines(recent)).apply();
+        renderChips();
+    }
+
+    private static String joinLines(List<String> values) {
+        StringBuilder sb = new StringBuilder();
+        for (String value : values) {
+            if (sb.length() > 0) {
+                sb.append('\n');
+            }
+            sb.append(value);
+        }
+        return sb.toString();
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
     private void select(int position) {
         if (selecting || catalog == null || position < 0 || position >= items.size()) {
             return;
@@ -191,13 +330,13 @@ public final class IrCatalogActivity extends Activity {
                     if (destroyed) {
                         return;
                     }
+                    addRecent(query);
                     Intent intent = new Intent(this, IrRemoteActivity.class);
                     intent.putExtra("uid", remote.uid);
                     intent.putExtra(IrRemoteActivity.EXTRA_CANDIDATE_IDS, candidateIds);
                     intent.putExtra(IrRemoteActivity.EXTRA_CANDIDATE_QUERY, query);
                     intent.putExtra(IrRemoteActivity.EXTRA_CANDIDATE_INDEX, index);
                     startActivity(intent);
-                    // Stay here so Back from the remote returns to the search results.
                 });
             } catch (RuntimeException e) {
                 ui.post(() -> {
@@ -205,26 +344,18 @@ public final class IrCatalogActivity extends Activity {
                         return;
                     }
                     selecting = false;
-                    Toast.makeText(this,
-                            getString(R.string.ir_catalog_load_failed, String.valueOf(e.getMessage())),
-                            Toast.LENGTH_LONG).show();
+                    list.setVisibility(View.GONE);
+                    showError(e);
                 });
             }
         });
-    }
-
-    private void showError(Exception e) {
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.ir_catalog_title)
-                .setMessage(getString(R.string.ir_catalog_load_failed, String.valueOf(e.getMessage())))
-                .setPositiveButton(android.R.string.ok, (d, w) -> finish())
-                .show();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         selecting = false;
+        renderChips();
     }
 
     @Override
@@ -234,7 +365,9 @@ public final class IrCatalogActivity extends Activity {
         if (catalog != null) {
             io.execute(catalog::close);
         }
-        io.shutdown();
+        if (io != null) {
+            io.shutdown();
+        }
         if (store != null) {
             store.close();
         }

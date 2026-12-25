@@ -516,47 +516,7 @@ public final class MainActivity extends ListActivity {
     }
 
     private void openIrCatalog() {
-        if (IrCatalogUnpacker.isCached(this)) {
-            startActivity(new Intent(this, IrCatalogActivity.class));
-            return;
-        }
-        final ProgressDialog dialog = new ProgressDialog(this);
-        dialog.setMessage(getString(R.string.ir_catalog_preparing));
-        dialog.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
-        dialog.setIndeterminate(false);
-        dialog.setMax(1000);
-        dialog.setCancelable(false);
-        dialog.show();
-        new Thread(() -> {
-            try {
-                IrCatalogUnpacker.ensureCatalog(this, (written, total) ->
-                        runOnUiThread(() -> {
-                            if (!isFinishing() && !isDestroyed() && total > 0) {
-                                dialog.setProgress((int) (written * 1000 / total));
-                            }
-                        }));
-                runOnUiThread(() -> {
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
-                    dialog.dismiss();
-                    startActivity(new Intent(this, IrCatalogActivity.class));
-                });
-            } catch (IOException e) {
-                runOnUiThread(() -> {
-                    if (isFinishing() || isDestroyed()) {
-                        return;
-                    }
-                    dialog.dismiss();
-                    new AlertDialog.Builder(this)
-                            .setTitle(R.string.ir_catalog_title)
-                            .setMessage(getString(R.string.ir_catalog_load_failed,
-                                    String.valueOf(e.getMessage())))
-                            .setPositiveButton(android.R.string.ok, null)
-                            .show();
-                });
-            }
-        }, "ir-unpack").start();
+        startActivity(new Intent(this, IrCatalogActivity.class));
     }
 
     private void open(Device device) {
