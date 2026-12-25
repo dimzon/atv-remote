@@ -217,6 +217,42 @@ public final class IrRemoteStore {
         db.delete("ir_layouts", "uid=?", new String[]{uid});
     }
 
+    /** Удаляет одну кнопку из пульта (остальные кнопки не трогает). */
+    public boolean removeButton(String uid, String key) {
+        if (uid == null || key == null) {
+            return false;
+        }
+        SQLiteDatabase db = helper.getWritableDatabase();
+        return db.delete("ir_buttons", "uid=? AND button_key=?",
+                new String[]{uid, key}) > 0;
+    }
+
+    /** Полностью заменяет набор кнопок пульта (для Undo/Redo в редакторе). */
+    public void replaceButtons(String uid, Map<String, IrSignal> buttons) {
+        if (uid == null || buttons == null) {
+            return;
+        }
+        SQLiteDatabase db = helper.getWritableDatabase();
+        db.beginTransaction();
+        try {
+            db.delete("ir_buttons", "uid=?", new String[]{uid});
+            for (Map.Entry<String, IrSignal> e : buttons.entrySet()) {
+                IrSignal s = e.getValue();
+                ContentValues bv = new ContentValues();
+                bv.put("uid", uid);
+                bv.put("button_key", e.getKey());
+                bv.put("freq", s.freq);
+                bv.put("wide", s.wide);
+                bv.put("pattern", s.rawPattern());
+                db.insertWithOnConflict("ir_buttons", null, bv,
+                        SQLiteDatabase.CONFLICT_REPLACE);
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
     public List<IrPoolSignal> loadPool(String uid) {
         List<IrPoolSignal> out = new ArrayList<>();
         SQLiteDatabase db = helper.getReadableDatabase();

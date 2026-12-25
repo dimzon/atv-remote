@@ -263,4 +263,8 @@
     <string name="proto_info_mouse">Mouse / cursor</string>
     <string name="proto_info_trackpad">Trackpad</string>
     <string name="ir_key_search_hint">Search button</string>
+    <string name="ir_editor_undo">Undo</string>
+    <string name="ir_editor_redo">Redo</string>
+    <string name="ir_editor_remove">Remove from remote</string>
+    <string name="ir_editor_title">Editing</string>
 </resources>

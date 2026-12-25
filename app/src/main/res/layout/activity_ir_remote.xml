@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:orientation="vertical" android:layout_width="match_parent"
-    android:layout_height="match_parent" android:padding="16dp"
+    android:layout_height="match_parent" android:padding="@dimen/screen_padding"
     android:background="@drawable/bg_remote">
 
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -14,10 +14,11 @@
             android:contentDescription="@string/back" />
         <TextView android:id="@+id/ir_title"
             android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="wrap_content"
+            android:layout_height="wrap_content" android:minHeight="48dp"
+            android:gravity="center_vertical"
             android:background="?android:attr/selectableItemBackground"
             android:padding="4dp"
-            android:textSize="22sp" android:textStyle="bold" android:textColor="#FFE8EAF2" />
+            android:textSize="22sp" android:textStyle="bold" android:textColor="@color/color_text_primary" />
         <ImageButton android:id="@+id/ir_edit"
             android:layout_width="44dp" android:layout_height="44dp"
             android:layout_marginStart="4dp" android:padding="10dp"
@@ -29,7 +30,7 @@
 
     <TextView android:id="@+id/ir_subtitle"
         android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:textSize="12sp" android:textColor="#FFB0BEC5"
+        android:textSize="12sp" android:textColor="@color/color_text_secondary"
         android:paddingBottom="8dp" />
 
     <FrameLayout android:id="@+id/ir_content_host"
@@ -41,25 +42,30 @@
         android:orientation="vertical" android:visibility="gone" />
 
     <Button android:id="@+id/ir_save"
+        style="@style/Widget.Passatizhi.Button"
         android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_marginTop="6dp" android:text="@string/ir_save_remote"
-        android:textColor="#FF9CFFB0" android:visibility="gone"
-        android:background="@drawable/glass_outline_chip" />
+        android:textColor="@color/color_success" android:visibility="gone" />
 
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
         android:orientation="horizontal" android:layout_marginTop="6dp">
-        <Button android:id="@+id/ir_mode_toggle"
+        <LinearLayout android:id="@+id/ir_mode_group"
             android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="wrap_content"
-            android:background="@drawable/glass_outline_chip"
-            android:textColor="#FFE8EAF2" />
+            android:layout_height="wrap_content" android:orientation="horizontal">
+            <Button android:id="@+id/ir_mode_mini"
+                style="@style/Widget.Passatizhi.Tab"
+                android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="48dp" android:text="@string/ir_mini_remote" />
+            <Button android:id="@+id/ir_mode_full"
+                style="@style/Widget.Passatizhi.Tab"
+                android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="48dp" android:layout_marginStart="4dp"
+                android:text="@string/ir_full_remote" />
+        </LinearLayout>
         <Button android:id="@+id/ir_similar"
-            android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:background="@drawable/glass_outline_chip"
-            android:text="@string/ir_similar_button"
-            android:textColor="#FFE8EAF2"
+            style="@style/Widget.Passatizhi.Button"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginStart="6dp" android:text="@string/ir_similar_button"
             android:visibility="gone" />
     </LinearLayout>
 </LinearLayout>

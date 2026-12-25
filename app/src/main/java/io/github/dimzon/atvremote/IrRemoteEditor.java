@@ -19,8 +19,11 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * WYSIWYG editor for a saved remote's full layout: long-press drag buttons
@@ -31,7 +34,23 @@ final class IrRemoteEditor {
     interface Listener {
         void onLayoutChanged(IrLayout layout);
         void onSelectionChanged();
+        void onButtonRemoved(String key);
+        void onButtonsRestored(Map<String, IrSignal> buttons);
     }
+
+    private static final class Snapshot {
+        final IrLayout layout;
+        final LinkedHashMap<String, IrSignal> buttons;
+
+        Snapshot(IrLayout layout, Map<String, IrSignal> buttons) {
+            this.layout = layout;
+            this.buttons = new LinkedHashMap<>(buttons);
+        }
+    }
+
+    private static final int HISTORY_LIMIT = 30;
+    private final ArrayDeque<Snapshot> undoStack = new ArrayDeque<>();
+    private final ArrayDeque<Snapshot> redoStack = new ArrayDeque<>();
 
     private static final long LONG_PRESS_MS = 320;
     private static final int TARGET_NONE = 0;
@@ -132,12 +151,65 @@ final class IrRemoteEditor {
         return layout;
     }
 
-    void resetLayout(IrLayout baseline) {
+    private Snapshot capture() {
+        return new Snapshot(layout.copy(), remote.buttons);
+    }
+
+    private void pushUndo(Snapshot snapshot) {
+        undoStack.push(snapshot);
+        while (undoStack.size() > HISTORY_LIMIT) {
+            undoStack.removeLast();
+        }
+        redoStack.clear();
+    }
+
+    boolean canUndo() {
+        return !undoStack.isEmpty();
+    }
+
+    boolean canRedo() {
+        return !redoStack.isEmpty();
+    }
+
+    void undo() {
+        if (undoStack.isEmpty()) {
+            return;
+        }
+        redoStack.push(capture());
+        restore(undoStack.pop());
+    }
+
+    void redo() {
+        if (redoStack.isEmpty()) {
+            return;
+        }
+        undoStack.push(capture());
+        restore(redoStack.pop());
+    }
+
+    private void restore(Snapshot snapshot) {
         cleanupDrag();
+        layout = snapshot.layout.copy();
+        remote.buttons.clear();
+        remote.buttons.putAll(snapshot.buttons);
+        selectedRow = -1;
+        selectedCell = -1;
+        placingKey = null;
+        listener.onLayoutChanged(layout);
+        listener.onButtonsRestored(remote.buttons);
+        render();
+        listener.onSelectionChanged();
+    }
+
+    void resetLayout(IrLayout baseline) {
+        Snapshot before = capture();
+        cleanupDrag();
+        pushUndo(before);
         layout = baseline.copy();
         selectedRow = -1;
         selectedCell = -1;
         placingKey = null;
+        listener.onLayoutChanged(layout);
         render();
         listener.onSelectionChanged();
     }
@@ -176,7 +248,9 @@ final class IrRemoteEditor {
         if (placingKey == null || row < 0 || cell < 0) {
             return;
         }
+        Snapshot before = capture();
         if (layout.placeExtra(placingKey, row, cell)) {
+            pushUndo(before);
             placingKey = null;
             selectedRow = row;
             selectedCell = cell;
@@ -528,7 +602,9 @@ final class IrRemoteEditor {
         if (!hasCellSelection()) {
             return;
         }
+        Snapshot before = capture();
         if (layout.resizeCell(selectedRow, selectedCell, delta)) {
+            pushUndo(before);
             persistAndRender();
         }
     }
@@ -537,13 +613,37 @@ final class IrRemoteEditor {
         if (!hasCellSelection()) {
             return;
         }
+        Snapshot before = capture();
         if (layout.removeButton(selectedRow, selectedCell)) {
+            pushUndo(before);
             selectedCell = -1;
             persistAndRender();
         }
     }
 
+    /** Удаляет выбранную кнопку из пульта целиком (кнопка и сигнал). */
+    void removeSelectedButton() {
+        if (!hasCellSelection()) {
+            return;
+        }
+        IrLayout.Row row = layout.rows().get(selectedRow);
+        String key = row.cells.get(selectedCell).key;
+        if (key == null || !remote.buttons.containsKey(key)) {
+            return;
+        }
+        Snapshot before = capture();
+        remote.buttons.remove(key);
+        layout.sanitize(remote.buttons.keySet());
+        selectedCell = -1;
+        pushUndo(before);
+        listener.onButtonRemoved(key);
+        listener.onLayoutChanged(layout);
+        render();
+        listener.onSelectionChanged();
+    }
+
     void insertRowAfterSelected() {
+        Snapshot before = capture();
         if (hasRowSelection()) {
             layout.insertEmptyRowAt(selectedRow + 1);
             selectedRow = selectedRow + 1;
@@ -553,6 +653,7 @@ final class IrRemoteEditor {
             selectedRow = layout.rows().size() - 1;
             selectedCell = -1;
         }
+        pushUndo(before);
         persistAndRender();
     }
 
@@ -561,7 +662,9 @@ final class IrRemoteEditor {
             return;
         }
         int from = selectedRow;
+        Snapshot before = capture();
         if (layout.moveRowBy(from, delta)) {
+            pushUndo(before);
             selectedRow = from + delta;
             selectedCell = -1;
             persistAndRender();
@@ -572,7 +675,9 @@ final class IrRemoteEditor {
         if (!hasRowSelection()) {
             return;
         }
+        Snapshot before = capture();
         if (layout.removeEmptyRow(selectedRow)) {
+            pushUndo(before);
             selectedRow = -1;
             selectedCell = -1;
             persistAndRender();
@@ -755,7 +860,7 @@ final class IrRemoteEditor {
     private final class WidthTouch implements View.OnTouchListener {
         private final int row;
         private final int cell;
-        private IrLayout snapshot;
+        private Snapshot snapshot;
         private float downX;
         private float colWidth;
         private int lastDelta;
@@ -769,7 +874,7 @@ final class IrRemoteEditor {
         public boolean onTouch(View v, MotionEvent ev) {
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    snapshot = layout.copy();
+                    snapshot = capture();
                     downX = ev.getRawX();
                     lastDelta = 0;
                     int width = row < rowInners.size() ? rowInners.get(row).getWidth() : 0;
@@ -782,7 +887,7 @@ final class IrRemoteEditor {
                     int delta = Math.round((ev.getRawX() - downX) / colWidth);
                     if (delta != lastDelta && snapshot != null) {
                         lastDelta = delta;
-                        IrLayout trial = snapshot.copy();
+                        IrLayout trial = snapshot.layout.copy();
                         trial.resizeCell(row, cell, delta);
                         layout = trial;
                         applyRowWeights(row, trial);
@@ -790,9 +895,11 @@ final class IrRemoteEditor {
                     return true;
                 case MotionEvent.ACTION_UP:
                     boolean changed = snapshot != null
-                            && !layout.toJson().equals(snapshot.toJson());
+                            && !layout.toJson().equals(snapshot.layout.toJson());
+                    Snapshot done = snapshot;
                     snapshot = null;
                     if (changed) {
+                        pushUndo(done);
                         listener.onLayoutChanged(layout);
                     }
                     container.post(() -> {
@@ -802,7 +909,7 @@ final class IrRemoteEditor {
                     return true;
                 case MotionEvent.ACTION_CANCEL:
                     if (snapshot != null) {
-                        layout = snapshot;
+                        layout = snapshot.layout.copy();
                         snapshot = null;
                     }
                     container.post(() -> {
@@ -905,6 +1012,7 @@ final class IrRemoteEditor {
             return;
         }
         updateButtonDragTarget(rawX, rawY);
+        Snapshot before = capture();
         boolean changed = false;
         int newSelRow = selectedRow;
         int newSelCell = selectedCell;
@@ -938,6 +1046,7 @@ final class IrRemoteEditor {
         }
         cleanupDrag();
         if (changed) {
+            pushUndo(before);
             selectedRow = newSelRow;
             selectedCell = newSelCell;
             listener.onLayoutChanged(layout);
@@ -1054,7 +1163,9 @@ final class IrRemoteEditor {
             to--;
         }
         to = Math.max(0, Math.min(to, layout.rows().size() - 1));
+        Snapshot before = capture();
         if (layout.moveRow(from, to)) {
+            pushUndo(before);
             selectedRow = to;
             selectedCell = -1;
             listener.onLayoutChanged(layout);

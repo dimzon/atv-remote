@@ -28,6 +28,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
@@ -57,7 +58,9 @@ public final class IrRemoteActivity extends Activity {
     private TextView titleView;
     private TextView subtitleView;
     private int poolCount;
-    private Button modeToggle;
+    private LinearLayout modeGroup;
+    private Button modeMini;
+    private Button modeFull;
     private Button saveButton;
     private Button similarButton;
     private ImageButton editButton;
@@ -138,13 +141,16 @@ public final class IrRemoteActivity extends Activity {
         titleView.setOnClickListener(v -> promptRename());
         contentHost = findViewById(R.id.ir_content_host);
         layouts = IrLayouts.get(this);
-        modeToggle = findViewById(R.id.ir_mode_toggle);
+        modeGroup = findViewById(R.id.ir_mode_group);
+        modeMini = findViewById(R.id.ir_mode_mini);
+        modeFull = findViewById(R.id.ir_mode_full);
         saveButton = findViewById(R.id.ir_save);
         similarButton = findViewById(R.id.ir_similar);
         editButton = findViewById(R.id.ir_edit);
         editPanel = findViewById(R.id.ir_edit_panel);
         saveButton.setOnClickListener(v -> onSaveClicked());
-        modeToggle.setOnClickListener(v -> onModeToggle());
+        modeMini.setOnClickListener(v -> setShowFull(false));
+        modeFull.setOnClickListener(v -> setShowFull(true));
         similarButton.setOnClickListener(v -> openSimilar());
         editButton.setOnClickListener(v -> enterEditMode());
         if (candidateMode) {
@@ -174,14 +180,29 @@ public final class IrRemoteActivity extends Activity {
         }
     }
 
-    private void onModeToggle() {
-        showFull = !showFull;
+    private void setShowFull(boolean full) {
+        if (showFull == full) {
+            return;
+        }
+        showFull = full;
         if (candidateMode) {
             updateControls();
             refreshGalleryPages();
         } else {
             renderSingle();
         }
+    }
+
+    private void updateModeButtons() {
+        if (modeMini == null || modeFull == null) {
+            return;
+        }
+        modeMini.setSelected(!showFull);
+        modeFull.setSelected(showFull);
+        int accent = getColor(R.color.color_accent);
+        int primary = getColor(R.color.color_text_primary);
+        modeMini.setTextColor(showFull ? primary : accent);
+        modeFull.setTextColor(showFull ? accent : primary);
     }
 
     private void setupSingle() {
@@ -203,11 +224,11 @@ public final class IrRemoteActivity extends Activity {
     private void renderSingle() {
         container.removeAllViews();
         if (preview || !remote.canShowMini()) {
-            modeToggle.setVisibility(View.GONE);
+            modeGroup.setVisibility(View.GONE);
             showFull = true;
         } else {
-            modeToggle.setVisibility(View.VISIBLE);
-            modeToggle.setText(showFull ? R.string.ir_mini_remote : R.string.ir_full_remote);
+            modeGroup.setVisibility(View.VISIBLE);
+            updateModeButtons();
         }
         if (showFull) {
             buildFull(container, remote);
@@ -247,11 +268,11 @@ public final class IrRemoteActivity extends Activity {
             return;
         }
         if (preview || !remote.canShowMini()) {
-            modeToggle.setVisibility(View.GONE);
+            modeGroup.setVisibility(View.GONE);
             showFull = true;
         } else {
-            modeToggle.setVisibility(View.VISIBLE);
-            modeToggle.setText(showFull ? R.string.ir_mini_remote : R.string.ir_full_remote);
+            modeGroup.setVisibility(View.VISIBLE);
+            updateModeButtons();
         }
         saveButton.setVisibility(preview ? View.VISIBLE : View.GONE);
         updateEditButton();
@@ -293,9 +314,10 @@ public final class IrRemoteActivity extends Activity {
         editing = true;
         poolCount = store.countPool(remote.uid);
         editButton.setVisibility(View.GONE);
-        modeToggle.setVisibility(View.GONE);
+        modeGroup.setVisibility(View.GONE);
         saveButton.setVisibility(View.GONE);
         similarButton.setVisibility(View.GONE);
+        titleView.setText(R.string.ir_editor_title);
         editPanel.setVisibility(View.VISIBLE);
         editor = new IrRemoteEditor(this, scrollView, container, contentHost, remote, layout,
                 new IrRemoteEditor.Listener() {
@@ -309,6 +331,20 @@ public final class IrRemoteActivity extends Activity {
                     @Override
                     public void onSelectionChanged() {
                         updateEditPanel();
+                    }
+
+                    @Override
+                    public void onButtonRemoved(String key) {
+                        if (remote != null) {
+                            store.removeButton(remote.uid, key);
+                        }
+                    }
+
+                    @Override
+                    public void onButtonsRestored(Map<String, IrSignal> buttons) {
+                        if (remote != null) {
+                            store.replaceButtons(remote.uid, buttons);
+                        }
                     }
                 });
         editor.render();
@@ -352,6 +388,15 @@ public final class IrRemoteActivity extends Activity {
             return;
         }
         editPanel.removeAllViews();
+
+        LinearLayout history = new LinearLayout(this);
+        history.setOrientation(LinearLayout.HORIZONTAL);
+        history.addView(editPanelButton(R.string.ir_editor_undo, editor.canUndo(),
+                () -> editor.undo()), weighted(1, 0));
+        history.addView(editPanelButton(R.string.ir_editor_redo, editor.canRedo(),
+                () -> editor.redo()), weighted(1, dp(4)));
+        editPanel.addView(history, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         if (editor.isPlacing()) {
             LinearLayout placeRow = new LinearLayout(this);
@@ -411,6 +456,8 @@ public final class IrRemoteActivity extends Activity {
                     this::openPool), weighted(1, 0));
             tools.addView(editPanelButton(R.string.ir_editor_template, true,
                     this::onRepickTemplate), weighted(1.3f, dp(4)));
+            tools.addView(editPanelButton(R.string.ir_editor_remove, editor.hasCellSelection(),
+                    () -> editor.removeSelectedButton()), weighted(1.5f, dp(4)));
             editPanel.addView(tools, tlp);
         }
 
