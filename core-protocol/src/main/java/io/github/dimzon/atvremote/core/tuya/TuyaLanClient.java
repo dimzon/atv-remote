@@ -288,6 +288,11 @@ public final class TuyaLanClient implements AutoCloseable {
     public String learn(long timeoutMs, LearnerListener learnerListener) throws IOException {
         learnedCodes.clear();
         studyStart();
+        // Окно обучения может быть 20–45 с: не даём reader-потоку оборваться
+        // на коротком socketTimeoutMs, иначе хаб отключается до нажатия кнопки.
+        if (socket != null) {
+            socket.setSoTimeout((int) Math.max(1000, timeoutMs + 3000));
+        }
         if (learnerListener != null) {
             learnerListener.onStarted();
         }
