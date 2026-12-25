@@ -23,6 +23,7 @@ import java.util.concurrent.Executors;
 import io.github.dimzon.atvremote.core.IdentityStore;
 import io.github.dimzon.atvremote.core.ProtocolLog;
 import io.github.dimzon.atvremote.core.RemoteTV;
+import io.github.dimzon.atvremote.core.TvqaClient;
 
 /**
  * Диалог «Добавить ТВ» — весь флоу в одном окне: адрес → проверка → сопряжение.
@@ -218,6 +219,22 @@ final class AddDeviceFlow {
         worker.execute(() -> {
             List<TvProber.Result> results = TvProber.probeAll(h, p == 0 ? 6466 : p,
                     host.identity(), name, host.log());
+            if (p == 0) {
+                boolean hasTvqa = false;
+                for (TvProber.Result r : results) {
+                    if (RemoteTV.TVQA.equals(r.protocol)) {
+                        hasTvqa = true;
+                        break;
+                    }
+                }
+                if (!hasTvqa) {
+                    TvProber.Result tvqa = TvProber.probeTvqa(h, TvqaClient.DEFAULT_PORT,
+                            name, host.log());
+                    if (tvqa != null) {
+                        results.add(tvqa);
+                    }
+                }
+            }
             ui.post(() -> onProbed(h, p, name, results));
         });
     }

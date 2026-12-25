@@ -136,8 +136,21 @@ public final class TvProber {
         return all.isEmpty() ? new Result() : all.get(0);
     }
 
-    /** Zank Remote: UDP 1028; `getName` возвращает `Brand Model`, сопряжения нет. */
-    /** tvQA: HTTP-демон на 15000 — живой ответ на /adb?cmd= (даже ошибка 4xx/5xx). */
+    /** Отдельная проба tvQA (для ручного ввода IP без порта). */
+    public static Result probeTvqa(String host, int port, String fallbackName, ProtocolLog log) {
+        if (host == null) {
+            return null;
+        }
+        int p = port <= 0 ? TvqaClient.DEFAULT_PORT : port;
+        Result result = new Result();
+        if (!tryTvqa(host, p, fallbackName, log, result)) {
+            return null;
+        }
+        result.port = p;
+        return result;
+    }
+
+    /** tvQA: HTTP-демон 3.7 на 15000 — живой ответ на /adb?cmd= (Missing or invalid command). */
     private static boolean tryTvqa(String host, int port, String name, ProtocolLog log,
                                    Result result) {
         TvqaClient client = new TvqaClient(host, port, 900);
@@ -202,6 +215,7 @@ public final class TvProber {
         return true;
     }
 
+    /** Zank Remote: UDP 1028; `getName` возвращает `Brand Model`, сопряжения нет. */
     private static boolean tryZank(String host, String name, ProtocolLog log, Result result) {
         ZankClient client = null;
         try {

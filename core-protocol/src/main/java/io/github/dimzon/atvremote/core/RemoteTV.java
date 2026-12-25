@@ -145,6 +145,11 @@ public abstract class RemoteTV implements AutoCloseable {
     /** Удерживаемая клавиша и её запланированный повтор (только на потоке executor). */
     private int heldKeyCode = -1;
     private ScheduledFuture<?> repeatTimer;
+    /** Накопитель движений мыши: промежуточные вызовы схлопываются в один. */
+    private final Object mouseMoveLock = new Object();
+    private float pendingMouseDx;
+    private float pendingMouseDy;
+    private boolean mouseMovePending;
 
     protected RemoteTV(ProtocolLog log, Listener listener) {
         this(log, listener, VOICE_OPEN_TIMEOUT_MS);
@@ -400,9 +405,26 @@ public abstract class RemoteTV implements AutoCloseable {
 
     /** Сдвинуть курсор. dx/dy — доля экрана ТВ (0.1 = 10%), чтобы протоколы сами масштабировали. */
     public final void mouseMove(float dx, float dy) {
+        synchronized (mouseMoveLock) {
+            pendingMouseDx += dx;
+            pendingMouseDy += dy;
+            if (mouseMovePending) {
+                return;
+            }
+            mouseMovePending = true;
+        }
         onThread(() -> {
+            final float moveDx;
+            final float moveDy;
+            synchronized (mouseMoveLock) {
+                moveDx = pendingMouseDx;
+                moveDy = pendingMouseDy;
+                pendingMouseDx = 0f;
+                pendingMouseDy = 0f;
+                mouseMovePending = false;
+            }
             if (state == State.CONNECTED) {
-                sendMouseMove(dx, dy);
+                sendMouseMove(moveDx, moveDy);
             }
         });
     }

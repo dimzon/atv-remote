@@ -162,6 +162,114 @@ public class RemoteTvTvqaLoopbackTest {
     }
 
     @Test
+    public void aliveRejectsAlienHttpServer() throws Exception {
+        HttpServer server = HttpServer.create(
+                new java.net.InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", (HttpExchange ex) -> {
+            byte[] body = "Invalid endpoint".getBytes();
+            ex.sendResponseHeaders(404, body.length);
+            try (OutputStream out = ex.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        server.start();
+        try {
+            TvqaClient client = new TvqaClient(
+                    InetAddress.getLoopbackAddress().getHostAddress(),
+                    server.getAddress().getPort(), 500);
+            assertFalse("404 от чужого HTTP-сервера не tvQA", client.alive());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    public void calibratesMouseCoordinatesFromScreenshotPng() throws Exception {
+        final List<String> requests = Collections.synchronizedList(new ArrayList<>());
+        final byte[] png = pngHeader(1280, 720);
+        HttpServer server = HttpServer.create(
+                new java.net.InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", (HttpExchange ex) -> {
+            String path = ex.getRequestURI().getRawPath();
+            String target = path + (ex.getRequestURI().getRawQuery() == null
+                    ? "" : "?" + ex.getRequestURI().getRawQuery());
+            requests.add(target);
+            byte[] body;
+            int code;
+            if ("/adb".equals(path)) {
+                code = 400;
+                body = "Missing or invalid command".getBytes();
+            } else if ("/screenshot".equals(path)) {
+                code = 200;
+                body = png;
+            } else if ("/swipe".equals(path)) {
+                code = 200;
+                body = "ok".getBytes();
+            } else {
+                code = 404;
+                body = "Invalid endpoint".getBytes();
+            }
+            ex.sendResponseHeaders(code, body.length);
+            try (OutputStream out = ex.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        server.start();
+        final CountDownLatch connected = new CountDownLatch(1);
+        ProtocolLog log = message -> System.out.println("[test] " + message);
+        RemoteTV tv = RemoteTV.create(RemoteTV.TVQA,
+                InetAddress.getLoopbackAddress().getHostAddress(), server.getAddress().getPort(),
+                "Test phone", IdentityStore.generate("Phone"), log, new RemoteTV.Listener() {
+                    @Override public void onState(RemoteTV.State state, String detail) {
+                        if (state == RemoteTV.State.CONNECTED) {
+                            connected.countDown();
+                        }
+                    }
+                    @Override public void onIdentityChanged() { }
+                    @Override public void onVoiceStarted() { }
+                    @Override public void onVoiceStopped() { }
+                    @Override public void onVoiceFailed(String reason) { }
+                });
+        try {
+            tv.connect();
+            assertTrue(connected.await(10, TimeUnit.SECONDS));
+            tv.mouseMove(0.1f, -0.05f);
+            long deadline = System.currentTimeMillis() + 5000;
+            while (!requests.contains("/swipe?action=7&x=768&y=324&source=8194")
+                    && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20);
+            }
+            assertTrue("курсор должен масштабироваться под 1280x720: " + requests,
+                    requests.contains("/swipe?action=7&x=768&y=324&source=8194"));
+            assertTrue("должен запроситься /screenshot",
+                    requests.stream().anyMatch(r -> r.startsWith("/screenshot")));
+        } finally {
+            tv.close();
+            server.stop(0);
+        }
+    }
+
+    private static byte[] pngHeader(int w, int h) {
+        byte[] b = new byte[24];
+        byte[] sig = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+        System.arraycopy(sig, 0, b, 0, sig.length);
+        b[11] = 13; // IHDR length = 13
+        b[12] = 'I';
+        b[13] = 'H';
+        b[14] = 'D';
+        b[15] = 'R';
+        b[16] = (byte) (w >>> 24);
+        b[17] = (byte) (w >>> 16);
+        b[18] = (byte) (w >>> 8);
+        b[19] = (byte) w;
+        b[20] = (byte) (h >>> 24);
+        b[21] = (byte) (h >>> 16);
+        b[22] = (byte) (h >>> 8);
+        b[23] = (byte) h;
+        return b;
+    }
+
+    @Test
     public void unreachableDaemonStaysInReconnecting() throws Exception {
         ProtocolLog log = message -> System.out.println("[test] " + message);
         RemoteTV tv = RemoteTV.create(RemoteTV.TVQA,

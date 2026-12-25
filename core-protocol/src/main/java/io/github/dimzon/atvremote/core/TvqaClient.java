@@ -9,6 +9,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 /**
  * Транспорт tvQuickActions (восьмой протокол): короткие HTTP GET к демону на боксе
@@ -50,6 +51,8 @@ public final class TvqaClient {
         }
     }
 
+    private static final int MAX_BODY = 4096;
+
     /** Выполнить GET {@code http://host:port/pathAndQuery}; IOException уходит вызывающему. */
     public Response get(String pathAndQuery) throws Exception {
         HttpURLConnection conn =
@@ -61,27 +64,47 @@ public final class TvqaClient {
         try {
             int code = conn.getResponseCode();
             InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-            String body = readBody(in);
-            return new Response(code, body, body.endsWith("…"));
+            BodyResult result = readBody(in);
+            return new Response(code, result.body, result.truncated);
         } finally {
             conn.disconnect();
         }
     }
 
-    private String readBody(InputStream in) throws Exception {
+    private static final class BodyResult {
+        final String body;
+        final boolean truncated;
+
+        BodyResult(String body, boolean truncated) {
+            this.body = body;
+            this.truncated = truncated;
+        }
+    }
+
+    private BodyResult readBody(InputStream in) throws Exception {
         if (in == null) {
-            return "";
+            return new BodyResult("", false);
         }
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buffer = new byte[2048];
-        int read;
-        while ((read = in.read(buffer)) >= 0 && out.size() < 4096) {
-            out.write(buffer, 0, read);
+        byte[] buffer = new byte[1024];
+        boolean truncated = false;
+        try {
+            while (out.size() < MAX_BODY) {
+                int want = Math.min(buffer.length, MAX_BODY - out.size());
+                int read = in.read(buffer, 0, want);
+                if (read < 0) {
+                    break;
+                }
+                out.write(buffer, 0, read);
+            }
+            if (out.size() >= MAX_BODY && in.read() >= 0) {
+                truncated = true;
+            }
+        } finally {
+            closeQuietly(in);
         }
-        boolean truncated = read >= 0;
-        closeQuietly(in);
         String body = out.toString("UTF-8").trim();
-        return truncated ? body + "…" : body;
+        return new BodyResult(truncated ? body + "…" : body, truncated);
     }
 
     private static void closeQuietly(InputStream in) {
@@ -138,14 +161,76 @@ public final class TvqaClient {
         return get("/text?text=" + URLEncoder.encode(text, StandardCharsets.UTF_8.name()));
     }
 
-    /** Проверка живости демона: любой осмысленный HTTP-ответ (даже 4xx/5xx). */
+    /**
+     * Проверка живости именно демона tvQA 3.7: /adb?cmd= без команды даёт 400
+     * "Missing or invalid command" (живой бокс .21); 404 и ответы чужих HTTP-серверов
+     * (включая legacy_port_disabled) tvQA не считаются.
+     */
     public boolean alive() {
         try {
-            // /adb без параметра — гарантированный ошибочный ответ без побочных эффектов.
-            get("/adb?cmd=");
-            return true;
+            Response r = get("/adb?cmd=");
+            String body = r.body == null ? "" : r.body.toLowerCase(Locale.ROOT);
+            if (r.code == 400 && (body.contains("missing or invalid")
+                    || body.contains("@@err@@"))) {
+                return true;
+            }
+            return r.ok() && body.contains("command executed");
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    /**
+     * Размер экрана ТВ из PNG-заголовка /screenshot; null, если эндпоинт недоступен
+     * или ответ не PNG. Читает только первые 24 байта (сигнатура + IHDR).
+     */
+    public int[] screenSize() {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL("http://" + host + ":" + port
+                    + "/screenshot?_t=" + System.currentTimeMillis());
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(timeoutMs);
+            conn.setReadTimeout(timeoutMs);
+            conn.setRequestProperty("Connection", "close");
+            if (conn.getResponseCode() != 200) {
+                return null;
+            }
+            byte[] header = new byte[24];
+            try (InputStream in = conn.getInputStream()) {
+                int off = 0;
+                while (off < header.length) {
+                    int r = in.read(header, off, header.length - off);
+                    if (r < 0) {
+                        return null;
+                    }
+                    off += r;
+                }
+            }
+            if ((header[0] & 0xFF) != 0x89 || header[1] != 'P'
+                    || header[2] != 'N' || header[3] != 'G'
+                    || header[4] != 0x0D || header[5] != 0x0A
+                    || header[6] != 0x1A || header[7] != 0x0A) {
+                return null;
+            }
+            if (header[12] != 'I' || header[13] != 'H'
+                    || header[14] != 'D' || header[15] != 'R') {
+                return null;
+            }
+            int w = ((header[16] & 0xFF) << 24) | ((header[17] & 0xFF) << 16)
+                    | ((header[18] & 0xFF) << 8) | (header[19] & 0xFF);
+            int h = ((header[20] & 0xFF) << 24) | ((header[21] & 0xFF) << 16)
+                    | ((header[22] & 0xFF) << 8) | (header[23] & 0xFF);
+            if (w <= 0 || h <= 0 || w > 16384 || h > 16384) {
+                return null;
+            }
+            return new int[]{w, h};
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
         }
     }
 }

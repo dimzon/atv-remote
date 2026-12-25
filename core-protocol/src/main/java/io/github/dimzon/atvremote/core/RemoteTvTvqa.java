@@ -19,7 +19,7 @@ package io.github.dimzon.atvremote.core;
  * пиксели экрана ТВ (1920x1080 по умолчанию), курсор виртуальный (доли экрана 0..1).
  */
 public final class RemoteTvTvqa extends RemoteTV {
-    /** Экран ТВ в пикселях для абсолютных координат мыши/тача (1080p-стандарт). */
+    /** Экран ТВ по умолчанию (1080p), уточняется из /screenshot при первом движении мыши. */
     static final int SCREEN_W = 1920;
     static final int SCREEN_H = 1080;
 
@@ -30,6 +30,9 @@ public final class RemoteTvTvqa extends RemoteTV {
     /** Виртуальный курсор мыши в долях экрана 0..1 (только поток объекта). */
     private float cursorX = 0.5f;
     private float cursorY = 0.5f;
+    private int screenW = SCREEN_W;
+    private int screenH = SCREEN_H;
+    private boolean screenCalibrated;
 
     public RemoteTvTvqa(String host, int port, String clientName, IdentityStore identity,
                         ProtocolLog log, Listener listener) {
@@ -49,6 +52,7 @@ public final class RemoteTvTvqa extends RemoteTV {
         client = connection;
         cursorX = 0.5f;
         cursorY = 0.5f;
+        screenCalibrated = false;
         ready();
     }
 
@@ -81,8 +85,15 @@ public final class RemoteTvTvqa extends RemoteTV {
         }
     }
 
-    /** Экран: 0 выкл, 1 вкл, 2 переключить. Вне общего контракта — фича tvQA. */
+    /**
+     * Экран: 0 выкл, 1 вкл, 2 переключить. Вне общего контракта — фича tvQA.
+     * Синхронный диагностический метод: вызывать не с main-потока; при сетевой
+     * ошибке переводит соединение в переподключение.
+     */
     public boolean taskScreen(int screenState) {
+        if (state() != State.CONNECTED) {
+            return false;
+        }
         TvqaClient current = client;
         if (current == null) {
             return false;
@@ -91,12 +102,19 @@ public final class RemoteTvTvqa extends RemoteTV {
             return current.task(screenState).ok();
         } catch (Exception e) {
             log.log("tvqa: task " + screenState + " failed: " + e.getMessage());
+            failLink(e);
             return false;
         }
     }
 
-    /** Shell-команда через демон; вывод команды или null при ошибке (диагностика). */
+    /**
+     * Shell-команда через демон; вывод команды или null при ошибке (диагностика).
+     * Синхронный: вызывать не с main-потока; при сетевой ошибке — linkLost.
+     */
     public String shell(String command) {
+        if (state() != State.CONNECTED) {
+            return null;
+        }
         TvqaClient current = client;
         if (current == null) {
             return null;
@@ -106,8 +124,19 @@ public final class RemoteTvTvqa extends RemoteTV {
             return response.ok() ? response.body : null;
         } catch (Exception e) {
             log.log("tvqa: adb '" + command + "' failed: " + e.getMessage());
+            failLink(e);
             return null;
         }
+    }
+
+    private void failLink(Exception e) {
+        // NetworkOnMainThreadException (вызов shell/taskScreen из UI): не рвём живой канал.
+        if (e != null && "NetworkOnMainThreadException".equals(e.getClass().getSimpleName())) {
+            return;
+        }
+        client = null;
+        linkLost(e == null || e.getMessage() == null
+                ? "tvqa request failed" : e.getMessage());
     }
 
     // ------------------------------------------------------- мышь (source=8194)
@@ -117,13 +146,26 @@ public final class RemoteTvTvqa extends RemoteTV {
         return true;
     }
 
+    /** Реальное разрешение экрана ТВ из PNG /screenshot (один раз на соединение). */
+    private void ensureScreenSize(TvqaClient current) {
+        if (screenCalibrated || current == null) {
+            return;
+        }
+        screenCalibrated = true;
+        int[] size = current.screenSize();
+        if (size != null && size.length == 2 && size[0] > 0 && size[1] > 0) {
+            screenW = size[0];
+            screenH = size[1];
+        }
+    }
+
     /** Курсор в пикселях экрана ТВ (0..W-1, 0..H-1). */
     private int[] cursorPx() {
-        int x = Math.round(cursorX * SCREEN_W);
-        int y = Math.round(cursorY * SCREEN_H);
+        int x = Math.round(cursorX * screenW);
+        int y = Math.round(cursorY * screenH);
         return new int[]{
-                Math.max(0, Math.min(SCREEN_W - 1, x)),
-                Math.max(0, Math.min(SCREEN_H - 1, y))
+                Math.max(0, Math.min(screenW - 1, x)),
+                Math.max(0, Math.min(screenH - 1, y))
         };
     }
 
@@ -137,6 +179,7 @@ public final class RemoteTvTvqa extends RemoteTV {
         if (current == null) {
             return;
         }
+        ensureScreenSize(current);
         cursorX = clamp01(cursorX + dx);
         cursorY = clamp01(cursorY + dy);
         int[] p = cursorPx();
@@ -144,8 +187,7 @@ public final class RemoteTvTvqa extends RemoteTV {
             // action=7 HOVER_MOVE + source=8194 → GENERIC action=7 tool=MOUSE + hover на цели.
             current.mouseMove(p[0], p[1]);
         } catch (Exception e) {
-            client = null;
-            linkLost(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            failLink(e);
         }
     }
 
@@ -155,14 +197,23 @@ public final class RemoteTvTvqa extends RemoteTV {
         if (current == null) {
             return;
         }
+        ensureScreenSize(current);
         int[] p = cursorPx();
+        boolean pressed = false;
         try {
             // Проверено на .21: action=0 + button=1 → BUTTON_PRESS (11), action=1 → BUTTON_RELEASE (12).
             current.mouseButton(ACTION_DOWN, p[0], p[1]);
+            pressed = true;
             current.mouseButton(ACTION_UP, p[0], p[1]);
         } catch (Exception e) {
-            client = null;
-            linkLost(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            if (pressed) {
+                // Best-effort release: не оставляем кнопку мыши зажатой на ТВ.
+                try {
+                    current.mouseButton(ACTION_UP, p[0], p[1]);
+                } catch (Exception ignored) {
+                }
+            }
+            failLink(e);
         }
     }
 
@@ -172,13 +223,13 @@ public final class RemoteTvTvqa extends RemoteTV {
         if (current == null || steps == 0) {
             return;
         }
+        ensureScreenSize(current);
         int[] p = cursorPx();
         try {
             // action=8 ACTION_SCROLL + source=8194 (на .21 приходит GENERIC action=8).
             current.mouseScroll(p[0], p[1], steps > 0 ? 1 : -1);
         } catch (Exception e) {
-            client = null;
-            linkLost(e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            failLink(e);
         }
     }
 
@@ -217,8 +268,10 @@ public final class RemoteTvTvqa extends RemoteTV {
 
     @Override
     protected void sendEditorAction(int action) {
-        sendKey(ACTION_DOWN, 66);
-        sendKey(ACTION_UP, 66);
+        // IME_ACTION_SEARCH = 3 → KEYCODE_SEARCH (84), остальные (DONE/GO/SEND) — ENTER (66).
+        int keyCode = action == 3 ? 84 : 66;
+        sendKey(ACTION_DOWN, keyCode);
+        sendKey(ACTION_UP, keyCode);
     }
 
     @Override
@@ -258,7 +311,7 @@ public final class RemoteTvTvqa extends RemoteTV {
 
     @Override
     public boolean supportsVoiceSearch() {
-        // PCM-голоса нет; распознанный текст на ТВ пока доставить нечем (/text не подтверждён).
+        // PCM-голоса и ассистента отдельным эндпоинтом нет; /text умеет только печатать текст.
         return false;
     }
 }

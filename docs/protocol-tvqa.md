@@ -1,4 +1,4 @@
-# Протокол tvQuickActions (HTTP API) — восьмой протокол (план)
+# Протокол tvQuickActions (HTTP API) — восьмой протокол
 
 > Статус: спецификация по декомпилу + **живая проверка 2026-12-25 на .21** (tvQA 3.7.0,
 > демон 15000); клиент реализован: `core-protocol/TvqaClient.java` + `RemoteTvTvqa.java`
@@ -306,20 +306,29 @@ mouse toggle» (автор темы vodik7, активный хелпер FishBo
 ## Реализация (сделано)
 
 - `core-protocol/TvqaClient.java` — HTTP GET-транспорт (HttpURLConnection, без зависимостей):
-  `keyevent(action, keyCode)`, `task(screenState)`, `swipe(...)`, `adb(cmd)`, `alive()`.
+  `keyevent(action, keyCode)`, `task(screenState)`, `swipe(...)`, `adb(cmd)`, `text(text)`,
+  `mouseMove/mouseButton/mouseScroll`, `screenSize()`, `alive()`. `alive()` проверяет
+  сигнатуру tvQA 3.7 на `/adb?cmd=` (HTTP 400 «Missing or invalid command»; 404/чужие
+  HTTP-серверы/`legacy_port_disabled` не считаются tvQA).
 - `core-protocol/RemoteTvTvqa.java` — восьмой протокол (`RemoteTV.TVQA = "tvqa"`):
-  health-проверка в `openLink()` (`/adb?cmd=` → любой HTTP-ответ = жив), `sendKey` →
-  `/keyevent?keycode=&action=`, `sendCommitText` → `/text?text=` (UTF-8),
-  мышь: `sendMouseMove` → `/swipe?action=7&x=&y=&source=8194` (hover), `sendMouseClick` →
-  action 0/1 + `button=1`, `sendMouseWheel` → `action=8`+`ay`; виртуальный курсор в долях
-  экрана, пиксели 1920x1080 (`SCREEN_W/H`). `taskScreen()` и `shell()` — публичные фичи.
-  v1: клавиши + текст + мышь; трекпад клиентский (`supportsTouchpad=false`); голос — false.
-- Тест: `RemoteTvTvqaLoopbackTest` (мок HttpServer: health, keyevent 0/1, task, adb, ошибки).
-- Регистрация в приложении: `TvProber` (порт 15000 → `tryTvqa`), `MainActivity`
-  (метка «tvQA», скан 15000), `ProtocolIcon` (+ `ic_proto_tvqa.xml` — молния),
-  `ConnectionService` (tvQA в списке протоколов без TLS), `port_auto` во всех 4 локалях.
-- README: список поддержки, матрица возможностей (tvQA: голос Нет⁹, трекпад Да², мышь Нет,
-  клавиатура Нет⁹), ссылка на docs.
+  health-проверка в `openLink()`, `sendKey` → `/keyevent?keycode=&action=`,
+  `sendCommitText` → `/text?text=` (UTF-8), мышь: `sendMouseMove` →
+  `/swipe?action=7&x=&y=&source=8194` (hover), `sendMouseClick` → action 0/1 + `button=1`
+  (best-effort release при обрыве), `sendMouseWheel` → `action=8`+`ay`. Виртуальный курсор
+  в долях экрана; разрешение пробуется из PNG `/screenshot` (первые 24 байта) при первом
+  движении мыши, fallback — 1920x1080 (на .21 tvQA 3.7 `/screenshot` отдаёт 404, поэтому
+  фактически используется 1920x1080). `RemoteTV.mouseMove` схлопывает промежуточные
+  движения в один вызов. `taskScreen()` и `shell()` — синхронная диагностика (не с main-
+  потока; сетевая ошибка → `linkLost()`). v1: клавиши + текст + мышь; трекпад клиентский
+  (`supportsTouchpad=false`); голос — false.
+- Тест: `RemoteTvTvqaLoopbackTest` (мок HttpServer: health, keyevent 0/1, task, adb, text,
+  mouse, калибровка /screenshot, отказ чужому HTTP-серверу с 404).
+- Регистрация в приложении: `TvProber` (порт 15000 → `tryTvqa`; при ручном вводе IP без
+  порта — фолбэк-проба 15000 через `probeTvqa`), `MainActivity` (метка «tvQA», скан
+  15000), `ProtocolIcon` (+ `ic_proto_tvqa.xml` — молния), `ConnectionService` (tvQA в
+  списке протоколов без TLS), `port_auto` во всех 4 локалях.
+- README: список поддержки, матрица возможностей (tvQA: голос Нет⁹, трекпад Да²,
+  мышь Да, клавиатура Да), ссылка на docs.
 
-TODO: `/swipe` (мышь/тач), `/text` (клавиатура), голос телефонным recognizer'ом — после
-живого подтверждения эндпоинтов; 3.10 HTTP API 7878 — когда будет активирована.
+TODO: голос телефонным recognizer'ом; 3.10 — бета, не целевая платформа (её HTTP API 7878
+и `/api/app-info` не используются).
