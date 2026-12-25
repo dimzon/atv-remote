@@ -63,3 +63,14 @@ CR+LF — сервер получит пароль `password\r` и ответи�
 `--host 192.168.1.21 --port 2302 --protocol droidmote --no-pair --key 22` →
 `droidmote: connected (afr password ok157)`, `STATE CONNECTED` за 39 мс,
 `dke106`/`uke106` отправлены.
+
+25.12.2026, живая проверка мыши и батчинга:
+- JVM `livePair --moves` (30 вызовов `mouseMove(-0.01, 0)` подряд) → прокси
+  зафиксировал 2 команды `x-80y0` и `x-400y0` (сумма `x-480y0`), курсор на `.21`
+  виден в скриншоте (SurfaceFlinger `Sprite#0`, `dumpsys input` source `0x2002`).
+- Клиент `.23` (debug-приложение), ручное добавление `192.168.1.21:2302` → DroidMote;
+  трекпад → чип «МЫШЬ»: свайп двигает видимый курсор на `.21`, тап даёт
+  `action=DOWN` → `action=11 BUTTON_PRESS` → `action=12 BUTTON_RELEASE` → `action=UP`.
+- Проба `TvProber.tryDroidMote` теперь принимает и обфусцированный ответ
+  `43'u%4&&...` (сервер на `.21` чередует его с `afr password ok157`) и шлёт
+  пароль строго с LF; проверено живьём на `.23`.
