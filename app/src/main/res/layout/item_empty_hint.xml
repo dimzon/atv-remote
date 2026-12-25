@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/empty_hint_text"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:minHeight="48dp" android:gravity="center_vertical"
+    android:paddingStart="12dp" android:paddingEnd="12dp"
+    android:textSize="13sp" android:textColor="@color/color_text_secondary"
+    android:background="?android:attr/selectableItemBackground"
+    android:clickable="true" android:focusable="true" />

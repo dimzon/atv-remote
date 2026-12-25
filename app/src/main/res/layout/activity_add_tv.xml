@@ -1,0 +1,167 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical" android:layout_width="match_parent"
+    android:layout_height="match_parent" android:background="@drawable/bg_remote">
+
+    <include layout="@layout/view_top_bar" />
+
+    <TextView android:id="@+id/step_label"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:paddingStart="@dimen/screen_padding" android:paddingEnd="@dimen/screen_padding"
+        android:paddingBottom="4dp" android:textSize="12sp"
+        android:textColor="@color/color_text_secondary" />
+
+    <ScrollView android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1">
+
+        <LinearLayout android:orientation="vertical"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:padding="@dimen/screen_padding">
+
+            <!-- Шаг 1: адрес -->
+            <LinearLayout android:id="@+id/step_address"
+                android:orientation="vertical" android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <EditText android:id="@+id/add_name"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:padding="12dp" android:singleLine="true" android:inputType="text"
+                    android:hint="@string/device_name" android:textSize="15sp"
+                    android:textColor="@color/color_text_primary"
+                    android:textColorHint="@color/color_text_secondary"
+                    android:background="@drawable/glass_outline_rect" />
+
+                <EditText android:id="@+id/add_host"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp" android:padding="12dp"
+                    android:singleLine="true" android:inputType="text"
+                    android:hint="@string/device_ip" android:textSize="15sp"
+                    android:textColor="@color/color_text_primary"
+                    android:textColorHint="@color/color_text_secondary"
+                    android:background="@drawable/glass_outline_rect" />
+
+                <Button android:id="@+id/advanced_toggle"
+                    style="@style/Widget.Passatizhi.Button"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/advanced_options" />
+
+                <EditText android:id="@+id/add_port"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp" android:padding="12dp"
+                    android:singleLine="true" android:inputType="number"
+                    android:hint="@string/port_hint_short" android:textSize="15sp"
+                    android:textColor="@color/color_text_primary"
+                    android:textColorHint="@color/color_text_secondary"
+                    android:background="@drawable/glass_outline_rect"
+                    android:visibility="gone" />
+
+                <TextView android:id="@+id/add_status"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:paddingTop="10dp" android:textSize="13sp"
+                    android:lineSpacingExtra="2dp"
+                    android:textColor="@color/color_danger"
+                    android:visibility="gone" />
+
+                <Button android:id="@+id/btn_check"
+                    style="@style/Widget.Passatizhi.Button"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:text="@string/action_check" />
+            </LinearLayout>
+
+            <!-- Шаг 2: проверка -->
+            <LinearLayout android:id="@+id/step_probe"
+                android:orientation="vertical" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:gravity="center"
+                android:paddingTop="32dp" android:visibility="gone">
+
+                <ProgressBar android:layout_width="40dp" android:layout_height="40dp"
+                    android:indeterminate="true" />
+
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:gravity="center" android:paddingTop="12dp"
+                    android:textSize="14sp" android:textColor="@color/color_text_primary"
+                    android:text="@string/checking_tv" />
+
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:gravity="center" android:paddingTop="8dp"
+                    android:textSize="13sp" android:lineSpacingExtra="2dp"
+                    android:textColor="@color/color_text_secondary"
+                    android:text="@string/protocol_help_generic" />
+
+                <Button android:id="@+id/btn_probe_cancel"
+                    style="@style/Widget.Passatizhi.Button"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="20dp"
+                    android:text="@string/cancel" />
+            </LinearLayout>
+
+            <!-- Шаг 3: выбор протокола -->
+            <LinearLayout android:id="@+id/step_choose"
+                android:orientation="vertical" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:visibility="gone">
+
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="@string/choose_protocol_hint" android:textSize="14sp"
+                    android:textColor="@color/color_text_secondary" />
+
+                <LinearLayout android:id="@+id/candidates_container"
+                    android:orientation="vertical" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:layout_marginTop="12dp" />
+            </LinearLayout>
+
+            <!-- Шаг 4: сопряжение / подключение -->
+            <LinearLayout android:id="@+id/step_pair"
+                android:orientation="vertical" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:visibility="gone">
+
+                <TextView android:id="@+id/pair_summary"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:textSize="16sp" android:textStyle="bold"
+                    android:textColor="@color/color_text_primary" />
+
+                <TextView android:id="@+id/pair_hint"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:paddingTop="8dp" android:textSize="13sp"
+                    android:lineSpacingExtra="3dp"
+                    android:textColor="@color/color_text_secondary" />
+
+                <EditText android:id="@+id/add_pin"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp" android:padding="14dp"
+                    android:gravity="center" android:textSize="20sp"
+                    android:singleLine="true" android:inputType="text"
+                    android:hint="@string/pairing_hint"
+                    android:textColor="@color/color_text_primary"
+                    android:textColorHint="@color/color_text_secondary"
+                    android:background="@drawable/glass_outline_rect"
+                    android:visibility="gone" />
+
+                <ProgressBar android:id="@+id/pair_progress"
+                    android:layout_width="36dp" android:layout_height="36dp"
+                    android:layout_gravity="center_horizontal"
+                    android:layout_marginTop="16dp" android:indeterminate="true" />
+
+                <TextView android:id="@+id/pair_status"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:paddingTop="10dp" android:textSize="13sp"
+                    android:lineSpacingExtra="2dp"
+                    android:textColor="@color/color_danger"
+                    android:visibility="gone" />
+
+                <Button android:id="@+id/btn_pair_primary"
+                    style="@style/Widget.Passatizhi.Button"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:text="@string/connect" />
+
+                <Button android:id="@+id/btn_help"
+                    style="@style/Widget.Passatizhi.Button"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/protocol_help_action" />
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

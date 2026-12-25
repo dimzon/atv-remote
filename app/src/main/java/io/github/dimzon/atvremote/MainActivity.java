@@ -5,7 +5,6 @@
 package io.github.dimzon.atvremote;
 
 import android.Manifest;
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.ListActivity;
 import android.app.ProgressDialog;
@@ -21,67 +20,83 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.util.Base64;
 import android.util.Log;
 import android.view.View;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.ImageView;
-import android.widget.LinearLayout;
-import android.widget.ProgressBar;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import io.github.dimzon.atvremote.core.CetusClient;
 import io.github.dimzon.atvremote.core.DroidMoteClient;
-import io.github.dimzon.atvremote.core.TvqaClient;
 import io.github.dimzon.atvremote.core.IdentityStore;
+import io.github.dimzon.atvremote.core.ProtocolLog;
 import io.github.dimzon.atvremote.core.RemoteTvAdb;
 import io.github.dimzon.atvremote.core.RemoteTvUgoos;
+import io.github.dimzon.atvremote.core.TvqaClient;
 import io.github.dimzon.atvremote.core.ZankClient;
-import io.github.dimzon.atvremote.core.ProtocolLog;
-import java.io.File;
+import io.github.dimzon.atvremote.ui.ActionSheet;
+import io.github.dimzon.atvremote.ui.AddDeviceSheet;
+import io.github.dimzon.atvremote.ui.DeviceListAdapter;
+import io.github.dimzon.atvremote.ui.NoIrEmitterSheet;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public final class MainActivity extends ListActivity {
     private static final String TAG = "AtvRemote";
+    private static final int REQ_ADD_TV = 41;
 
     private DeviceRepository repository;
     private IrRemoteStore irStore;
-    private ArrayAdapter<Object> adapter;
-    private List<Object> items = new ArrayList<>();
+    private UiSettings settings;
+    private List<Object> rows = new ArrayList<>();
+    private List<Device> devices = new ArrayList<>();
+    private List<IrRemoteStore.Summary> irRemotes = new ArrayList<>();
+    private DeviceListAdapter adapter;
+    private TextView titleView;
+    private EditText searchView;
+    private View scanBox;
+    private TextView scanStatus;
+    private View scanBar;
+    private View scanFill;
+    private View emptyView;
+    private Button emptyScan;
+    private View emptyAddIp;
+    private View emptyAddIr;
+    private Button addButton;
+
     private NsdManager nsdManager;
     private final List<NsdManager.DiscoveryListener> discoveries = new ArrayList<>();
     private final ArrayDeque<NsdServiceInfo> resolveQueue = new ArrayDeque<>();
     private boolean resolving;
     private final ExecutorService workers = Executors.newFixedThreadPool(32);
-    /** Общая очередь кандидатов на проверку (mDNS/запомненные/скан) — по одному, с дедупом. */
     private ScanQueue scanQueue;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private String networkHash;
     private IdentityStore identity;
-    /** «Подключение» открыто поверх пульта (из меню): отмена ничего не меняет. */
     private boolean chooser;
     private boolean scanning;
     private volatile boolean scanCancelled;
-    /** Сервис нужен, чтобы показать в списке, к какому ТВ мы сейчас подключены. */
     private ConnectionService service;
     private boolean bound;
+    private boolean autoResumeDone;
     private final ServiceConnection serviceConnection = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName name, IBinder binder) {
             service = ((ConnectionService.LocalBinder) binder).service();
             bound = true;
             refresh();
+            maybeAutoResume();
         }
 
         @Override
@@ -101,62 +116,100 @@ public final class MainActivity extends ListActivity {
         Insets.apply(this);
         repository = new DeviceRepository(this);
         irStore = new IrRemoteStore(this);
+        settings = new UiSettings(this);
         networkHash = NetworkKey.current(this);
         identity = loadIdentity();
-        refresh();
 
         chooser = getIntent().getBooleanExtra("chooser", false);
-        Button cancel = findViewById(R.id.chooser_cancel);
-        cancel.setVisibility(chooser ? View.VISIBLE : View.GONE);
-        cancel.setOnClickListener(v -> finish());
-        findViewById(R.id.settings).setOnClickListener(
-                v -> startActivity(new Intent(this, SettingsActivity.class)));
+        titleView = findViewById(R.id.title);
+        searchView = findViewById(R.id.search);
+        scanBox = findViewById(R.id.scan_box);
+        scanStatus = findViewById(R.id.scan_status);
+        scanBar = findViewById(R.id.scan_bar);
+        scanFill = findViewById(R.id.scan_fill);
+        emptyView = findViewById(R.id.empty_state);
+        emptyScan = findViewById(R.id.empty_scan);
+        emptyAddIp = findViewById(R.id.empty_add_ip);
+        emptyAddIr = findViewById(R.id.empty_add_ir);
+        addButton = findViewById(R.id.add_device);
 
-        findViewById(R.id.add).setOnClickListener(v -> showAddDialog());
-        // Одна кнопка: пока идёт скан — «Прервать», иначе «Сканировать».
-        findViewById(R.id.scan).setOnClickListener(v -> {
-            if (scanning) {
-                scanCancelled = true;
-            } else {
-                startScan();
+        View back = findViewById(R.id.back);
+        titleView.setText(chooser ? R.string.chooser_title : R.string.devices_title);
+        if (chooser) {
+            back.setVisibility(View.VISIBLE);
+            back.setOnClickListener(v -> finish());
+            findViewById(R.id.settings).setVisibility(View.GONE);
+        } else {
+            findViewById(R.id.settings).setOnClickListener(
+                    v -> startActivity(new Intent(this, SettingsActivity.class)));
+        }
+
+        adapter = new DeviceListAdapter(this, rows, new DeviceListAdapter.Listener() {
+            @Override
+            public void onDeviceClick(Device device) {
+                open(device);
+            }
+
+            @Override
+            public void onIrClick(IrRemoteStore.Summary summary) {
+                openIrRemote(summary);
+            }
+
+            @Override
+            public void onDeviceMenu(Device device) {
+                showDeviceMenu(device);
+            }
+
+            @Override
+            public void onIrMenu(IrRemoteStore.Summary summary) {
+                showIrMenu(summary);
+            }
+
+            @Override
+            public void onTvSectionAction() {
+                toggleScan();
+            }
+
+            @Override
+            public void onIrSectionAction() {
+                openIrClick();
+            }
+
+            @Override
+            public void onTvEmptyClick() {
+                toggleScan();
+            }
+
+            @Override
+            public void onIrEmptyClick() {
+                openIrClick();
             }
         });
-        findViewById(R.id.log).setOnClickListener(v -> showLog());
-        findViewById(R.id.add_ir).setOnClickListener(v -> openIrCatalog());
-        getListView().setOnItemClickListener((parent, view, position, id) -> {
-            Object item = items.get(position);
-            if (item instanceof Device) {
-                open((Device) item);
-            } else if (item instanceof IrRemoteStore.Summary) {
-                openIrRemote((IrRemoteStore.Summary) item);
+        setListAdapter(adapter);
+        getListView().setOnItemClickListener(null);
+
+        searchView.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                refresh();
             }
         });
-        getListView().setOnItemLongClickListener((parent, view, position, id) -> {
-            Object item = items.get(position);
-            if (item instanceof IrRemoteStore.Summary) {
-                final IrRemoteStore.Summary summary = (IrRemoteStore.Summary) item;
-                new AlertDialog.Builder(this)
-                        .setTitle(summary.name)
-                        .setItems(new String[]{
-                                getString(R.string.rename),
-                                getString(R.string.delete)
-                        }, (dialog, which) -> {
-                            if (which == 0) {
-                                showRenameIrRemoteDialog(summary);
-                            } else {
-                                confirmDeleteItem(summary);
-                            }
-                        })
-                        .setNegativeButton(R.string.cancel, null)
-                        .show();
-                return true;
-            }
-            if (!(item instanceof Device)) {
-                return false;
-            }
-            confirmDeleteItem(item);
-            return true;
-        });
+
+        emptyScan.setOnClickListener(v -> toggleScan());
+        emptyAddIp.setOnClickListener(v -> openAddTv());
+        emptyAddIr.setOnClickListener(v -> openIrClick());
+        addButton.setOnClickListener(v -> AddDeviceSheet.show(this,
+                this::toggleScan, this::openAddTv, this::openIrClick));
+
+        refresh();
 
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
@@ -211,68 +264,117 @@ public final class MainActivity extends ListActivity {
         }
     }
 
-    private static String protocolLabel(String protocol) {
-        if ("ugoos".equals(protocol)) {
-            return "Ugoos";
+    private void maybeAutoResume() {
+        if (autoResumeDone) {
+            return;
         }
-        if ("cetus".equals(protocol)) {
-            return "CetusPlay";
+        autoResumeDone = true;
+        if (chooser || settings == null || !settings.openLastRemote()) {
+            return;
         }
-        if ("zank".equals(protocol)) {
-            return "Zank";
+        String lastKey = LastDeviceStore.get(this);
+        if (lastKey == null || lastKey.isEmpty()) {
+            return;
         }
-        if ("adb".equals(protocol)) {
-            return "ADB";
+        for (Device device : repository.forNetwork(networkHash)) {
+            if (lastKey.equals(device.uiKey())) {
+                open(device);
+                return;
+            }
         }
-        if ("droidmote".equals(protocol)) {
-            return "DroidMote";
-        }
-        if ("tvqa".equals(protocol)) {
-            return "tvQA";
-        }
-        return protocol == null ? "" : protocol;
     }
 
     private void refresh() {
-        List<Device> net = repository.forNetwork(networkHash);
-        List<IrRemoteStore.Summary> ir = chooser ? new ArrayList<>() : irStore.list();
-        items = new ArrayList<>();
-        items.addAll(net);
-        items.addAll(ir);
-        adapter = new ArrayAdapter<Object>(this, R.layout.item_tv, items) {
-            @Override
-            public View getView(int position, View convertView, android.view.ViewGroup parent) {
-                View view = convertView != null ? convertView
-                        : getLayoutInflater().inflate(R.layout.item_tv, parent, false);
-                Object item = items.get(position);
-                TextView name = view.findViewById(R.id.tv_name);
-                TextView state = view.findViewById(R.id.tv_state);
-                ImageView icon = view.findViewById(R.id.tv_icon);
-                View badge = view.findViewById(R.id.tv_badge);
-                if (item instanceof Device) {
-                    Device d = (Device) item;
-                    name.setText(d.name);
-                    state.setText(d.host + ":" + d.port + " · " + protocolLabel(d.protocol)
-                            + (d.paired ? "" : getString(R.string.not_paired)));
-                    // Иконка сразу показывает протокол (см. ProtocolIcon — общий с шапкой пульта).
-                    icon.setImageResource(ProtocolIcon.of(d.protocol));
-                    boolean current = service != null && d.uiKey().equals(service.currentUiKey());
-                    badge.setVisibility(current ? View.VISIBLE : View.GONE);
-                } else {
-                    IrRemoteStore.Summary s = (IrRemoteStore.Summary) item;
-                    name.setText(s.name);
-                    String stateText = getString(R.string.ir_badge) + " · " + s.deviceType;
-                    if (s.catalogRemoteId > 0) {
-                        stateText += " · " + getString(R.string.ir_remote_id, s.catalogRemoteId);
-                    }
-                    state.setText(stateText);
-                    icon.setImageResource(R.drawable.ic_power);
-                    badge.setVisibility(View.GONE);
-                }
-                return view;
+        devices = repository.forNetwork(networkHash);
+        irRemotes = chooser ? new ArrayList<>() : irStore.list();
+
+        String query = searchView == null ? "" : searchView.getText().toString().trim().toLowerCase(
+                Locale.ROOT);
+        boolean showSearch = searchView != null
+                && (devices.size() + irRemotes.size() > 8 || !query.isEmpty());
+        if (searchView != null) {
+            searchView.setVisibility(showSearch ? View.VISIBLE : View.GONE);
+        }
+
+        List<Device> filteredDevices = filterDevices(devices, query);
+        List<IrRemoteStore.Summary> filteredIr = filterIr(irRemotes, query);
+        boolean reallyEmpty = devices.isEmpty() && irRemotes.isEmpty() && query.isEmpty();
+
+        if (reallyEmpty) {
+            rows.clear();
+            adapter.setScanning(scanning);
+            adapter.setCurrentKey(service == null ? null : service.currentUiKey());
+            adapter.notifyDataSetChanged();
+            emptyView.setVisibility(View.VISIBLE);
+            getListView().setVisibility(View.GONE);
+            addButton.setVisibility(View.GONE);
+            emptyAddIp.setVisibility(chooser ? View.GONE : View.VISIBLE);
+            emptyAddIr.setVisibility(chooser ? View.GONE : View.VISIBLE);
+            emptyScan.setText(scanning ? R.string.stop : R.string.scan_find_tv);
+            return;
+        }
+
+        emptyView.setVisibility(View.GONE);
+        getListView().setVisibility(View.VISIBLE);
+        addButton.setVisibility(chooser ? View.GONE : View.VISIBLE);
+
+        rows.clear();
+        if (!query.isEmpty() && filteredDevices.isEmpty() && filteredIr.isEmpty()) {
+            rows.add(new DeviceListAdapter.EmptyRow(DeviceListAdapter.EmptyRow.RESULT));
+        } else {
+            rows.add(new DeviceListAdapter.Section(false));
+            if (filteredDevices.isEmpty()) {
+                rows.add(new DeviceListAdapter.EmptyRow(DeviceListAdapter.EmptyRow.TV));
+            } else {
+                rows.addAll(filteredDevices);
             }
-        };
-        setListAdapter(adapter);
+            if (!chooser) {
+                rows.add(new DeviceListAdapter.Section(true));
+                if (filteredIr.isEmpty()) {
+                    rows.add(new DeviceListAdapter.EmptyRow(DeviceListAdapter.EmptyRow.IR));
+                } else {
+                    rows.addAll(filteredIr);
+                }
+            }
+        }
+        adapter.setScanning(scanning);
+        adapter.setCurrentKey(service == null ? null : service.currentUiKey());
+        adapter.notifyDataSetChanged();
+    }
+
+    private static List<Device> filterDevices(List<Device> source, String query) {
+        List<Device> result = new ArrayList<>();
+        for (Device d : source) {
+            if (query.isEmpty()) {
+                result.add(d);
+                continue;
+            }
+            String haystack = ((d.name == null ? "" : d.name) + " "
+                    + (d.host == null ? "" : d.host) + " " + d.port + " "
+                    + ProtocolNames.label(d.protocol)).toLowerCase(Locale.ROOT);
+            if (haystack.contains(query)) {
+                result.add(d);
+            }
+        }
+        return result;
+    }
+
+    private static List<IrRemoteStore.Summary> filterIr(List<IrRemoteStore.Summary> source,
+                                                        String query) {
+        List<IrRemoteStore.Summary> result = new ArrayList<>();
+        for (IrRemoteStore.Summary s : source) {
+            if (query.isEmpty()) {
+                result.add(s);
+                continue;
+            }
+            String haystack = ((s.name == null ? "" : s.name) + " "
+                    + (s.deviceType == null ? "" : s.deviceType) + " "
+                    + s.catalogRemoteId).toLowerCase(Locale.ROOT);
+            if (haystack.contains(query)) {
+                result.add(s);
+            }
+        }
+        return result;
     }
 
     private void openIrRemote(IrRemoteStore.Summary summary) {
@@ -281,8 +383,99 @@ public final class MainActivity extends ListActivity {
         startActivity(intent);
     }
 
+    private void openAddTv() {
+        startActivityForResult(new Intent(this, AddTvActivity.class), REQ_ADD_TV);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_ADD_TV && resultCode == RESULT_OK && data != null) {
+            Device device = new Device(data.getStringExtra("name"),
+                    data.getStringExtra("host"), data.getIntExtra("port", 6466));
+            device.protocol = data.getStringExtra("protocol");
+            device.fingerprint = data.getStringExtra("fingerprint");
+            if (device.name == null || device.name.isEmpty()) {
+                device.name = device.host;
+            }
+            refresh();
+            open(device);
+        }
+    }
+
+    private void showDeviceMenu(final Device device) {
+        final boolean current = service != null
+                && device.uiKey().equals(service.currentUiKey());
+        final List<String> items = new ArrayList<>();
+        items.add(getString(R.string.rename));
+        if (current) {
+            items.add(getString(R.string.disconnect));
+        }
+        items.add(getString(R.string.delete));
+        final int deleteIndex = items.size() - 1;
+        ActionSheet.show(this, device.name, items.toArray(new String[0]), index -> {
+            if (index == 0) {
+                showRenameDeviceDialog(device);
+            } else if (index == deleteIndex) {
+                confirmDeleteDevice(device);
+            } else if (current && service != null) {
+                service.disconnect();
+                refresh();
+            }
+        });
+    }
+
+    private void showIrMenu(final IrRemoteStore.Summary summary) {
+        ActionSheet.show(this, summary.name, new String[]{
+                getString(R.string.rename),
+                getString(R.string.delete)
+        }, index -> {
+            if (index == 0) {
+                showRenameIrRemoteDialog(summary);
+            } else {
+                confirmDeleteIrRemote(summary);
+            }
+        });
+    }
+
+    private void showRenameDeviceDialog(final Device device) {
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setText(device.name);
+        input.setSelection(input.getText().length());
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.rename_remote_title)
+                .setView(input)
+                .setPositiveButton(R.string.save_name, (dialog, which) -> {
+                    if (repository.rename(device, input.getText().toString())) {
+                        refresh();
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+    }
+
+    private void confirmDeleteDevice(final Device device) {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.delete_tv_title)
+                .setMessage(getString(R.string.delete_tv_message, device.name))
+                .setPositiveButton(R.string.delete, (dialog, which) -> {
+                    boolean current = service != null
+                            && device.uiKey().equals(service.currentUiKey());
+                    if (current) {
+                        service.disconnect();
+                    }
+                    repository.remove(device);
+                    refresh();
+                    Toast.makeText(this, getString(R.string.deleted_tv, device.name),
+                            Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+    }
+
     private void showRenameIrRemoteDialog(final IrRemoteStore.Summary summary) {
-        final android.widget.EditText input = new android.widget.EditText(this);
+        final EditText input = new EditText(this);
         input.setSingleLine(true);
         input.setText(summary.name);
         input.setSelection(input.getText().length());
@@ -299,36 +492,30 @@ public final class MainActivity extends ListActivity {
                 .show();
     }
 
-    private void confirmDeleteItem(final Object item) {
-        final String name = item instanceof Device
-                ? ((Device) item).name
-                : ((IrRemoteStore.Summary) item).name;
+    private void confirmDeleteIrRemote(final IrRemoteStore.Summary summary) {
         new AlertDialog.Builder(this)
                 .setTitle(R.string.delete_tv_title)
-                .setMessage(getString(R.string.delete_tv_message, name))
+                .setMessage(getString(R.string.delete_tv_message, summary.name))
                 .setPositiveButton(R.string.delete, (dialog, which) -> {
-                    if (item instanceof Device) {
-                        repository.remove((Device) item);
-                    } else {
-                        irStore.remove(((IrRemoteStore.Summary) item).uid);
-                    }
+                    irStore.remove(summary.uid);
                     refresh();
-                    Toast.makeText(this, getString(R.string.deleted_tv, name),
+                    Toast.makeText(this, getString(R.string.deleted_tv, summary.name),
                             Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton(R.string.cancel, null)
                 .show();
     }
 
-    private void openIrCatalog() {
+    private void openIrClick() {
         if (!IrEmitter.isAvailable(this)) {
-            new AlertDialog.Builder(this)
-                    .setTitle(R.string.ir_catalog_title)
-                    .setMessage(R.string.ir_no_emitter)
-                    .setPositiveButton(android.R.string.ok, null)
-                    .show();
+            NoIrEmitterSheet.show(this,
+                    () -> startActivity(new Intent(this, IrEmittersActivity.class)));
             return;
         }
+        openIrCatalog();
+    }
+
+    private void openIrCatalog() {
         if (IrCatalogUnpacker.isCached(this)) {
             startActivity(new Intent(this, IrCatalogActivity.class));
             return;
@@ -381,32 +568,25 @@ public final class MainActivity extends ListActivity {
         intent.putExtra("fingerprint", device.fingerprint);
         startActivity(intent);
         if (chooser) {
-            finish(); // выбрали ТВ — «Подключение» закрылось, поверх пульт
+            finish();
         }
     }
 
-    /** Кандидат от источника (mDNS/скан) — в общую очередь; проверка идёт по одному. */
     private void acceptFound(String host, int port, String name, String source) {
         scanQueue.enqueue(host, port, name, source);
     }
 
-    /** Запомненные адреса — в ту же очередь (активный эндпойнт очередь пропустит). */
     private void probeRememberedAddresses() {
         for (Device device : repository.forNetwork(networkHash)) {
             scanQueue.enqueue(device.host, device.port, device.name, "probe");
         }
     }
 
-    /** Эндпойнт, к которому приложение сейчас подключено (или подключается). */
     private boolean isActiveEndpoint(String host, int port) {
         return service != null && (host + ":" + port).equals(service.currentKey());
     }
 
-    /** Проверка кандидата на потоке очереди: все протоколы, затем обновление репозитория. */
     private void probeAndStore(String host, int port, String name, String source) {
-        // Пока идёт сопряжение — пробы молчим: TLS-проба в бокс с живой Polo-сессией
-        // убивает её (сервер сопряжения не переживает второго клиента), и «код исчезает
-        // с экрана», а секрет уходит в мёртвую сессию.
         ConnectionService svc = service;
         if (svc != null && svc.isPairing()) {
             return;
@@ -436,43 +616,14 @@ public final class MainActivity extends ListActivity {
         }
     }
 
-    /** «Добавить ТВ»: адрес → проверка → сопряжение в одном диалоге (AddDeviceFlow). */
-    private void showAddDialog() {
-        new AddDeviceFlow(this, new AddDeviceFlow.Host() {
-            @Override
-            public ConnectionService service() {
-                return service;
-            }
-
-            @Override
-            public DeviceRepository repository() {
-                return repository;
-            }
-
-            @Override
-            public IdentityStore identity() {
-                return identity;
-            }
-
-            @Override
-            public String networkHash() {
-                return networkHash;
-            }
-
-            @Override
-            public ProtocolLog log() {
-                return log;
-            }
-
-            @Override
-            public void onFinished() {
-                refresh();
-            }
-        }).show();
+    private void toggleScan() {
+        if (scanning) {
+            scanCancelled = true;
+            return;
+        }
+        startScan();
     }
 
-    /** Принудительное сканирование подсети с прогрессом и возможностью прервать. */
-    /** Сканирование подсети прямо в «Подключении»: полоса прогресса, счётчик, прервать. */
     private void startScan() {
         String subnet = NetworkKey.subnet(this);
         if (subnet == null) {
@@ -485,29 +636,21 @@ public final class MainActivity extends ListActivity {
         scanning = true;
         scanCancelled = false;
         final String base = subnet.substring(0, subnet.lastIndexOf('.'));
-        final View box = findViewById(R.id.scan_box);
-        final Button scanButton = findViewById(R.id.scan);
-        final View bar = findViewById(R.id.scan_bar);
-        final View fill = findViewById(R.id.scan_fill);
-        final TextView status = findViewById(R.id.scan_status);
-        box.setVisibility(View.VISIBLE);
-        scanButton.setText(R.string.stop);
-        setFill(fill, bar, 0);
-        status.setText(R.string.scanning);
+        scanBox.setVisibility(View.VISIBLE);
+        setFill(scanFill, scanBar, 0);
+        scanStatus.setText(R.string.scanning);
+        adapter.setScanning(true);
+        adapter.notifyDataSetChanged();
+        refresh();
         workers.execute(() -> {
-            // Префильтр — параллельно по хостам (пул на 32 потока): последовательно 254 хоста
-            // с таймаутами на мёртвых адресах тянулись минутами, а очередь проб отставала
-            // от полосы так, что найденное выглядело отсутствующим.
-            java.util.concurrent.atomic.AtomicInteger finished =
-                    new java.util.concurrent.atomic.AtomicInteger();
-            java.util.concurrent.CountDownLatch probed = new java.util.concurrent.CountDownLatch(254);
+            final AtomicInteger finished = new AtomicInteger();
+            final java.util.concurrent.CountDownLatch probed =
+                    new java.util.concurrent.CountDownLatch(254);
             for (int last = 1; last <= 254; last++) {
                 final int hostLast = last;
                 workers.execute(() -> {
                     String host = base + "." + hostLast;
                     if (!scanCancelled) {
-                        // TCP-порты проверяем независимо: бокс держит сразу несколько протоколов
-                        // (6466 у него открыт — не значит, что нет adbd на 5555 или Kryonet на 54555).
                         boolean anyTcp = false;
                         if (!isActiveEndpoint(host, 6466) && isAlive(host, 6466)) {
                             scanQueue.enqueue(host, 6466, host, "scan");
@@ -538,8 +681,8 @@ public final class MainActivity extends ListActivity {
                             scanQueue.enqueue(host, RemoteTvUgoos.TCP_PORT, host, "scan");
                             anyTcp = true;
                         }
-                        if (!anyTcp && !isActiveEndpoint(host, CetusClient.PORT) && isCetusAlive(host)) {
-                            // CetusPlay живёт только в UDP: TCP-порты у такого бокса закрыты.
+                        if (!anyTcp && !isActiveEndpoint(host, CetusClient.PORT)
+                                && isCetusAlive(host)) {
                             scanQueue.enqueue(host, CetusClient.PORT, host, "scan");
                         } else if (!anyTcp && !isActiveEndpoint(host, ZankClient.PORT)
                                 && isZankAlive(host)) {
@@ -549,8 +692,8 @@ public final class MainActivity extends ListActivity {
                     int done = finished.incrementAndGet();
                     probed.countDown();
                     ui.post(() -> {
-                        setFill(fill, bar, done);
-                        status.setText(getString(R.string.scan_progress, done, 254,
+                        setFill(scanFill, scanBar, done);
+                        scanStatus.setText(getString(R.string.scan_progress, done, 254,
                                 repository.forNetwork(networkHash).size()));
                     });
                 });
@@ -559,35 +702,32 @@ public final class MainActivity extends ListActivity {
                 probed.await();
             } catch (InterruptedException ignored) {
             }
-            // Цикл по IP завершён, но очередь ещё разбирает кандидатов: «готово» показываем
-            // только когда она осушится (или по отмене/таймауту), иначе результат запаздывает.
             long deadline = System.currentTimeMillis() + 180_000;
-            while (!scanCancelled && !scanQueue.isIdle() && System.currentTimeMillis() < deadline) {
+            while (!scanCancelled && !scanQueue.isIdle()
+                    && System.currentTimeMillis() < deadline) {
                 try {
                     Thread.sleep(250);
                 } catch (InterruptedException e) {
                     break;
                 }
-                ui.post(() -> status.setText(getString(R.string.scan_progress, 254, 254,
+                ui.post(() -> scanStatus.setText(getString(R.string.scan_progress, 254, 254,
                         repository.forNetwork(networkHash).size())));
             }
             ui.post(() -> {
                 scanning = false;
-                scanButton.setText(R.string.scan_network);
-                box.setVisibility(View.GONE);
+                scanBox.setVisibility(View.GONE);
+                adapter.setScanning(false);
                 refresh();
             });
         });
     }
 
-    /** Белая заливка тонкой полосы прогресса: ширина = доля от ширины полосы. */
     private void setFill(View fill, View bar, int done) {
         int full = bar.getWidth() - bar.getPaddingLeft() - bar.getPaddingRight();
         fill.getLayoutParams().width = Math.max(0, full * done / 254);
         fill.requestLayout();
     }
 
-    /** Zank: приёмник отвечает на `getName` именем `Brand Model`. */
     private static boolean isZankAlive(String host) {
         ZankClient client = null;
         try {
@@ -603,7 +743,6 @@ public final class MainActivity extends ListActivity {
         }
     }
 
-    /** CetusPlay: тихий UDP-discovery; сервер отвечает 2080, если он установлен на боксе. */
     private static boolean isCetusAlive(String host) {
         CetusClient client = null;
         try {
@@ -634,21 +773,6 @@ public final class MainActivity extends ListActivity {
         }
     }
 
-    private void showLog() {
-        TextView text = new TextView(this);
-        text.setTextSize(11);
-        text.setText(ProtocolLogStore.get().snapshot());
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(text);
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.log_title)
-                .setView(scroll)
-                .setNeutralButton(R.string.clear_log, (d, w) -> ProtocolLogStore.get().clear())
-                .setPositiveButton(android.R.string.ok, null)
-                .show();
-    }
-
-    /** mDNS-обнаружение живёт, только пока список ТВ на экране. */
     private void startDiscovery() {
         if (!discoveries.isEmpty()) {
             return;
@@ -657,7 +781,6 @@ public final class MainActivity extends ListActivity {
         if (nsdManager == null) {
             return;
         }
-        // Старый (v1) и новый (v2) протоколы анонсируются разными service type.
         discover("_androidtvremote._tcp");
         discover("_androidtvremote2._tcp");
     }
@@ -677,7 +800,6 @@ public final class MainActivity extends ListActivity {
         }
     }
 
-    /** NSD разрешает один resolve одновременно — найденные сервисы встают в очередь. */
     private void enqueueResolve(NsdServiceInfo info) {
         synchronized (resolveQueue) {
             resolveQueue.addLast(info);
@@ -712,7 +834,6 @@ public final class MainActivity extends ListActivity {
                             + (address == null ? "no address" : address.getHostAddress())
                             + ":" + resolved.getPort());
                     if (address != null) {
-                        // getHostAddress() сохраняет зону IPv6 link-local — она нужна для подключения.
                         acceptFound(address.getHostAddress(), resolved.getPort(),
                                 resolved.getServiceName(), "mdns");
                     }
@@ -778,17 +899,16 @@ public final class MainActivity extends ListActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        // Обнаружение и проверка адресов — только пока список ТВ на экране.
         scanQueue.setActive(true);
         startDiscovery();
         probeRememberedAddresses();
-        refresh(); // вернулись с пульта — метка «текущий» должна быть актуальной
+        refresh();
     }
 
     @Override
     protected void onPause() {
         scanQueue.setActive(false);
-        scanCancelled = true; // подсеть в фоне не сканируем
+        scanCancelled = true;
         stopDiscovery();
         super.onPause();
     }

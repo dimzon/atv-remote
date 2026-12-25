@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical" android:layout_width="match_parent"
+    android:layout_height="wrap_content" android:paddingBottom="8dp">
+
+    <LinearLayout android:orientation="horizontal" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:minHeight="72dp"
+        android:padding="12dp" android:gravity="center_vertical"
+        android:descendantFocusability="blocksDescendants"
+        android:background="@drawable/glass_outline_capsule">
+
+        <ImageView android:id="@+id/device_icon"
+            android:layout_width="26dp" android:layout_height="26dp"
+            android:layout_marginEnd="12dp" android:contentDescription="@null" />
+
+        <LinearLayout android:orientation="vertical" android:layout_width="0dp"
+            android:layout_weight="1" android:layout_height="wrap_content">
+
+            <LinearLayout android:orientation="horizontal"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:gravity="center_vertical">
+                <TextView android:id="@+id/device_name"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:maxLines="1" android:ellipsize="end"
+                    android:textSize="15sp" android:textStyle="bold"
+                    android:textColor="@color/color_text_primary" />
+                <TextView android:id="@+id/device_badge"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp" android:paddingStart="6dp" android:paddingEnd="6dp"
+                    android:paddingTop="2dp" android:paddingBottom="2dp"
+                    android:background="@drawable/bg_badge"
+                    android:text="@string/current_tv" android:textSize="11sp"
+                    android:textColor="@color/color_accent" android:visibility="gone" />
+            </LinearLayout>
+
+            <TextView android:id="@+id/device_subtitle"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:paddingTop="2dp" android:maxLines="1" android:ellipsize="end"
+                android:textSize="12.5sp" android:textColor="@color/color_text_secondary" />
+        </LinearLayout>
+
+        <ImageButton android:id="@+id/device_menu"
+            android:layout_width="48dp" android:layout_height="48dp"
+            android:padding="12dp" android:src="@drawable/ic_more_vert"
+            android:scaleType="fitCenter"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/menu_desc" />
+    </LinearLayout>
+</LinearLayout>

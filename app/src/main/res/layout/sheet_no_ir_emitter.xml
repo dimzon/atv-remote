@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical" android:layout_width="match_parent"
+    android:layout_height="wrap_content" android:background="@drawable/bg_sheet"
+    android:paddingStart="16dp" android:paddingEnd="16dp"
+    android:paddingBottom="16dp">
+
+    <include layout="@layout/view_sheet_handle" />
+
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:paddingTop="8dp" android:text="@string/ir_no_emitter"
+        android:textSize="16sp" android:textStyle="bold"
+        android:textColor="@color/color_text_primary" />
+
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:paddingTop="8dp" android:textSize="13sp" android:lineSpacingExtra="3dp"
+        android:textColor="@color/color_text_secondary"
+        android:text="@string/ir_emitters_empty_text" />
+
+    <Button android:id="@+id/no_ir_open"
+        style="@style/Widget.Passatizhi.Button"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="16dp" android:text="@string/ir_emitters_title" />
+
+    <Button android:id="@+id/no_ir_cancel"
+        style="@style/Widget.Passatizhi.Button"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="8dp" android:text="@string/cancel" />
+</LinearLayout>

@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical" android:layout_width="match_parent"
+    android:layout_height="wrap_content" android:background="@drawable/bg_sheet"
+    android:paddingStart="16dp" android:paddingEnd="16dp"
+    android:paddingBottom="16dp">
+
+    <include layout="@layout/view_sheet_handle" />
+
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:paddingTop="8dp" android:paddingBottom="8dp"
+        android:text="@string/add_device" android:textSize="16sp" android:textStyle="bold"
+        android:textColor="@color/color_text_primary" />
+
+    <LinearLayout android:id="@+id/sheet_scan"
+        android:orientation="vertical" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:minHeight="64dp"
+        android:gravity="center_vertical" android:paddingTop="10dp" android:paddingBottom="10dp"
+        android:background="?android:attr/selectableItemBackground"
+        android:clickable="true" android:focusable="true">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="@string/scan_find_tv" android:textSize="16sp"
+            android:textColor="@color/color_text_primary" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="@string/add_device_scan_hint" android:textSize="12.5sp"
+            android:textColor="@color/color_text_secondary" />
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/sheet_ip"
+        android:orientation="vertical" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:minHeight="64dp"
+        android:gravity="center_vertical" android:paddingTop="10dp" android:paddingBottom="10dp"
+        android:background="?android:attr/selectableItemBackground"
+        android:clickable="true" android:focusable="true">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="@string/add_tv" android:textSize="16sp"
+            android:textColor="@color/color_text_primary" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="@string/add_device_ip_hint" android:textSize="12.5sp"
+            android:textColor="@color/color_text_secondary" />
+    </LinearLayout>
+
+    <LinearLayout android:id="@+id/sheet_ir"
+        android:orientation="vertical" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:minHeight="64dp"
+        android:gravity="center_vertical" android:paddingTop="10dp" android:paddingBottom="10dp"
+        android:background="?android:attr/selectableItemBackground"
+        android:clickable="true" android:focusable="true">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="@string/add_ir_remote" android:textSize="16sp"
+            android:textColor="@color/color_text_primary" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="@string/add_device_ir_hint" android:textSize="12.5sp"
+            android:textColor="@color/color_text_secondary" />
+    </LinearLayout>
+</LinearLayout>
