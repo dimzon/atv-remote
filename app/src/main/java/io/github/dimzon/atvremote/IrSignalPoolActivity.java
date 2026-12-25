@@ -18,6 +18,8 @@ import android.widget.EditText;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
+import io.github.dimzon.atvremote.ir.IrEmitterManager;
+import io.github.dimzon.atvremote.ir.IrTransport;
 import io.github.dimzon.atvremote.ui.ButtonKeyPickerSheet;
 import java.io.File;
 import java.util.ArrayList;
@@ -39,7 +41,7 @@ public final class IrSignalPoolActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final List<IrPoolSignal> items = new ArrayList<>();
     private IrRemoteStore store;
-    private IrEmitter emitter;
+    private IrTransport emitter;
     private IrRemote target;
     private ListView list;
     private TextView empty;
@@ -57,7 +59,8 @@ public final class IrSignalPoolActivity extends Activity {
         ((TextView) findViewById(R.id.top_title)).setText(R.string.ir_pool_title);
         findViewById(R.id.top_back).setOnClickListener(v -> finish());
         store = new IrRemoteStore(this);
-        emitter = new IrEmitter(this);
+        IrEmitterManager.get().init(this);
+        emitter = IrEmitterManager.get().resolve();
         String uid = getIntent().getStringExtra("uid");
         if (uid == null) {
             finish();
@@ -338,7 +341,7 @@ public final class IrSignalPoolActivity extends Activity {
     protected void onDestroy() {
         destroyed = true;
         if (emitter != null) {
-            emitter.shutdown();
+            emitter = null;
         }
         io.shutdown();
         if (store != null) {

@@ -37,6 +37,7 @@ import io.github.dimzon.atvremote.core.RemoteTvAdb;
 import io.github.dimzon.atvremote.core.RemoteTvUgoos;
 import io.github.dimzon.atvremote.core.TvqaClient;
 import io.github.dimzon.atvremote.core.ZankClient;
+import io.github.dimzon.atvremote.ir.IrEmitterManager;
 import io.github.dimzon.atvremote.ui.ActionSheet;
 import io.github.dimzon.atvremote.ui.AddDeviceSheet;
 import io.github.dimzon.atvremote.ui.DeviceListAdapter;
@@ -119,6 +120,7 @@ public final class MainActivity extends ListActivity {
         settings = new UiSettings(this);
         networkHash = NetworkKey.current(this);
         identity = loadIdentity();
+        IrEmitterManager.get().init(this);
 
         chooser = getIntent().getBooleanExtra("chooser", false);
         titleView = findViewById(R.id.title);
@@ -502,7 +504,8 @@ public final class MainActivity extends ListActivity {
     }
 
     private void openIrClick() {
-        if (!IrEmitter.isAvailable(this)) {
+        IrEmitterManager.get().init(this);
+        if (IrEmitterManager.get().transports().isEmpty()) {
             NoIrEmitterSheet.show(this,
                     () -> startActivity(new Intent(this, IrEmittersActivity.class)));
             return;

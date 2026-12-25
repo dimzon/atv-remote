@@ -23,6 +23,8 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import io.github.dimzon.atvremote.ir.IrEmitterManager;
+import io.github.dimzon.atvremote.ir.IrTransport;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -49,7 +51,7 @@ public final class IrRemoteActivity extends Activity {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private IrRemoteStore store;
-    private IrEmitter emitter;
+    private IrTransport emitter;
     private IrRemote remote;
     private FrameLayout contentHost;
     private ScrollView scrollView;
@@ -133,7 +135,8 @@ public final class IrRemoteActivity extends Activity {
             }
         }
 
-        emitter = new IrEmitter(this);
+        IrEmitterManager.get().init(this);
+        emitter = IrEmitterManager.get().resolve();
         preview = !store.isSaved(uid);
         findViewById(R.id.ir_back).setOnClickListener(v -> finish());
         titleView = findViewById(R.id.ir_title);
@@ -159,6 +162,48 @@ public final class IrRemoteActivity extends Activity {
             showFull = preview || !remote.canShowMini();
             setupSingle();
         }
+        setupEmitterChip();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        emitter = IrEmitterManager.get().resolve();
+        setupEmitterChip();
+    }
+
+    private void setupEmitterChip() {
+        Button chip = findViewById(R.id.ir_emitter_chip);
+        if (chip == null) {
+            return;
+        }
+        IrEmitterManager manager = IrEmitterManager.get();
+        List<IrTransport> transports = manager.transports();
+        chip.setVisibility(transports.size() > 1 ? View.VISIBLE : View.GONE);
+        if (transports.size() <= 1) {
+            return;
+        }
+        chip.setText(getString(R.string.ir_emitter_select) + ": " + manager.displayName(emitter));
+        chip.setOnClickListener(v -> {
+            String[] labels = new String[transports.size() + 1];
+            for (int i = 0; i < transports.size(); i++) {
+                labels[i] = manager.displayName(transports.get(i));
+            }
+            labels[transports.size()] = getString(R.string.ir_emitter_settings);
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.ir_emitter_select)
+                    .setItems(labels, (dialog, which) -> {
+                        if (which == transports.size()) {
+                            startActivity(new Intent(this, IrEmittersActivity.class));
+                            return;
+                        }
+                        new UiSettings(this).setIrDefaultEmitter(transports.get(which).id());
+                        emitter = transports.get(which);
+                        setupEmitterChip();
+                    })
+                    .setNegativeButton(R.string.cancel, null)
+                    .show();
+        });
     }
 
     private void onSaveClicked() {
@@ -1340,9 +1385,7 @@ public final class IrRemoteActivity extends Activity {
             editor.dispose();
             editor = null;
         }
-        if (emitter != null) {
-            emitter.shutdown();
-        }
+        emitter = null;
         if (store != null) {
             if (remote != null) {
                 store.removePreview(remote.uid);

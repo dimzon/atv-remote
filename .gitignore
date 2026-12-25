@@ -11,6 +11,7 @@
 
 # Локальная конфигурация и ключи
 /AGENTS.md
+/openapi.local.json
 local.properties
 *.keystore
 keystore.properties

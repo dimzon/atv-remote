@@ -1,0 +1,351 @@
+/*
+ * ATV Remote — собственный пульт для старого протокола Android TV Remote.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+package io.github.dimzon.atvremote.core.tuya;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import io.github.dimzon.atvremote.core.ProtocolLog;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.Arrays;
+import java.util.Locale;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
+/**
+ * Локальный клиент Tuya LAN: один экземпляр = один ИК-хаб.
+ *
+ * <p>Поддерживаются версии 3.5 (6699/AES-GCM, 3-шаговый handshake) и 3.3
+ * (55AA/AES-ECB + CRC32, без handshake). Проверка связи идёт через HEART_BEAT,
+ * не через DP_QUERY (IR-хабы отклоняют DP_QUERY строкой «json obj data unvalid»).
+ */
+public final class TuyaLanClient implements AutoCloseable {
+    public enum Version {
+        V3_3("3.3"),
+        V3_5("3.5");
+
+        public final String tag;
+
+        Version(String tag) {
+            this.tag = tag;
+        }
+
+        public static Version fromTag(String value) {
+            if ("3.3".equals(value)) {
+                return V3_3;
+            }
+            if ("3.5".equals(value)) {
+                return V3_5;
+            }
+            return null;
+        }
+    }
+
+    public interface Listener {
+        /** Асинхронный DP-пуш устройства (например, DP 202 при обучении). */
+        void onDpsPush(JsonObject dps);
+
+        /** Соединение закрыто (по ошибке или вызовом close()). */
+        void onDisconnected();
+    }
+
+    private static final int DEFAULT_PORT = 6668;
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    private final String host;
+    private final int port;
+    private final String devId;
+    private final byte[] localKey;
+    private final Version version;
+    private final ProtocolLog log;
+    private int connectTimeoutMs = 5000;
+    private int socketTimeoutMs = 4000;
+    private int ackTimeoutMs = 3000;
+    private Listener listener;
+
+    private Socket socket;
+    private InputStream in;
+    private OutputStream out;
+    private byte[] sessionKey;
+    private int seqno = 1;
+    private boolean closed;
+
+    public TuyaLanClient(String host, int port, String devId, String localKey,
+                         Version version, ProtocolLog log) {
+        this.host = host;
+        this.port = port > 0 ? port : DEFAULT_PORT;
+        this.devId = devId == null ? "" : devId;
+        this.localKey = localKey == null ? new byte[0]
+                : localKey.getBytes(StandardCharsets.US_ASCII);
+        this.version = version == null ? Version.V3_5 : version;
+        this.log = log == null ? ProtocolLog.NOOP : log;
+    }
+
+    public void setListener(Listener listener) {
+        this.listener = listener;
+    }
+
+    public void setTimeouts(int connectTimeoutMs, int socketTimeoutMs, int ackTimeoutMs) {
+        this.connectTimeoutMs = connectTimeoutMs;
+        this.socketTimeoutMs = socketTimeoutMs;
+        this.ackTimeoutMs = ackTimeoutMs;
+    }
+
+    public String host() {
+        return host;
+    }
+
+    public String devId() {
+        return devId;
+    }
+
+    public Version version() {
+        return version;
+    }
+
+    public synchronized boolean isConnected() {
+        return socket != null && !socket.isClosed() && sessionKey != null;
+    }
+
+    /** Открывает соединение и (для 3.5) выполняет обмен nonces/HMAC. */
+    public synchronized void connect() throws IOException {
+        if (isConnected()) {
+            return;
+        }
+        if (closed) {
+            throw new IOException("client closed");
+        }
+        closeSocketQuietly();
+        Socket fresh = new Socket();
+        try {
+            fresh.connect(new InetSocketAddress(host, port), connectTimeoutMs);
+            fresh.setSoTimeout(socketTimeoutMs);
+            in = fresh.getInputStream();
+            out = fresh.getOutputStream();
+            socket = fresh;
+            seqno = 1;
+            if (version == Version.V3_5) {
+                handshake35();
+            } else {
+                sessionKey = localKey.clone();
+            }
+            log.log("tuya " + host + ":" + port + " connected v" + version.tag);
+        } catch (IOException e) {
+            closeSocketQuietly();
+            throw e;
+        }
+    }
+
+    private void handshake35() throws IOException {
+        if (localKey.length != 16) {
+            throw new IOException("invalid localKey length: " + localKey.length);
+        }
+        byte[] clientNonce = new byte[16];
+        RANDOM.nextBytes(clientNonce);
+        writeFrame(TuyaFrameCodec.encodeRaw6699(nextSeq(), 0x03, clientNonce, localKey));
+        TuyaFrameCodec.Frame resp = readFrame(localKey, true);
+        if (resp.cmd != 0x04 || resp.retcode != 0 || resp.payload.length < 48) {
+            throw new IOException("handshake step 2 failed (cmd="
+                    + resp.cmd + ", ret=" + resp.retcode + ", len=" + resp.payload.length + ")");
+        }
+        byte[] remoteNonce = Arrays.copyOfRange(resp.payload, 0, 16);
+        byte[] theirHmac = Arrays.copyOfRange(resp.payload, 16, 48);
+        byte[] ourHmac = TuyaFrameCodec.hmacSha256(localKey, clientNonce);
+        if (!MessageDigest.isEqual(ourHmac, theirHmac)) {
+            throw new IOException("handshake HMAC mismatch (check localKey/version)");
+        }
+        writeFrame(TuyaFrameCodec.encodeRaw6699(nextSeq(), 0x05,
+                TuyaFrameCodec.hmacSha256(localKey, remoteNonce), localKey));
+        byte[] xor = new byte[16];
+        for (int i = 0; i < 16; i++) {
+            xor[i] = (byte) (clientNonce[i] ^ remoteNonce[i]);
+        }
+        try {
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(localKey, "AES"),
+                    new GCMParameterSpec(128, Arrays.copyOf(clientNonce, 12)));
+            sessionKey = Arrays.copyOf(cipher.doFinal(xor), 16);
+        } catch (Exception e) {
+            throw new IOException("session key derivation failed", e);
+        }
+    }
+
+    /** Лёгкая проверка доступности и ключа: HEART_BEAT (без ИК-излучения). */
+    public synchronized void probe() throws IOException {
+        connect();
+        String body = "{\"gwId\":\"" + escape(devId) + "\",\"devId\":\"" + escape(devId) + "\"}";
+        byte[] req = version == Version.V3_5
+                ? TuyaFrameCodec.encode6699(nextSeq(), 0x09,
+                        body.getBytes(StandardCharsets.UTF_8), sessionKey, false)
+                : TuyaFrameCodec.encode33(nextSeq(), 0x09,
+                        body.getBytes(StandardCharsets.UTF_8), sessionKey, false);
+        writeFrame(req);
+        TuyaFrameCodec.Frame resp = readFrame(sessionKey, version == Version.V3_5);
+        if (resp.retcode != 0) {
+            throw new IOException("heartbeat rejected: retcode=" + resp.retcode);
+        }
+        log.log("tuya " + host + " probe ok");
+    }
+
+    /** Отправка DPS-объекта (например {"201":"..."}) с ожиданием ACK устройства. */
+    public synchronized void sendDps(JsonObject dps) throws IOException {
+        if (dps == null || dps.size() == 0) {
+            throw new IllegalArgumentException("empty dps");
+        }
+        connect();
+        byte[] req;
+        int cmd;
+        if (version == Version.V3_5) {
+            JsonObject payload = new JsonObject();
+            payload.addProperty("protocol", 5);
+            payload.addProperty("t", System.currentTimeMillis() / 1000L);
+            JsonObject data = new JsonObject();
+            data.add("dps", dps);
+            payload.add("data", data);
+            cmd = 0x0D;
+            req = TuyaFrameCodec.encode6699(nextSeq(), cmd,
+                    payload.toString().getBytes(StandardCharsets.UTF_8), sessionKey, true);
+        } else {
+            cmd = 0x07;
+            req = TuyaFrameCodec.encode33(nextSeq(), cmd,
+                    dps.toString().getBytes(StandardCharsets.UTF_8), sessionKey, true);
+        }
+        writeFrame(req);
+        // После записи команды НЕ повторяем её при таймауте: toggle-команда
+        // (mute/power) может выполниться дважды, если устройство просто не прислало ACK.
+        long deadline = System.currentTimeMillis() + ackTimeoutMs;
+        while (true) {
+            int remain = (int) (deadline - System.currentTimeMillis());
+            if (remain <= 0) {
+                closeSocketQuietly();
+                throw new IOException("no ACK from device (command may have been delivered)");
+            }
+            socket.setSoTimeout(remain);
+            TuyaFrameCodec.Frame resp;
+            try {
+                resp = readFrame(sessionKey, version == Version.V3_5);
+            } catch (SocketTimeoutException e) {
+                closeSocketQuietly();
+                throw new IOException("no ACK from device (command may have been delivered)", e);
+            }
+            if (resp.retcode != 0) {
+                throw new IOException("device rejected command: retcode=" + resp.retcode);
+            }
+            if (resp.cmd == cmd) {
+                deliverPushIfAny(resp.payload);
+                log.log("tuya " + host + " dps ack");
+                return;
+            }
+            deliverPushIfAny(resp.payload);
+        }
+    }
+
+    /** Отправка сырого ИК-паттерна через DP 201 (raw base64, 38 кГц). */
+    public void sendIrRaw(int freqHz, int[] patternUs) throws IOException {
+        sendDps(TuyaIrCodec.wrapDp201(TuyaIrCodec.rawSendJson(patternUs)));
+    }
+
+    /** Отправка кода из облачной базы Tuya (head + compressPulse). */
+    public void sendIrHeadKey(String headHex, String compressPulse) throws IOException {
+        if (headHex == null || compressPulse == null) {
+            throw new IllegalArgumentException("head/key required");
+        }
+        JsonObject inner = new JsonObject();
+        inner.addProperty(TuyaIrCodec.CONTROL, TuyaIrCodec.SEND_IR);
+        inner.addProperty(TuyaIrCodec.HEAD, headHex);
+        inner.addProperty(TuyaIrCodec.KEY1, "0" + compressPulse);
+        inner.addProperty(TuyaIrCodec.TYPE, 0);
+        inner.addProperty(TuyaIrCodec.DELAY, 300);
+        sendDps(TuyaIrCodec.wrapDp201(inner.toString()));
+    }
+
+    public void studyStart() throws IOException {
+        sendDps(TuyaIrCodec.wrapDp201(TuyaIrCodec.simpleCommandJson(TuyaIrCodec.STUDY)));
+    }
+
+    public void studyExit() throws IOException {
+        sendDps(TuyaIrCodec.wrapDp201(TuyaIrCodec.simpleCommandJson(TuyaIrCodec.STUDY_EXIT)));
+    }
+
+    private void deliverPushIfAny(byte[] payload) {
+        Listener l = listener;
+        if (l == null || payload == null || payload.length == 0) {
+            return;
+        }
+        String text = new String(TuyaFrameCodec.stripVersionHeader(payload), StandardCharsets.UTF_8)
+                .replace("\u0000", "").trim();
+        if (!text.startsWith("{")) {
+            return;
+        }
+        try {
+            JsonObject root = JsonParser.parseString(text).getAsJsonObject();
+            JsonObject dps = root.has("dps") && root.get("dps").isJsonObject()
+                    ? root.getAsJsonObject("dps") : null;
+            if (dps != null && dps.size() > 0) {
+                l.onDpsPush(dps);
+            }
+        } catch (RuntimeException ignored) {
+            // Не-JSON ответы (например «json obj data unvalid») их нормальное состояние.
+        }
+    }
+
+    private int nextSeq() {
+        return seqno++ & 0x7FFFFFFF;
+    }
+
+    private void writeFrame(byte[] frame) throws IOException {
+        out.write(frame);
+        out.flush();
+    }
+
+    private TuyaFrameCodec.Frame readFrame(byte[] key, boolean gcm) throws IOException {
+        byte[] raw = TuyaFrameCodec.readRawFrame(in);
+        return TuyaFrameCodec.decodeFromDevice(raw, key, gcm);
+    }
+
+    private void closeSocketQuietly() {
+        if (socket != null) {
+            try {
+                socket.close();
+            } catch (IOException ignored) {
+            }
+        }
+        socket = null;
+        in = null;
+        out = null;
+        sessionKey = null;
+    }
+
+    @Override
+    public synchronized void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        boolean had = socket != null;
+        closeSocketQuietly();
+        if (had && listener != null) {
+            listener.onDisconnected();
+        }
+    }
+
+    private static String escape(String s) {
+        return s.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    public static String versionTag(Version v) {
+        return v == null ? "" : v.tag.toLowerCase(Locale.US);
+    }
+}

@@ -4,6 +4,8 @@
 package io.github.dimzon.atvremote;
 
 import android.app.Activity;
+import io.github.dimzon.atvremote.ir.IrEmitterManager;
+import io.github.dimzon.atvremote.ir.IrTransport;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.os.Bundle;
@@ -44,7 +46,7 @@ public final class IrAutoPickActivity extends Activity {
     private final List<IrCatalog.Item> resultItems = new ArrayList<>();
     private final List<StepState> history = new ArrayList<>();
     private IrRemoteStore store;
-    private IrEmitter emitter;
+    private IrTransport emitter;
     private IrCatalog catalog;
     private String query;
     private TextView status;
@@ -151,7 +153,8 @@ public final class IrAutoPickActivity extends Activity {
         setContentView(R.layout.activity_ir_wizard);
         Insets.apply(this);
         store = new IrRemoteStore(this);
-        emitter = new IrEmitter(this);
+        IrEmitterManager.get().init(this);
+        emitter = IrEmitterManager.get().resolve();
         query = getIntent().getStringExtra("query");
         if (query == null) {
             query = "";
@@ -495,7 +498,7 @@ public final class IrAutoPickActivity extends Activity {
         currentSignal = null;
         signalReady = false;
         if (emitter != null) {
-            emitter.shutdown();
+            emitter = null;
         }
         finish();
     }
@@ -1062,7 +1065,7 @@ public final class IrAutoPickActivity extends Activity {
         setKeepScreenOn(false);
         probeGeneration++;
         if (emitter != null) {
-            emitter.shutdown();
+            emitter = null;
         }
         if (catalog != null) {
             io.execute(catalog::close);
@@ -1074,3 +1077,4 @@ public final class IrAutoPickActivity extends Activity {
         super.onDestroy();
     }
 }
+

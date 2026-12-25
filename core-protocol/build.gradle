@@ -28,10 +28,20 @@ tasks.register('cetusLive', JavaExec) {
     standardInput = System.in
 }
 
-tasks.register('livePair', JavaExec) {
+tasks.register('tuyaLive', JavaExec) {
     group = 'verification'
-    description = 'Pairs with a real TV box and checks the control channel (JVM client, no Android).'
+    description = 'Live Tuya LAN probe/IR test against a real IR hub (reads local credentials file).'
     classpath = sourceSets.test.runtimeClasspath
-    mainClass = 'io.github.dimzon.atvremote.core.LivePair'
+    mainClass = 'io.github.dimzon.atvremote.core.tuya.TuyaLive'
+    workingDir rootDir
+    standardInput = System.in
+}
+
+tasks.register('tuyaOpenApiLive', JavaExec) {
+    group = 'verification'
+    description = 'Live Tuya OpenAPI test (reads local openapi.local.json, never prints secrets).'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'io.github.dimzon.atvremote.core.tuya.TuyaOpenApiLive'
+    workingDir rootDir
     standardInput = System.in
 }

@@ -1,15 +1,123 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:orientation="vertical"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
+    android:layout_width="match_parent" android:layout_height="match_parent"
     android:background="@drawable/bg_remote">
 
     <include layout="@layout/view_top_bar" />
 
-    <TextView android:layout_width="match_parent" android:layout_height="0dp"
-        android:layout_weight="1" android:gravity="center" android:padding="24dp"
-        android:textSize="14sp" android:lineSpacingExtra="4dp"
-        android:textColor="@color/color_text_secondary"
-        android:text="@string/add_ir_emitter_placeholder" />
+    <ScrollView android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:fillViewport="true">
+        <LinearLayout android:orientation="vertical"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:padding="@dimen/screen_padding">
+
+            <RadioGroup android:id="@+id/ir_emitter_mode"
+                android:orientation="horizontal"
+                android:layout_width="match_parent" android:layout_height="wrap_content">
+                <RadioButton android:id="@+id/ir_emitter_mode_cloud"
+                    android:layout_width="0dp" android:layout_weight="1"
+                    android:layout_height="wrap_content"
+                    android:text="@string/ir_emitter_mode_cloud"
+                    android:textColor="@color/color_text_primary"
+                    android:checked="true" />
+                <RadioButton android:id="@+id/ir_emitter_mode_expert"
+                    android:layout_width="0dp" android:layout_weight="1"
+                    android:layout_height="wrap_content"
+                    android:text="@string/ir_emitter_mode_expert"
+                    android:textColor="@color/color_text_primary" />
+            </RadioGroup>
+
+            <LinearLayout android:id="@+id/ir_emitter_cloud_panel"
+                android:orientation="vertical"
+                android:layout_width="match_parent" android:layout_height="wrap_content">
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="@string/ir_emitter_cloud_hint"
+                    android:textSize="12.5sp" android:lineSpacingExtra="3dp"
+                    android:textColor="@color/color_text_secondary"
+                    android:paddingBottom="10dp" />
+
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="@string/ir_emitter_access_id"
+                    android:textAppearance="@style/TextAppearance.Passatizhi.Section" />
+                <EditText android:id="@+id/ir_emitter_access_id"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:singleLine="true" android:inputType="textNoSuggestions"
+                    android:textColor="@color/color_text_primary"
+                    android:background="@drawable/glass_outline_chip"
+                    android:padding="12dp" />
+
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/ir_emitter_access_secret"
+                    android:textAppearance="@style/TextAppearance.Passatizhi.Section" />
+                <EditText android:id="@+id/ir_emitter_access_secret"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:singleLine="true"
+                    android:inputType="textPassword"
+                    android:textColor="@color/color_text_primary"
+                    android:background="@drawable/glass_outline_chip"
+                    android:padding="12dp" />
+
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/ir_emitter_region"
+                    android:textAppearance="@style/TextAppearance.Passatizhi.Section" />
+                <Spinner android:id="@+id/ir_emitter_region"
+                    android:layout_width="match_parent" android:layout_height="48dp" />
+
+                <Button android:id="@+id/ir_emitter_load"
+                    style="@style/Widget.Passatizhi.Button"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/ir_emitter_load" />
+
+                <ListView android:id="@+id/ir_emitter_cloud_list"
+                    android:layout_width="match_parent" android:layout_height="260dp"
+                    android:layout_marginTop="8dp" android:visibility="gone" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/ir_emitter_expert_panel"
+                android:orientation="vertical"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:visibility="gone">
+
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="@string/ir_emitter_name"
+                    android:textAppearance="@style/TextAppearance.Passatizhi.Section" />
+                <EditText android:id="@+id/ir_emitter_name"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:hint="@string/ir_emitter_name_hint"
+                    android:singleLine="true"
+                    android:textColor="@color/color_text_primary"
+                    android:textColorHint="@color/color_text_secondary"
+                    android:background="@drawable/glass_outline_chip"
+                    android:padding="12dp" />
+
+                <FrameLayout android:id="@+id/ir_emitter_config_host"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp" />
+            </LinearLayout>
+
+            <TextView android:id="@+id/ir_emitter_status"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:paddingTop="10dp" android:textSize="13sp"
+                android:textColor="@color/color_text_secondary" />
+        </LinearLayout>
+    </ScrollView>
+
+    <LinearLayout android:orientation="horizontal"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:padding="@dimen/screen_padding">
+        <Button android:id="@+id/ir_emitter_check"
+            style="@style/Widget.Passatizhi.Button"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:layout_marginEnd="6dp"
+            android:text="@string/ir_emitter_check" />
+        <Button android:id="@+id/ir_emitter_save"
+            style="@style/Widget.Passatizhi.Button"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/ir_emitter_save" />
+    </LinearLayout>
 </LinearLayout>
