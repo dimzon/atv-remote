@@ -304,18 +304,36 @@ public final class TuyaLanClient implements AutoCloseable {
             final long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMs);
             String b64 = null;
             boolean interrupted = false;
+            long retryAfterMs = 0;
+            boolean disconnectLogged = false;
             while (b64 == null) {
                 b64 = learnedCodes.poll();
                 if (b64 != null) {
                     break;
                 }
-                if (!isConnected()) {
-                    throw new IOException("connection lost while waiting for IR learning");
+                if (closed) {
+                    throw new IOException("client closed during IR learning");
                 }
-                long remainMs = TimeUnit.NANOSECONDS.toMillis(
-                        deadline - System.nanoTime());
+                long remainMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
                 if (remainMs <= 0) {
                     break;
+                }
+                if (!isConnected() && System.currentTimeMillis() >= retryAfterMs) {
+                    if (!disconnectLogged) {
+                        log.log("tuya " + host
+                                + " disconnected during IR learning, reconnecting");
+                        disconnectLogged = true;
+                    }
+                    try {
+                        // study — состояние хаба, а не сокета: не шлём study повторно,
+                        // иначе переключим его обратно. Просто открываем новый канал.
+                        connect();
+                        retryAfterMs = 0;
+                        disconnectLogged = false;
+                    } catch (IOException e) {
+                        retryAfterMs = System.currentTimeMillis() + 1000;
+                    }
+                    continue;
                 }
                 try {
                     // Короткие срезы: обрыв сокета замечаем сразу, не дожидаясь конца окна.

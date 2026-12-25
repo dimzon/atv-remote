@@ -182,6 +182,80 @@ public class TuyaLanLearnTest {
         }
     }
 
+    @Test
+    public void learnReconnectsWhenHubClosesSocket() throws Exception {
+        AtomicReference<String> learned = new AtomicReference<>();
+        AtomicReference<String> error = new AtomicReference<>();
+        try (ServerSocket server = new ServerSocket(0)) {
+            Thread mock = new Thread(() -> {
+                try {
+                    // Первое соединение: study_exit + study, затем хаб рвёт idle-TCP.
+                    try (Socket s = server.accept()) {
+                        byte[] skey = serverHandshake35(s);
+                        InputStream in = s.getInputStream();
+                        OutputStream out = s.getOutputStream();
+                        for (int i = 0; i < 2; i++) {
+                            TuyaFrameCodec.Frame f = TuyaFrameCodec.decodeFromClient(
+                                    TuyaFrameCodec.readRawFrame(in), skey, true);
+                            if (f.cmd != 0x0D) {
+                                throw new AssertionError("expected study command");
+                            }
+                            out.write(TuyaFrameCodec.encode6699Reply(1001 + i, 0x0D, 0,
+                                    new byte[0], skey, false));
+                        }
+                    }
+                    // Второе соединение: study НЕ повторяется, DP 202 приходит сюда.
+                    try (Socket s = server.accept()) {
+                        byte[] skey = serverHandshake35(s);
+                        InputStream in = s.getInputStream();
+                        OutputStream out = s.getOutputStream();
+                        out.write(TuyaFrameCodec.encode6699Reply(2001, 0x08, 0,
+                                ("{\"dps\":{\"202\":\"" + LEARNED_B64 + "\"}}")
+                                        .getBytes(StandardCharsets.UTF_8), skey, false));
+                        TuyaFrameCodec.Frame exit = TuyaFrameCodec.decodeFromClient(
+                                TuyaFrameCodec.readRawFrame(in), skey, true);
+                        if (exit.cmd != 0x0D) {
+                            throw new AssertionError("expected study_exit after DP 202");
+                        }
+                        out.write(TuyaFrameCodec.encode6699Reply(2002, 0x0D, 0,
+                                new byte[0], skey, false));
+                    }
+                } catch (Throwable e) {
+                    error.set(e.toString());
+                }
+            });
+            mock.setDaemon(true);
+            mock.start();
+            try (TuyaLanClient client = new TuyaLanClient("127.0.0.1", server.getLocalPort(),
+                    DEV_ID, new String(LOCAL_KEY, StandardCharsets.US_ASCII),
+                    TuyaLanClient.Version.V3_5, ProtocolLog.NOOP)) {
+                client.setTimeouts(3000, 3000, 3000);
+                client.connect();
+                learned.set(client.learn(10000, null));
+            }
+            mock.join(3000);
+            assertEquals("mock thread error: " + error.get(), null, error.get());
+            assertEquals(LEARNED_B64, learned.get());
+        }
+    }
+
+    private static byte[] serverHandshake35(Socket s) throws Exception {
+        InputStream in = s.getInputStream();
+        OutputStream out = s.getOutputStream();
+        TuyaFrameCodec.Frame f1 = TuyaFrameCodec.decodeFromClient(
+                TuyaFrameCodec.readRawFrame(in), LOCAL_KEY, true);
+        byte[] step2 = new byte[4 + 16 + 32];
+        System.arraycopy(REMOTE_NONCE, 0, step2, 4, 16);
+        System.arraycopy(TuyaFrameCodec.hmacSha256(LOCAL_KEY, f1.payload), 0, step2, 20, 32);
+        out.write(TuyaFrameCodec.encodeRaw6699(1000, 0x04, step2, LOCAL_KEY));
+        TuyaFrameCodec.Frame f3 = TuyaFrameCodec.decodeFromClient(
+                TuyaFrameCodec.readRawFrame(in), LOCAL_KEY, true);
+        if (f3.cmd != 0x05) {
+            throw new AssertionError("unexpected handshake cmd");
+        }
+        return deriveSession35(f1.payload, REMOTE_NONCE);
+    }
+
     private static String tailJson(byte[] payload) {
         return new String(TuyaFrameCodec.stripVersionHeader(payload), StandardCharsets.UTF_8);
     }
