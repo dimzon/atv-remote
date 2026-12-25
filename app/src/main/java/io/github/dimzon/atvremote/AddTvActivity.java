@@ -59,7 +59,6 @@ public final class AddTvActivity extends Activity {
     private TextView pairSummary;
     private TextView pairHint;
     private TextView pairStatus;
-    private LinearLayout portRow;
     private View stepAddress;
     private View stepProbe;
     private View stepChoose;
@@ -192,7 +191,6 @@ public final class AddTvActivity extends Activity {
         pairSummary = findViewById(R.id.pair_summary);
         pairHint = findViewById(R.id.pair_hint);
         pairStatus = findViewById(R.id.pair_status);
-        portRow = findViewById(R.id.add_port);
         stepAddress = findViewById(R.id.step_address);
         stepProbe = findViewById(R.id.step_probe);
         stepChoose = findViewById(R.id.step_choose);
@@ -204,8 +202,8 @@ public final class AddTvActivity extends Activity {
         btnPairPrimary = findViewById(R.id.btn_pair_primary);
         btnHelp = findViewById(R.id.btn_help);
 
-        advancedToggle.setOnClickListener(v -> portRow.setVisibility(
-                portRow.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        advancedToggle.setOnClickListener(v -> portField.setVisibility(
+                portField.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
         btnCheck.setOnClickListener(v -> onCheck());
         findViewById(R.id.btn_probe_cancel).setOnClickListener(v -> {
             probeGeneration++;

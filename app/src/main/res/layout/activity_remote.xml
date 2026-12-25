@@ -63,6 +63,7 @@
                 android:layout_width="0dp" android:layout_weight="1"
                 android:layout_height="wrap_content" android:layout_marginStart="8dp"
                 android:textSize="12.5sp" android:lineSpacingExtra="2dp"
+                android:maxLines="3" android:ellipsize="end"
                 android:textColor="@color/color_text_primary" />
 
             <TextView android:id="@+id/banner_action1"
@@ -146,16 +147,16 @@
                     android:layout_marginTop="8dp">
                     <Button android:id="@+id/paste_text"
                         style="@style/Widget.Passatizhi.Button"
-                        android:layout_width="0dp" android:layout_weight="1"
+                        android:layout_width="0dp" android:layout_weight="0.8"
                         android:layout_height="wrap_content" android:text="@string/paste_text" />
                     <Button android:id="@+id/send_text"
                         style="@style/Widget.Passatizhi.Button"
-                        android:layout_width="0dp" android:layout_weight="1"
+                        android:layout_width="0dp" android:layout_weight="1.6"
                         android:layout_height="wrap_content" android:layout_marginStart="6dp"
                         android:text="@string/send_text" />
                     <Button android:id="@+id/enter"
                         style="@style/Widget.Passatizhi.Button"
-                        android:layout_width="0dp" android:layout_weight="1"
+                        android:layout_width="0dp" android:layout_weight="0.8"
                         android:layout_height="wrap_content" android:layout_marginStart="6dp"
                         android:text="@string/enter" />
                 </LinearLayout>
