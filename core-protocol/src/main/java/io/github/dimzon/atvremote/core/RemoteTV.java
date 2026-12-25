@@ -236,6 +236,14 @@ public abstract class RemoteTV implements AutoCloseable {
         return true;
     }
 
+    /**
+     * Умеет ли протокол доставлять текст/IME на ТВ (commit/composing text).
+     * UI скрывает вкладку «Клавиатура», если нет.
+     */
+    public boolean supportsText() {
+        return true;
+    }
+
     // ------------------------------------------------------------------ соединение
 
     /** Подключиться (и переподключаться при обрывах, пока пульт активен). */

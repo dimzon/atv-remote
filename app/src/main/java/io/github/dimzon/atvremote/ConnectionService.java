@@ -127,9 +127,26 @@ public final class ConnectionService extends Service {
         }
     }
 
+    /** Снимок текущей сессии для UI (без раскрытия внутренних полей сервиса). */
+    public SessionSnapshot snapshot() {
+        Device device = current;
+        boolean paired = device != null && device.paired;
+        return new SessionSnapshot(device, state, stateText, reconnectInSecondsOf(), paired);
+    }
+
+    private int reconnectInSecondsOf() {
+        RemoteTV tv = remote;
+        return tv == null ? 0 : tv.reconnectInSeconds();
+    }
+
     /** Телевизор, выбранный сейчас; null — никакой. */
     public RemoteTV remote() {
         return remote;
+    }
+
+    /** Активное устройство (становится им только после CONNECTED); null — никакого. */
+    public Device activeDevice() {
+        return current;
     }
 
     @Override
@@ -343,6 +360,7 @@ public final class ConnectionService extends Service {
         device.lastSeen = System.currentTimeMillis();
         device.source = "pair";
         new DeviceRepository(this).upsert(device);
+        LastDeviceStore.set(this, device.uiKey());
     }
 
     /** Ключ ТВ (host:port), к которому сейчас подключаемся; null — nobody не выбран. */

@@ -157,6 +157,12 @@ public final class RemoteTvCetus extends RemoteTV {
         return true; // сервер рисует свой оверлей-курсор (2088), клик — тап (2114)
     }
 
+    /** В CetusPlay нет доставки текста/IME на ТВ. */
+    @Override
+    public boolean supportsText() {
+        return false;
+    }
+
     @Override
     protected void sendMouseMove(float dx, float dy) {
         CetusClient link = client;

@@ -146,6 +146,33 @@ public final class DeviceRepository {
         db.update(TABLE, v, "_id=?", new String[]{String.valueOf(device.id)});
     }
 
+    /** Переименовать ТВ (alias) в списке устройств. */
+    public boolean rename(Device device, String newName) {
+        if (device == null || newName == null) {
+            return false;
+        }
+        String name = newName.trim();
+        if (name.isEmpty()) {
+            return false;
+        }
+        ContentValues v = new ContentValues();
+        v.put("name", name);
+        SQLiteDatabase db = helper.getWritableDatabase();
+        int updated;
+        if (device.fingerprint != null && !device.fingerprint.isEmpty()) {
+            updated = db.update(TABLE, v, "fingerprint=?",
+                    new String[]{device.fingerprint});
+        } else {
+            updated = db.update(TABLE, v, "_id=?",
+                    new String[]{String.valueOf(device.id)});
+        }
+        if (updated > 0) {
+            device.name = name;
+            return true;
+        }
+        return false;
+    }
+
     private List<Device> query(String sql, String[] args) {
         List<Device> result = new ArrayList<>();
         SQLiteDatabase db = helper.getReadableDatabase();

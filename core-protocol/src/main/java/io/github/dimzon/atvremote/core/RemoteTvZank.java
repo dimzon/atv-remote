@@ -100,6 +100,12 @@ public final class RemoteTvZank extends RemoteTV {
         return false;
     }
 
+    /** В Zank нет доставки текста/IME на ТВ (только голосовой запрос не подключён). */
+    @Override
+    public boolean supportsText() {
+        return false;
+    }
+
     // ------------------------------------------------------------------ ввод
 
     @Override
