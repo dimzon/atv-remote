@@ -340,4 +340,15 @@
     <string name="ir_import_error_empty">В архіві немає кнопок пульта</string>
     <string name="ir_import_error_io">Не вдалося відкрити файл</string>
     <string name="ir_import_error_save">Не вдалося зберегти пульт</string>
+    <string name="ir_emitter_share">Поділитися випромінювачем</string>
+    <string name="ir_emitter_import_from_file">Імпортувати випромінювач із файлу</string>
+    <string name="ir_emitter_imported">Випромінювач імпортовано</string>
+    <string name="ir_import_emitter_title">Імпорт ІЧ-випромінювача</string>
+    <string name="ir_import_emitter_type">Тип: %1$s</string>
+    <string name="ir_import_emitter_secrets">Містить ключі підключення</string>
+    <string name="ir_import_emitter_duplicate">Уже є: «%1$s» — дублікат не створюється</string>
+    <string name="ir_import_open_emitters">Відкрити список</string>
+    <string name="ir_import_error_unsupported_driver">Цей тип випромінювача не підтримується цією версією застосунку</string>
+    <string name="ir_import_error_invalid_config">Налаштування випромінювача пошкоджені або неповні</string>
+    <string name="ir_import_error_save_emitter">Не вдалося зберегти випромінювач</string>
 </resources>

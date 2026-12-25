@@ -6,34 +6,21 @@ package io.github.dimzon.atvremote;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipException;
-import java.util.zip.ZipInputStream;
-import java.util.zip.ZipOutputStream;
 
 /**
  * Pure-Java codec for the .pstr IR remote archive (ZIP with manifest.json).
  * No Android dependencies: usable from JVM unit tests.
  */
 public final class IrRemoteArchiveCodec {
-    public static final String MANIFEST_ENTRY = "manifest.json";
-    public static final String ZIP_COMMENT = "PSTR";
-
     public static final long MAX_ARCHIVE_BYTES = 10L * 1024 * 1024;
     public static final int MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
-    public static final int MAX_ENTRIES = 64;
+    public static final int MAX_ENTRIES = IrArchiveEnvelope.MAX_ENTRIES;
     public static final int MAX_BUTTONS = 500;
     public static final int MAX_POOL = 2000;
     public static final int MAX_PATTERN_BYTES = 65536;
@@ -46,32 +33,7 @@ public final class IrRemoteArchiveCodec {
     private IrRemoteArchiveCodec() {
     }
 
-    public static final class ArchiveException extends Exception {
-        public enum Reason {
-            /** Valid ZIP or JSON but not a Passatizhi remote archive. */
-            NOT_OURS,
-            /** Archive was written by a newer app with schemaVersion > current. */
-            NEWER_VERSION,
-            CORRUPT,
-            TOO_BIG,
-            LIMIT,
-            EMPTY
-        }
-
-        public final Reason reason;
-
-        ArchiveException(Reason reason) {
-            super(reason.name());
-            this.reason = reason;
-        }
-
-        ArchiveException(Reason reason, Throwable cause) {
-            super(reason.name(), cause);
-            this.reason = reason;
-        }
-    }
-
-    /** Validated contents of an imported archive. */
+    /** Validated contents of an imported remote archive. */
     public static final class ParsedArchive {
         public final String name;
         public final String brand;
@@ -157,131 +119,69 @@ public final class IrRemoteArchiveCodec {
         Gson gson = new GsonBuilder()
                 .setVersion(IrRemoteArchive.CURRENT_SCHEMA)
                 .create();
-        String json = gson.toJson(archive);
-
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
-            zip.setComment(ZIP_COMMENT);
-            zip.putNextEntry(new ZipEntry(MANIFEST_ENTRY));
-            zip.write(json.getBytes(StandardCharsets.UTF_8));
-            zip.closeEntry();
-        }
-        return bytes.toByteArray();
+        return IrArchiveEnvelope.writeZip(gson.toJson(archive));
     }
 
-    public static ParsedArchive readArchive(InputStream input) throws IOException, ArchiveException {
-        byte[] raw = readBounded(input, MAX_ARCHIVE_BYTES,
-                ArchiveException.Reason.TOO_BIG);
-        byte[] manifest = null;
-        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(raw))) {
-            int entries = 0;
-            ZipEntry entry;
-            while ((entry = zip.getNextEntry()) != null) {
-                if (++entries > MAX_ENTRIES) {
-                    throw new ArchiveException(ArchiveException.Reason.LIMIT);
-                }
-                if (MANIFEST_ENTRY.equals(entry.getName())) {
-                    if (manifest != null) {
-                        throw new ArchiveException(ArchiveException.Reason.CORRUPT);
-                    }
-                    manifest = readBounded(zip, MAX_MANIFEST_BYTES,
-                            ArchiveException.Reason.TOO_BIG);
-                }
-                zip.closeEntry();
-            }
-        } catch (ZipException | EOFException e) {
-            throw new ArchiveException(ArchiveException.Reason.CORRUPT, e);
-        } catch (IllegalArgumentException e) {
-            throw new ArchiveException(ArchiveException.Reason.CORRUPT, e);
-        }
-        if (manifest == null) {
-            throw new ArchiveException(ArchiveException.Reason.NOT_OURS);
-        }
-        return parseManifest(new String(manifest, StandardCharsets.UTF_8));
+    public static ParsedArchive readArchive(InputStream input)
+            throws IOException, IrArchiveException {
+        IrArchiveEnvelope env = IrArchiveEnvelope.read(input,
+                MAX_ARCHIVE_BYTES, MAX_MANIFEST_BYTES);
+        return fromEnvelope(env);
     }
 
-    static ParsedArchive parseManifest(String json) throws ArchiveException {
-        JsonElement rootElement;
-        try {
-            rootElement = JsonParser.parseString(json);
-        } catch (RuntimeException e) {
-            throw new ArchiveException(ArchiveException.Reason.CORRUPT, e);
-        }
-        if (rootElement == null || !rootElement.isJsonObject()) {
-            throw new ArchiveException(ArchiveException.Reason.CORRUPT);
-        }
-        JsonObject root = rootElement.getAsJsonObject();
-        JsonElement formatEl = root.get("format");
-        if (formatEl == null || !formatEl.isJsonPrimitive()
-                || !formatEl.getAsJsonPrimitive().isString()
-                || !IrRemoteArchive.FORMAT.equals(formatEl.getAsString())) {
-            throw new ArchiveException(ArchiveException.Reason.NOT_OURS);
-        }
-        JsonElement versionEl = root.get("schemaVersion");
-        if (versionEl == null || !versionEl.isJsonPrimitive()
-                || !versionEl.getAsJsonPrimitive().isNumber()) {
-            throw new ArchiveException(ArchiveException.Reason.CORRUPT);
-        }
-        double version;
-        try {
-            version = versionEl.getAsDouble();
-        } catch (RuntimeException e) {
-            throw new ArchiveException(ArchiveException.Reason.CORRUPT, e);
-        }
-        if (Double.isNaN(version) || Double.isInfinite(version)
-                || version < 1.0 || version != Math.floor(version)) {
-            throw new ArchiveException(ArchiveException.Reason.CORRUPT);
-        }
-        if (version > IrRemoteArchive.CURRENT_SCHEMA) {
-            throw new ArchiveException(ArchiveException.Reason.NEWER_VERSION);
-        }
-
-        Gson versioned = new GsonBuilder().setVersion(version).create();
+    public static ParsedArchive fromEnvelope(IrArchiveEnvelope env)
+            throws IrArchiveException {
+        env.requireFormatAndVersion(IrRemoteArchive.FORMAT, IrRemoteArchive.CURRENT_SCHEMA);
+        Gson versioned = new GsonBuilder().setVersion(env.schemaVersion).create();
         IrRemoteArchive envelope;
         try {
-            envelope = versioned.fromJson(root, IrRemoteArchive.class);
+            envelope = versioned.fromJson(env.root, IrRemoteArchive.class);
         } catch (RuntimeException e) {
-            throw new ArchiveException(ArchiveException.Reason.CORRUPT, e);
+            throw new IrArchiveException(IrArchiveException.Reason.CORRUPT, e);
         }
         if (envelope == null || envelope.data == null) {
-            throw new ArchiveException(ArchiveException.Reason.CORRUPT);
+            throw new IrArchiveException(IrArchiveException.Reason.CORRUPT);
         }
         IrRemoteArchive.Data data = envelope.data;
-        if (version < IrRemoteArchive.CURRENT_SCHEMA) {
+        if (env.schemaVersion < IrRemoteArchive.CURRENT_SCHEMA) {
             JsonElement dataTree;
             try {
                 dataTree = versioned.toJsonTree(data);
             } catch (RuntimeException e) {
-                throw new ArchiveException(ArchiveException.Reason.CORRUPT, e);
+                throw new IrArchiveException(IrArchiveException.Reason.CORRUPT, e);
             }
             if (dataTree == null || !dataTree.isJsonObject()) {
-                throw new ArchiveException(ArchiveException.Reason.CORRUPT);
+                throw new IrArchiveException(IrArchiveException.Reason.CORRUPT);
             }
-            JsonObject migrated = IrArchiveMigrations.migrate(
-                    dataTree.getAsJsonObject(), version);
+            com.google.gson.JsonObject migrated = IrArchiveMigrations.migrateRemote(
+                    dataTree.getAsJsonObject(), env.schemaVersion);
             Gson current = new GsonBuilder()
                     .setVersion(IrRemoteArchive.CURRENT_SCHEMA).create();
             try {
                 data = current.fromJson(migrated, IrRemoteArchive.Data.class);
             } catch (RuntimeException e) {
-                throw new ArchiveException(ArchiveException.Reason.CORRUPT, e);
+                throw new IrArchiveException(IrArchiveException.Reason.CORRUPT, e);
             }
         }
         return validate(data);
     }
 
-    private static ParsedArchive validate(IrRemoteArchive.Data data) throws ArchiveException {
+    static ParsedArchive parseManifest(String json) throws IrArchiveException {
+        return fromEnvelope(IrArchiveEnvelope.fromJson(json));
+    }
+
+    private static ParsedArchive validate(IrRemoteArchive.Data data) throws IrArchiveException {
         if (data == null) {
-            throw new ArchiveException(ArchiveException.Reason.CORRUPT);
+            throw new IrArchiveException(IrArchiveException.Reason.CORRUPT);
         }
         if (!IrRemoteArchive.PATTERN_ENCODING.equals(data.patternEncoding)) {
-            throw new ArchiveException(ArchiveException.Reason.CORRUPT);
+            throw new IrArchiveException(IrArchiveException.Reason.CORRUPT);
         }
         if (data.buttons == null || data.buttons.isEmpty()) {
-            throw new ArchiveException(ArchiveException.Reason.EMPTY);
+            throw new IrArchiveException(IrArchiveException.Reason.EMPTY);
         }
         if (data.buttons.size() > MAX_BUTTONS) {
-            throw new ArchiveException(ArchiveException.Reason.LIMIT);
+            throw new IrArchiveException(IrArchiveException.Reason.LIMIT);
         }
         Map<String, IrSignal> buttons = new LinkedHashMap<>();
         for (Map.Entry<String, IrRemoteArchive.Signal> entry : data.buttons.entrySet()) {
@@ -289,7 +189,7 @@ public final class IrRemoteArchiveCodec {
             validateKey(key);
             IrRemoteArchive.Signal signal = entry.getValue();
             if (signal == null) {
-                throw new ArchiveException(ArchiveException.Reason.CORRUPT);
+                throw new IrArchiveException(IrArchiveException.Reason.CORRUPT);
             }
             buttons.put(key, decodeSignal(signal.freq, signal.wide, signal.pattern));
         }
@@ -297,7 +197,7 @@ public final class IrRemoteArchiveCodec {
         IrLayout layout = null;
         if (data.layout != null) {
             if (data.layout.rows != null && data.layout.rows.size() > MAX_LAYOUT_ROWS) {
-                throw new ArchiveException(ArchiveException.Reason.LIMIT);
+                throw new IrArchiveException(IrArchiveException.Reason.LIMIT);
             }
             layout = IrLayout.fromSaved(data.layout, buttons.keySet());
         }
@@ -305,15 +205,15 @@ public final class IrRemoteArchiveCodec {
         List<IrPoolSignal> pool = new ArrayList<>();
         if (data.pool != null) {
             if (data.pool.size() > MAX_POOL) {
-                throw new ArchiveException(ArchiveException.Reason.LIMIT);
+                throw new IrArchiveException(IrArchiveException.Reason.LIMIT);
             }
             for (IrRemoteArchive.PoolSignal item : data.pool) {
                 if (item == null) {
-                    throw new ArchiveException(ArchiveException.Reason.CORRUPT);
+                    throw new IrArchiveException(IrArchiveException.Reason.CORRUPT);
                 }
                 IrSignal signal = decodeSignal(item.freq, item.wide, item.pattern);
                 if (item.hint != null && item.hint.length() > MAX_HINT_LEN) {
-                    throw new ArchiveException(ArchiveException.Reason.LIMIT);
+                    throw new IrArchiveException(IrArchiveException.Reason.LIMIT);
                 }
                 pool.add(new IrPoolSignal(signal, item.hint));
             }
@@ -335,59 +235,59 @@ public final class IrRemoteArchiveCodec {
         String templateId = data.templateId == null || data.templateId.isEmpty()
                 ? null : checkText(data.templateId, 32);
         if (data.catalogRemoteId < 0) {
-            throw new ArchiveException(ArchiveException.Reason.CORRUPT);
+            throw new IrArchiveException(IrArchiveException.Reason.CORRUPT);
         }
         return new ParsedArchive(name, brand, model, deviceType, templateId,
                 data.catalogRemoteId, buttons, layout, pool);
     }
 
-    private static String checkText(String value, int maxLen) throws ArchiveException {
+    private static String checkText(String value, int maxLen) throws IrArchiveException {
         if (value == null) {
             return "";
         }
         if (value.length() > maxLen) {
-            throw new ArchiveException(ArchiveException.Reason.LIMIT);
+            throw new IrArchiveException(IrArchiveException.Reason.LIMIT);
         }
         return value;
     }
 
-    private static void validateKey(String key) throws ArchiveException {
+    private static void validateKey(String key) throws IrArchiveException {
         if (key == null || key.isEmpty() || key.length() > MAX_KEY_LEN) {
-            throw new ArchiveException(ArchiveException.Reason.CORRUPT);
+            throw new IrArchiveException(IrArchiveException.Reason.CORRUPT);
         }
         for (int i = 0; i < key.length(); i++) {
             char c = key.charAt(i);
             if (c < 0x20 || c == 0x7f) {
-                throw new ArchiveException(ArchiveException.Reason.CORRUPT);
+                throw new IrArchiveException(IrArchiveException.Reason.CORRUPT);
             }
         }
     }
 
     private static IrSignal decodeSignal(int freq, int wide, String hex)
-            throws ArchiveException {
+            throws IrArchiveException {
         if (freq < MIN_FREQ || freq > MAX_FREQ) {
-            throw new ArchiveException(ArchiveException.Reason.CORRUPT);
+            throw new IrArchiveException(IrArchiveException.Reason.CORRUPT);
         }
         if (wide != 0 && wide != 1) {
-            throw new ArchiveException(ArchiveException.Reason.CORRUPT);
+            throw new IrArchiveException(IrArchiveException.Reason.CORRUPT);
         }
         if (hex == null || (hex.length() & 1) != 0) {
-            throw new ArchiveException(ArchiveException.Reason.CORRUPT);
+            throw new IrArchiveException(IrArchiveException.Reason.CORRUPT);
         }
         int byteLen = hex.length() / 2;
         int width = wide == 0 ? 2 : 4;
         if (byteLen == 0 || byteLen % width != 0) {
-            throw new ArchiveException(ArchiveException.Reason.CORRUPT);
+            throw new IrArchiveException(IrArchiveException.Reason.CORRUPT);
         }
         if (byteLen > MAX_PATTERN_BYTES) {
-            throw new ArchiveException(ArchiveException.Reason.LIMIT);
+            throw new IrArchiveException(IrArchiveException.Reason.LIMIT);
         }
         byte[] raw = new byte[byteLen];
         for (int i = 0; i < byteLen; i++) {
             int hi = hexVal(hex.charAt(i * 2));
             int lo = hexVal(hex.charAt(i * 2 + 1));
             if (hi < 0 || lo < 0) {
-                throw new ArchiveException(ArchiveException.Reason.CORRUPT);
+                throw new IrArchiveException(IrArchiveException.Reason.CORRUPT);
             }
             raw[i] = (byte) ((hi << 4) | lo);
         }
@@ -420,21 +320,5 @@ public final class IrRemoteArchiveCodec {
             out[i * 2 + 1] = HEX[v & 0x0F];
         }
         return new String(out);
-    }
-
-    private static byte[] readBounded(InputStream in, long max, ArchiveException.Reason tooBig)
-            throws IOException, ArchiveException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buffer = new byte[8192];
-        long total = 0;
-        int n;
-        while ((n = in.read(buffer)) != -1) {
-            total += n;
-            if (total > max) {
-                throw new ArchiveException(tooBig);
-            }
-            out.write(buffer, 0, n);
-        }
-        return out.toByteArray();
     }
 }

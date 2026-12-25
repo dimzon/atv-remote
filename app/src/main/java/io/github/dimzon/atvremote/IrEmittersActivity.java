@@ -42,6 +42,9 @@ public final class IrEmittersActivity extends Activity {
         empty = findViewById(R.id.ir_emitters_empty);
         findViewById(R.id.ir_emitters_add).setOnClickListener(
                 v -> startActivityForResult(new Intent(this, AddIrEmitterActivity.class), 1));
+        findViewById(R.id.ir_emitters_import).setOnClickListener(
+                v -> startActivityForResult(new Intent(this, IrImportActivity.class)
+                        .putExtra(IrImportActivity.EXTRA_PICK, true), 2));
         phoneRow.setOnClickListener(v -> {
             settings.setIrDefaultEmitter("phone");
             render();
@@ -86,6 +89,7 @@ public final class IrEmittersActivity extends Activity {
         String[] items = {
                 getString(R.string.ir_emitter_make_active),
                 getString(R.string.ir_emitter_check),
+                getString(R.string.ir_emitter_share),
                 getString(R.string.ir_emitter_edit),
                 getString(R.string.ir_emitter_delete)
         };
@@ -98,10 +102,12 @@ public final class IrEmittersActivity extends Activity {
                     } else if (which == 1) {
                         check(r);
                     } else if (which == 2) {
+                        IrArchiveShare.shareEmitter(this, r);
+                    } else if (which == 3) {
                         Intent i = new Intent(this, AddIrEmitterActivity.class);
                         i.putExtra(AddIrEmitterActivity.EXTRA_UID, r.uid);
                         startActivityForResult(i, 1);
-                    } else if (which == 3) {
+                    } else if (which == 4) {
                         confirmDelete(r);
                     }
                 })

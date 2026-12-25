@@ -140,29 +140,29 @@ public final class IrRemoteArchiveTest {
     @Test
     public void rejectsFutureSchemaVersion() throws Exception {
         String json = "{\"format\":\"passatizhi-remote\",\"schemaVersion\":2.0,\"data\":{}}";
-        assertReason(IrRemoteArchiveCodec.ArchiveException.Reason.NEWER_VERSION, json);
+        assertReason(IrArchiveException.Reason.NEWER_VERSION, json);
     }
 
     @Test
     public void rejectsWrongFormat() throws Exception {
         String json = "{\"format\":\"other-app\",\"schemaVersion\":1.0,\"data\":{}}";
-        assertReason(IrRemoteArchiveCodec.ArchiveException.Reason.NOT_OURS, json);
+        assertReason(IrArchiveException.Reason.NOT_OURS, json);
     }
 
     @Test
     public void rejectsNonIntegerOrOldVersion() throws Exception {
-        assertReason(IrRemoteArchiveCodec.ArchiveException.Reason.CORRUPT,
+        assertReason(IrArchiveException.Reason.CORRUPT,
                 "{\"format\":\"passatizhi-remote\",\"schemaVersion\":1.5,\"data\":{}}");
-        assertReason(IrRemoteArchiveCodec.ArchiveException.Reason.CORRUPT,
+        assertReason(IrArchiveException.Reason.CORRUPT,
                 "{\"format\":\"passatizhi-remote\",\"schemaVersion\":0,\"data\":{}}");
-        assertReason(IrRemoteArchiveCodec.ArchiveException.Reason.CORRUPT,
+        assertReason(IrArchiveException.Reason.CORRUPT,
                 "{\"format\":\"passatizhi-remote\",\"data\":{}}");
     }
 
     @Test
     public void rejectsCorruptJson() throws Exception {
-        assertReason(IrRemoteArchiveCodec.ArchiveException.Reason.CORRUPT, "{not json");
-        assertReason(IrRemoteArchiveCodec.ArchiveException.Reason.CORRUPT,
+        assertReason(IrArchiveException.Reason.CORRUPT, "{not json");
+        assertReason(IrArchiveException.Reason.CORRUPT,
                 "{\"format\":\"passatizhi-remote\",\"schemaVersion\":1.0}");
     }
 
@@ -177,8 +177,8 @@ public final class IrRemoteArchiveTest {
         try {
             IrRemoteArchiveCodec.readArchive(new ByteArrayInputStream(out.toByteArray()));
             fail("expected NOT_OURS");
-        } catch (IrRemoteArchiveCodec.ArchiveException e) {
-            assertEquals(IrRemoteArchiveCodec.ArchiveException.Reason.NOT_OURS, e.reason);
+        } catch (IrArchiveException e) {
+            assertEquals(IrArchiveException.Reason.NOT_OURS, e.reason);
         }
     }
 
@@ -199,33 +199,33 @@ public final class IrRemoteArchiveTest {
     public void rejectsEmptyButtons() throws Exception {
         String json = "{\"format\":\"passatizhi-remote\",\"schemaVersion\":1.0,"
                 + "\"data\":{\"patternEncoding\":\"hex-le\",\"buttons\":{}}}";
-        assertReason(IrRemoteArchiveCodec.ArchiveException.Reason.EMPTY, json);
+        assertReason(IrArchiveException.Reason.EMPTY, json);
     }
 
     @Test
     public void rejectsInvalidSignalsAndEncoding() throws Exception {
         // bad hex
-        assertReason(IrRemoteArchiveCodec.ArchiveException.Reason.CORRUPT,
+        assertReason(IrArchiveException.Reason.CORRUPT,
                 manifestWithOneButton(38000, 0, "zz"));
         // pattern length not divisible by 2 bytes for wide=0
-        assertReason(IrRemoteArchiveCodec.ArchiveException.Reason.CORRUPT,
+        assertReason(IrArchiveException.Reason.CORRUPT,
                 manifestWithOneButton(38000, 0, "010203"));
         // wide=1 requires 4-byte units
-        assertReason(IrRemoteArchiveCodec.ArchiveException.Reason.CORRUPT,
+        assertReason(IrArchiveException.Reason.CORRUPT,
                 manifestWithOneButton(38000, 1, "010203040506"));
         // bad wide flag
-        assertReason(IrRemoteArchiveCodec.ArchiveException.Reason.CORRUPT,
+        assertReason(IrArchiveException.Reason.CORRUPT,
                 manifestWithOneButton(38000, 2, "01000200"));
         // zero/negative/out-of-range carrier
-        assertReason(IrRemoteArchiveCodec.ArchiveException.Reason.CORRUPT,
+        assertReason(IrArchiveException.Reason.CORRUPT,
                 manifestWithOneButton(0, 0, "01000200"));
-        assertReason(IrRemoteArchiveCodec.ArchiveException.Reason.CORRUPT,
+        assertReason(IrArchiveException.Reason.CORRUPT,
                 manifestWithOneButton(9_000_000, 0, "01000200"));
         // wrong pattern encoding tag
         String wrongEncoding = "{\"format\":\"passatizhi-remote\",\"schemaVersion\":1.0,"
                 + "\"data\":{\"patternEncoding\":\"base64\",\"buttons\":{"
                 + "\"power\":{\"f\":38000,\"w\":0,\"p\":\"01000200\"}}}}";
-        assertReason(IrRemoteArchiveCodec.ArchiveException.Reason.CORRUPT, wrongEncoding);
+        assertReason(IrArchiveException.Reason.CORRUPT, wrongEncoding);
     }
 
     @Test
@@ -240,7 +240,7 @@ public final class IrRemoteArchiveTest {
         String json = "{\"format\":\"passatizhi-remote\",\"schemaVersion\":1.0,"
                 + "\"data\":{\"patternEncoding\":\"hex-le\",\"buttons\":{"
                 + buttons + "}}}";
-        assertReason(IrRemoteArchiveCodec.ArchiveException.Reason.LIMIT, json);
+        assertReason(IrArchiveException.Reason.LIMIT, json);
     }
 
     @Test
@@ -249,8 +249,8 @@ public final class IrRemoteArchiveTest {
         try {
             IrRemoteArchiveCodec.readArchive(new ByteArrayInputStream(huge));
             fail("expected TOO_BIG");
-        } catch (IrRemoteArchiveCodec.ArchiveException e) {
-            assertEquals(IrRemoteArchiveCodec.ArchiveException.Reason.TOO_BIG, e.reason);
+        } catch (IrArchiveException e) {
+            assertEquals(IrArchiveException.Reason.TOO_BIG, e.reason);
         }
     }
 
@@ -275,18 +275,18 @@ public final class IrRemoteArchiveTest {
                 + ",\"p\":\"" + pattern + "\"}}}}";
     }
 
-    private static void assertReason(IrRemoteArchiveCodec.ArchiveException.Reason expected,
+    private static void assertReason(IrArchiveException.Reason expected,
                                      String manifestJson) throws Exception {
         try {
             IrRemoteArchiveCodec.parseManifest(manifestJson);
             fail("expected " + expected);
-        } catch (IrRemoteArchiveCodec.ArchiveException e) {
+        } catch (IrArchiveException e) {
             assertEquals(expected, e.reason);
         }
     }
 
     private static IrRemoteArchiveCodec.ParsedArchive readResource(String path)
-            throws IOException, IrRemoteArchiveCodec.ArchiveException {
+            throws IOException, IrArchiveException {
         try (InputStream in = IrRemoteArchiveTest.class.getResourceAsStream(path)) {
             assertNotNull("missing test resource " + path, in);
             return IrRemoteArchiveCodec.readArchive(in);

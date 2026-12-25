@@ -25,6 +25,11 @@ public interface IrDriverFactory {
     /** Безопасная короткая подпись для списка (без ключей и токенов). */
     String summary(String json);
 
+    /** Проверка полноты нормализованного JSON без сетевого I/O. */
+    default boolean isComplete(String json) {
+        return true;
+    }
+
     /** Узнаёт то же физическое устройство (для дедупликации при повторном добавлении). */
     default boolean sameDevice(String a, String b) {
         return false;

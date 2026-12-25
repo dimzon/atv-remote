@@ -448,7 +448,7 @@ public final class MainActivity extends ListActivity {
             layout.sanitize(remote.buttons.keySet());
         }
         List<IrPoolSignal> pool = irStore.loadPool(summary.uid);
-        IrRemoteShare.share(this, remote, layout, pool);
+        IrArchiveShare.shareRemote(this, remote, layout, pool);
     }
 
     private void openIrImport() {

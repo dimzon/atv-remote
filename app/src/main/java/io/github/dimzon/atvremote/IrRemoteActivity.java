@@ -351,7 +351,7 @@ public final class IrRemoteActivity extends Activity {
             layout.sanitize(remote.buttons.keySet());
         }
         List<IrPoolSignal> pool = store.loadPool(remote.uid);
-        IrRemoteShare.share(this, remote, layout, pool);
+        IrArchiveShare.shareRemote(this, remote, layout, pool);
     }
 
     private void openSimilar() {

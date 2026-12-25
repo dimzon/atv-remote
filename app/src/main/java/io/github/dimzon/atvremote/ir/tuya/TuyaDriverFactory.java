@@ -42,6 +42,11 @@ public final class TuyaDriverFactory implements IrDriverFactory {
     }
 
     @Override
+    public boolean isComplete(String json) {
+        return TuyaIrConfig.fromJson(json).isComplete();
+    }
+
+    @Override
     public boolean sameDevice(String a, String b) {
         String da = TuyaIrConfig.fromJson(a).devId.trim();
         String db = TuyaIrConfig.fromJson(b).devId.trim();

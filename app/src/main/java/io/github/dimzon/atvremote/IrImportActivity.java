@@ -14,32 +14,39 @@ import android.widget.Button;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
+import io.github.dimzon.atvremote.ir.IrEmitterImport;
+import io.github.dimzon.atvremote.ir.IrEmitterManager;
+import io.github.dimzon.atvremote.ir.IrEmitterRecord;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
  * Handles incoming .pstr archives from file managers (ACTION_VIEW) and from
- * the in-app "Import remote from file" entry (EXTRA_PICK). Shows a
- * confirmation with remote metadata before saving a fresh UID.
+ * the in-app import entries (EXTRA_PICK). Understands both payload formats:
+ * passatizhi-remote and passatizhi-emitter.
  */
 public final class IrImportActivity extends Activity {
     public static final String EXTRA_PICK = "pick_file";
     private static final int REQ_PICK = 5001;
     private static final int STATE_LOADING = 1;
-    private static final int STATE_CONFIRM = 2;
-    private static final int STATE_ERROR = 3;
+    private static final int STATE_CONFIRM_REMOTE = 2;
+    private static final int STATE_CONFIRM_EMITTER = 3;
+    private static final int STATE_ERROR = 4;
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private TextView topTitle;
     private ProgressBar progress;
     private TextView status;
     private TextView details;
     private Button primary;
     private Button secondary;
-    private IrRemoteArchiveCodec.ParsedArchive pending;
+    private IrRemoteArchiveCodec.ParsedArchive pendingRemote;
+    private IrEmitterImport.Result pendingEmitter;
     private int state = STATE_LOADING;
     private boolean destroyed;
 
@@ -48,22 +55,35 @@ public final class IrImportActivity extends Activity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_ir_import);
         Insets.apply(this);
-        ((TextView) findViewById(R.id.top_title)).setText(R.string.ir_import_title);
+        IrEmitterManager.get().init(this);
+        topTitle = findViewById(R.id.top_title);
+        topTitle.setText(R.string.ir_import_title);
         findViewById(R.id.top_back).setOnClickListener(v -> finish());
         progress = findViewById(R.id.ir_import_progress);
         status = findViewById(R.id.ir_import_status);
         details = findViewById(R.id.ir_import_details);
         primary = findViewById(R.id.ir_import_primary);
         secondary = findViewById(R.id.ir_import_secondary);
-        primary.setOnClickListener(v -> {
-            if (state == STATE_CONFIRM) {
-                importPending();
-            } else if (state == STATE_ERROR) {
-                pickFile();
-            }
-        });
+        primary.setOnClickListener(v -> onPrimaryClicked());
         secondary.setOnClickListener(v -> finish());
         handleIntent(getIntent());
+    }
+
+    private void onPrimaryClicked() {
+        if (state == STATE_CONFIRM_REMOTE) {
+            importPendingRemote();
+        } else if (state == STATE_CONFIRM_EMITTER) {
+            if (pendingEmitter == null) {
+                return;
+            }
+            if (pendingEmitter.isDuplicate()) {
+                openEmittersAndFinish();
+            } else {
+                importPendingEmitter();
+            }
+        } else if (state == STATE_ERROR) {
+            pickFile();
+        }
     }
 
     private void handleIntent(Intent intent) {
@@ -110,34 +130,55 @@ public final class IrImportActivity extends Activity {
     private void loadUri(final Uri uri) {
         showLoading();
         io.execute(() -> {
-            IrRemoteArchiveCodec.ParsedArchive parsed = null;
+            Object result = null;
+            boolean isEmitter = false;
+            boolean emitterError = false;
             int errorRes = 0;
             try (InputStream in = getContentResolver().openInputStream(uri)) {
                 if (in == null) {
                     throw new IOException("No input stream");
                 }
-                parsed = IrRemoteArchiveCodec.readArchive(in);
-            } catch (IrRemoteArchiveCodec.ArchiveException e) {
+                IrArchiveEnvelope env = IrArchiveEnvelope.read(in,
+                        IrRemoteArchiveCodec.MAX_ARCHIVE_BYTES,
+                        IrRemoteArchiveCodec.MAX_MANIFEST_BYTES);
+                if (IrRemoteArchive.FORMAT.equals(env.format)) {
+                    result = IrRemoteArchiveCodec.fromEnvelope(env);
+                } else if (IrEmitterArchive.FORMAT.equals(env.format)) {
+                    emitterError = true;
+                    IrEmitterArchiveCodec.ParsedEmitter parsed =
+                            IrEmitterArchiveCodec.fromEnvelope(env);
+                    List<IrEmitterRecord> existing = IrEmitterManager.get().store().list();
+                    result = IrEmitterImport.resolve(parsed.name, parsed.type,
+                            parsed.configJson(), existing);
+                    isEmitter = true;
+                } else {
+                    throw new IrArchiveException(IrArchiveException.Reason.NOT_OURS);
+                }
+            } catch (IrArchiveException e) {
                 errorRes = messageResFor(e.reason);
             } catch (IOException | SecurityException | IllegalArgumentException e) {
                 errorRes = R.string.ir_import_error_io;
             }
-            final IrRemoteArchiveCodec.ParsedArchive result = parsed;
+            final Object res = result;
+            final boolean emitter = isEmitter;
+            final boolean emitterTitle = emitterError;
             final int error = errorRes;
             ui.post(() -> {
                 if (destroyed || isFinishing()) {
                     return;
                 }
-                if (result != null) {
-                    showConfirm(result);
+                if (res == null) {
+                    showError(error, emitterTitle);
+                } else if (emitter) {
+                    showConfirmEmitter((IrEmitterImport.Result) res);
                 } else {
-                    showError(error);
+                    showConfirmRemote((IrRemoteArchiveCodec.ParsedArchive) res);
                 }
             });
         });
     }
 
-    private int messageResFor(IrRemoteArchiveCodec.ArchiveException.Reason reason) {
+    private int messageResFor(IrArchiveException.Reason reason) {
         switch (reason) {
             case NOT_OURS:
                 return R.string.ir_import_error_not_ours;
@@ -149,6 +190,10 @@ public final class IrImportActivity extends Activity {
                 return R.string.ir_import_error_limits;
             case EMPTY:
                 return R.string.ir_import_error_empty;
+            case UNSUPPORTED_DRIVER:
+                return R.string.ir_import_error_unsupported_driver;
+            case INVALID_CONFIG:
+                return R.string.ir_import_error_invalid_config;
             case CORRUPT:
             default:
                 return R.string.ir_import_error_corrupt;
@@ -157,7 +202,9 @@ public final class IrImportActivity extends Activity {
 
     private void showLoading() {
         state = STATE_LOADING;
-        pending = null;
+        pendingRemote = null;
+        pendingEmitter = null;
+        topTitle.setText(R.string.ir_import_title);
         progress.setVisibility(View.VISIBLE);
         status.setText(R.string.ir_import_reading);
         details.setVisibility(View.GONE);
@@ -168,12 +215,14 @@ public final class IrImportActivity extends Activity {
         secondary.setText(R.string.cancel);
     }
 
-    private void showConfirm(IrRemoteArchiveCodec.ParsedArchive parsed) {
-        state = STATE_CONFIRM;
-        pending = parsed;
+    private void showConfirmRemote(IrRemoteArchiveCodec.ParsedArchive parsed) {
+        state = STATE_CONFIRM_REMOTE;
+        pendingRemote = parsed;
+        pendingEmitter = null;
+        topTitle.setText(R.string.ir_import_title);
         progress.setVisibility(View.GONE);
         status.setText(parsed.name);
-        details.setText(buildDetails(parsed));
+        details.setText(buildRemoteDetails(parsed));
         details.setVisibility(View.VISIBLE);
         primary.setVisibility(View.VISIBLE);
         primary.setEnabled(true);
@@ -182,9 +231,34 @@ public final class IrImportActivity extends Activity {
         secondary.setText(R.string.cancel);
     }
 
+    private void showConfirmEmitter(IrEmitterImport.Result result) {
+        state = STATE_CONFIRM_EMITTER;
+        pendingEmitter = result;
+        pendingRemote = null;
+        topTitle.setText(R.string.ir_import_emitter_title);
+        progress.setVisibility(View.GONE);
+        status.setText(result.name);
+        details.setText(buildEmitterDetails(result));
+        details.setVisibility(View.VISIBLE);
+        primary.setVisibility(View.VISIBLE);
+        primary.setEnabled(true);
+        primary.setText(result.isDuplicate()
+                ? R.string.ir_import_open_emitters : R.string.ir_import_import);
+        secondary.setEnabled(true);
+        secondary.setText(result.isDuplicate()
+                ? R.string.ir_import_close : R.string.cancel);
+    }
+
     private void showError(int messageRes) {
+        showError(messageRes, false);
+    }
+
+    private void showError(int messageRes, boolean emitterTitle) {
         state = STATE_ERROR;
-        pending = null;
+        pendingRemote = null;
+        pendingEmitter = null;
+        topTitle.setText(emitterTitle
+                ? R.string.ir_import_emitter_title : R.string.ir_import_title);
         progress.setVisibility(View.GONE);
         status.setText(messageRes);
         details.setVisibility(View.GONE);
@@ -196,7 +270,7 @@ public final class IrImportActivity extends Activity {
         secondary.setText(R.string.ir_import_close);
     }
 
-    private String buildDetails(IrRemoteArchiveCodec.ParsedArchive parsed) {
+    private String buildRemoteDetails(IrRemoteArchiveCodec.ParsedArchive parsed) {
         StringBuilder sb = new StringBuilder();
         String brandModel = (parsed.brand + " " + parsed.model).trim();
         if (!brandModel.isEmpty()) {
@@ -216,12 +290,27 @@ public final class IrImportActivity extends Activity {
         return sb.toString();
     }
 
-    private void importPending() {
-        if (pending == null || state != STATE_CONFIRM) {
+    private String buildEmitterDetails(IrEmitterImport.Result result) {
+        StringBuilder sb = new StringBuilder();
+        String typeLabel = IrEmitterManager.get().typeLabel(result.type);
+        sb.append(getString(R.string.ir_import_emitter_type, typeLabel));
+        if (!result.summary.isEmpty()) {
+            sb.append(" · ").append(result.summary);
+        }
+        sb.append('\n').append(getString(R.string.ir_import_emitter_secrets));
+        if (result.isDuplicate()) {
+            String existing = result.duplicateName == null ? "" : result.duplicateName;
+            sb.append('\n').append(getString(R.string.ir_import_emitter_duplicate, existing));
+        }
+        return sb.toString();
+    }
+
+    private void importPendingRemote() {
+        if (pendingRemote == null || state != STATE_CONFIRM_REMOTE) {
             return;
         }
-        IrRemoteArchiveCodec.ParsedArchive parsed = pending;
-        pending = null;
+        IrRemoteArchiveCodec.ParsedArchive parsed = pendingRemote;
+        pendingRemote = null;
         primary.setEnabled(false);
         secondary.setEnabled(false);
         String uid = "import-" + UUID.randomUUID();
@@ -247,6 +336,41 @@ public final class IrImportActivity extends Activity {
         } catch (RuntimeException e) {
             showError(R.string.ir_import_error_save);
         }
+    }
+
+    private void importPendingEmitter() {
+        if (pendingEmitter == null || state != STATE_CONFIRM_EMITTER
+                || pendingEmitter.isDuplicate()) {
+            return;
+        }
+        IrEmitterImport.Result result = pendingEmitter;
+        pendingEmitter = null;
+        primary.setEnabled(false);
+        secondary.setEnabled(false);
+        try {
+            IrEmitterManager manager = IrEmitterManager.get();
+            long uid = manager.store().insert(result.name, result.type, result.normalizedJson);
+            if (uid < 0) {
+                throw new IllegalStateException("emit insert failed");
+            }
+            manager.invalidate(uid);
+            UiSettings settings = new UiSettings(this);
+            if (settings.irDefaultEmitter().isEmpty()) {
+                settings.setIrDefaultEmitter(Long.toString(uid));
+            }
+            Toast.makeText(this, R.string.ir_emitter_imported, Toast.LENGTH_SHORT).show();
+            openEmittersAndFinish();
+        } catch (RuntimeException e) {
+            showError(R.string.ir_import_error_save_emitter, true);
+        }
+    }
+
+    private void openEmittersAndFinish() {
+        setResult(RESULT_OK);
+        if (getCallingActivity() == null) {
+            startActivity(new Intent(this, IrEmittersActivity.class));
+        }
+        finish();
     }
 
     @Override
