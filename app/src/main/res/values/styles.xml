@@ -44,6 +44,27 @@
         <item name="android:background">@drawable/glass_outline_chip</item>
     </style>
 
+    <style name="Widget.Passatizhi.Tab" parent="">
+        <item name="android:minHeight">44dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:paddingStart">2dp</item>
+        <item name="android:paddingEnd">2dp</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">@color/color_text_primary</item>
+        <item name="android:background">@drawable/bg_tab</item>
+    </style>
+
+    <style name="Widget.Passatizhi.RailButton" parent="">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:padding">14dp</item>
+        <item name="android:scaleType">fitCenter</item>
+        <item name="android:background">@drawable/glass_outline_chip</item>
+        <item name="android:contentDescription">@null</item>
+    </style>
+
     <style name="Widget.Passatizhi.TopBarButton" parent="">
         <item name="android:layout_width">48dp</item>
         <item name="android:layout_height">48dp</item>

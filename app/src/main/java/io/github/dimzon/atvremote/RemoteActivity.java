@@ -5,137 +5,150 @@ package io.github.dimzon.atvremote;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.app.ProgressDialog;
 import android.content.ActivityNotFoundException;
-import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.ServiceConnection;
-import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
-import android.os.Build;
-import android.speech.RecognizerIntent;
 import android.os.Bundle;
 import android.os.IBinder;
+import android.speech.RecognizerIntent;
 import android.text.Editable;
+import android.text.InputFilter;
+import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import io.github.dimzon.atvremote.core.ImeInfo;
-import java.io.File;
-import java.util.ArrayList;
-import java.util.Locale;
 import io.github.dimzon.atvremote.core.RemoteKey;
 import io.github.dimzon.atvremote.core.RemoteTV;
+import io.github.dimzon.atvremote.ui.DeviceSwitcherSheet;
+import io.github.dimzon.atvremote.ui.ProtocolInfoSheet;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 public final class RemoteActivity extends Activity {
     private static final int REQUEST_MIC = 1;
     private static final int REQUEST_VOICE_RECOGNIZE = 2;
+    private static final int REQ_ADD_TV = 3;
 
     private ConnectionService service;
     private Device current;
     private DeviceRepository repository;
-    private TextView statusView;
-    private TextView titleView;
+    private UiSettings settings;
     private ImageView protoIcon;
-    private TextView imeCaption;
+    private TextView titleView;
+    private View statusBanner;
+    private ProgressBar bannerProgress;
+    private TextView bannerText;
+    private TextView bannerAction1;
+    private TextView bannerAction2;
     private View panelDpad;
-    private View panelMedia;
     private View panelTrackpad;
     private View panelKeyboard;
+    private View panelMedia;
     private LinearLayout pairingPanel;
     private EditText pinField;
+    private TextView pairProtocol;
+    private TextView pairHintText;
+    private TextView pairFormat;
+    private TextView pairStatus;
     private ImageButton voiceButton;
     private EditText textField;
+    private TextView imeCaption;
     private boolean resumed;
-    /** Экран сопряжения уже показан (чтобы не дёргать клавиатуру на каждом тике состояния). */
     private boolean pairVisible;
-    /** Идёт сессия сопряжения (PAIRING) — код с ТВ можно отправлять. */
     private boolean pairSession;
-    /** ТВ сам просит ввод (SHOWIME): текст поля зеркалится на ТВ живьём. */
     private boolean imeSession;
-    /** Оригинал чередует MEDIA_PLAY / MEDIA_PAUSE. */
     private boolean mediaPlaying;
-    /** Действие редактора, которое ТВ просит выполнить кнопкой Enter. */
-    private int imeActionId = 6; // IME_ACTION_DONE
-    /** Защита от эха: программные изменения поля не улетают на ТВ. */
+    private int imeActionId = 6;
     private boolean applying;
-    /** Палец держит микрофон: касание = push-to-talk, отпускание = стоп. */
     private boolean voiceHolding;
-    /** Разрешение на микрофон запрошено именно из push-to-talk. */
     private boolean voicePermissionFromHold;
-    /** Активная вкладка пульта: 0 dpad, 1 трекпад, 2 клавиатура, 3 «пульт». */
     private int currentTab;
-    /** Вкладка, с которой пользователя выдернул SHOWIME; в неё возвращаем после HIDE_IME. */
     private int tabBeforeIme;
-    /** Трекпад в режиме мыши (курсор) вместо жестов — только у supportsMouse()-протоколов. */
     private boolean mouseMode;
-    /** Гиро-мышь: курсор двигается наклоном/поворотом телефона. */
     private boolean gyroMode;
     private GyroMouse gyroMouse;
-    /** Чипы «МЫШЬ» и «ГИРО» на панели трекпада. */
     private View mouseToggle;
     private View gyroToggle;
     private View trackpadModes;
-    /** Обновлятор: защита от повторного нажатия, пока идёт проверка или скачивание. */
-    private boolean updateBusy;
-    /** Обновлятор: диалог прогресса скачивания; закрывается и в onDestroy. */
-    private ProgressDialog updateProgress;
-    /** Обновлятор: статусы сессии PackageInstaller (PENDING_USER_ACTION → системный диалог). */
-    private BroadcastReceiver updateReceiver;
+    private Button modeDpad;
+    private Button modeTrackpad;
+    private Button modeKeyboard;
+    private Button modeMedia;
+    private TextView volumeHint;
+    private boolean volumeHintShown;
+    private final Runnable hideVolumeHint = () -> {
+        if (volumeHint != null) {
+            volumeHint.setVisibility(View.GONE);
+        }
+    };
+    private RemoteTV.State lastState = RemoteTV.State.DISCONNECTED;
+    private String lastStateText = "";
 
-    /** Все колбэки сервиса приходят на главном потоке. */
     private final ConnectionService.Callback serviceCallback = new ConnectionService.Callback() {
         @Override
         public void onState(RemoteTV.State state, String text) {
-            statusView.setText(text);
+            lastState = state;
+            lastStateText = text == null ? "" : text;
             RemoteTV tv = tv();
-            if (tv != null) {
-                // У Cetus/Ugoos/Zank нет голосового канала.
-                voiceButton.setVisibility(tv.supportsVoice() || tv.supportsVoiceSearch()
-                        ? View.VISIBLE : View.GONE);
-                // Трекпад виден всем: где ТВ разбирает жесты сам (supportsTouchpad) — шлём
-                // сырые motion, иначе (v2) — трекпад локальный: жест → клавиша.
-                wireTrackpad(tv);
-            }
+            updateCapabilities(tv);
             boolean pairing = state == RemoteTV.State.PAIRING_REQUIRED
                     || state == RemoteTV.State.PAIRING;
-            pairingPanel.setVisibility(pairing ? View.VISIBLE : View.GONE);
-            if (pairing && !pairVisible) {
-                showDrawer(false);
-                pinField.requestFocus();
-                pinField.post(() -> {
-                    android.view.inputmethod.InputMethodManager imm =
-                            (android.view.inputmethod.InputMethodManager)
-                                    getSystemService(INPUT_METHOD_SERVICE);
-                    if (imm != null) {
-                        imm.showSoftInput(pinField, 0);
+            if (pairing) {
+                if (!pairVisible) {
+                    configurePairOverlay();
+                    pairingPanel.setVisibility(View.VISIBLE);
+                    pinField.requestFocus();
+                    pinField.post(() -> {
+                        InputMethodManager imm = (InputMethodManager)
+                                getSystemService(INPUT_METHOD_SERVICE);
+                        if (imm != null) {
+                            imm.showSoftInput(pinField, 0);
+                        }
+                    });
+                    if (service != null && !service.isPairingActive()) {
+                        service.pair("");
                     }
-                });
-                // Как в оригинале: сессия стартует сама, ТВ сразу показывает код.
-                if (service != null && !service.isPairingActive()) {
-                    service.pair("");
                 }
+                if (state == RemoteTV.State.PAIRING && !pairSession) {
+                    pinField.setText("");
+                }
+                pairSession = state == RemoteTV.State.PAIRING;
+                pairVisible = true;
+                pairStatus.setVisibility(View.VISIBLE);
+                pairStatus.setTextColor(getColor(R.color.color_text_secondary));
+                if (state == RemoteTV.State.PAIRING_REQUIRED) {
+                    pairStatus.setText(lastStateText.isEmpty()
+                            ? getString(R.string.state_pairing_required) : lastStateText);
+                } else {
+                    pairStatus.setText(R.string.state_pairing);
+                }
+            } else {
+                pairVisible = false;
+                pairSession = false;
+                pairingPanel.setVisibility(View.GONE);
             }
-            if (state == RemoteTV.State.PAIRING && !pairSession) {
-                pinField.setText(""); // новый код на ТВ — чистое поле
-            }
-            pairSession = state == RemoteTV.State.PAIRING;
-            pairVisible = pairing;
             if (state == RemoteTV.State.CONNECTED) {
-                clearPin(); // код больше не нужен: поле чистим, клавиатуру прячем
+                clearPin();
             }
+            updateBanner();
         }
 
         @Override
@@ -161,9 +174,6 @@ public final class RemoteActivity extends Activity {
 
         @Override
         public void onShowIme(ImeInfo info) {
-            // ТВ открыл поле ввода: показываем клавиатуру и зеркалим её текст на ТВ.
-            // Запоминаем вкладку, чтобы при закрытии поля вернуть пользователя туда,
-            // откуда он был выдёрнут (иначе свайп по трекпаду «сам» переключал страницы).
             if (!imeSession) {
                 tabBeforeIme = currentTab;
             }
@@ -177,6 +187,7 @@ public final class RemoteActivity extends Activity {
                 imeCaption.setText(getString(R.string.ime_active, field));
             }
             clearTextField();
+            modeKeyboard.setVisibility(View.VISIBLE);
             showPanel(2);
         }
 
@@ -185,7 +196,9 @@ public final class RemoteActivity extends Activity {
             imeSession = false;
             imeCaption.setVisibility(View.GONE);
             clearTextField();
-            showPanel(tabBeforeIme); // вернуть на вкладку до IME, а не безусловно на D-pad
+            int target = tabBeforeIme == 2 ? 0 : tabBeforeIme;
+            showPanel(target);
+            updateCapabilities(tv());
         }
     };
 
@@ -193,15 +206,19 @@ public final class RemoteActivity extends Activity {
         @Override
         public void onServiceConnected(ComponentName name, IBinder binder) {
             service = ((ConnectionService.LocalBinder) binder).service();
+            if (current == null) {
+                current = service.activeDevice();
+            }
             service.register(serviceCallback);
-            // Сервис переживает Activity (поворот экрана): переподключаемся только к другому ТВ.
-            // Цель сервиса — кандидат или активное (target): идущее сопряжение не перезапускаем.
             if (current != null && !current.uiKey().equals(service.targetUiKey())) {
                 service.connect(current);
             }
             if (resumed) {
-                service.setActive(true); // при первом запуске onResume был ещё без сервиса
+                service.setActive(true);
             }
+            showHeader(current);
+            updateCapabilities(tv());
+            updateBanner();
         }
 
         @Override
@@ -216,6 +233,8 @@ public final class RemoteActivity extends Activity {
         setContentView(R.layout.activity_remote);
         Insets.apply(this);
         repository = new DeviceRepository(this);
+        settings = new UiSettings(this);
+        lastStateText = getString(R.string.not_connected);
         String host = getIntent().getStringExtra("host");
         int port = getIntent().getIntExtra("port", 6466);
         String name = getIntent().getStringExtra("name");
@@ -223,50 +242,78 @@ public final class RemoteActivity extends Activity {
         if (host != null) {
             current = new Device(name == null ? host : name, host, port);
             if (protocol != null) {
-                current.protocol = protocol; // ugoos/v2: протокол приходит из строки списка
+                current.protocol = protocol;
             }
             String fingerprint = getIntent().getStringExtra("fingerprint");
             if (fingerprint != null) {
                 current.fingerprint = fingerprint;
             }
-        } else if (!repository.forNetwork(NetworkKey.current(RemoteActivity.this)).isEmpty()) {
-            current = repository.forNetwork(NetworkKey.current(RemoteActivity.this)).get(0);
+        } else if (!repository.forNetwork(NetworkKey.current(this)).isEmpty()) {
+            current = repository.forNetwork(NetworkKey.current(this)).get(0);
         }
+
         titleView = findViewById(R.id.title);
         protoIcon = findViewById(R.id.proto_icon);
         showHeader(current);
 
-        statusView = findViewById(R.id.status);
-        imeCaption = findViewById(R.id.ime_caption);
+        findViewById(R.id.back).setOnClickListener(v -> handleBack());
+        findViewById(R.id.settings).setOnClickListener(
+                v -> startActivity(new Intent(this, SettingsActivity.class)));
+        findViewById(R.id.header_switch).setOnClickListener(v -> showSwitcher());
+
+        statusBanner = findViewById(R.id.status_banner);
+        bannerProgress = findViewById(R.id.banner_progress);
+        bannerText = findViewById(R.id.banner_text);
+        bannerAction1 = findViewById(R.id.banner_action1);
+        bannerAction2 = findViewById(R.id.banner_action2);
+
         panelDpad = findViewById(R.id.dpad);
-        panelMedia = findViewById(R.id.panel_media);
         panelTrackpad = findViewById(R.id.panel_trackpad);
         panelKeyboard = findViewById(R.id.panel_keyboard);
+        panelMedia = findViewById(R.id.panel_media);
+        modeDpad = findViewById(R.id.mode_dpad);
+        modeTrackpad = findViewById(R.id.mode_trackpad);
+        modeKeyboard = findViewById(R.id.mode_keyboard);
+        modeMedia = findViewById(R.id.mode_media);
+        volumeHint = findViewById(R.id.volume_hint);
+
         pairingPanel = findViewById(R.id.panel_pairing);
         pinField = findViewById(R.id.pin);
-        // Клавиатура закрывает кнопки карточки: ОК доступен и как IME-действие.
-        pinField.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        pairProtocol = findViewById(R.id.pair_protocol);
+        pairHintText = findViewById(R.id.pair_hint_text);
+        pairFormat = findViewById(R.id.pair_format);
+        pairStatus = findViewById(R.id.pair_status);
+        pinField.setImeOptions(EditorInfo.IME_ACTION_DONE);
         pinField.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
                 findViewById(R.id.pair).performClick();
                 return true;
             }
             return false;
         });
+
         voiceButton = findViewById(R.id.btn_voice);
         trackpadModes = findViewById(R.id.trackpad_modes);
         mouseToggle = findViewById(R.id.mouse_toggle);
-        mouseToggle.setOnClickListener(v -> toggleMouseMode());
+        mouseToggle.setOnClickListener(v -> {
+            tapHaptic(v);
+            toggleMouseMode();
+        });
         gyroToggle = findViewById(R.id.gyro_toggle);
-        gyroToggle.setOnClickListener(v -> toggleGyroMode());
+        gyroToggle.setOnClickListener(v -> {
+            tapHaptic(v);
+            toggleGyroMode();
+        });
         gyroMouse = new GyroMouse(this, (dx, dy) -> {
             RemoteTV t = tv();
             if (t != null) {
-                t.mouseMove(dx, dy);
+                float scale = settings.gyroSensitivity();
+                t.mouseMove(dx * scale, dy * scale);
             }
         });
+
         textField = findViewById(R.id.text);
-        // Живой ввод: каждое изменение поля (набор, backspace телефона) уходит на ТВ composing-текстом.
+        imeCaption = findViewById(R.id.ime_caption);
         textField.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
@@ -288,91 +335,49 @@ public final class RemoteActivity extends Activity {
             }
         });
 
-        // Гамбургер-меню как в оригинале: Подключение / О программе / Лицензия.
-        findViewById(R.id.menu).setOnClickListener(v -> showDrawer(true));
-        findViewById(R.id.drawer_scrim).setOnClickListener(v -> showDrawer(false));
-        findViewById(R.id.nav_connection).setOnClickListener(v -> {
-            showDrawer(false);
-            Intent chooser = new Intent(this, MainActivity.class);
-            chooser.putExtra("chooser", true);
-            startActivity(chooser);
-        });
-        findViewById(R.id.nav_about).setOnClickListener(v -> {
-            showDrawer(false);
-            showAbout();
-        });
-        findViewById(R.id.nav_license).setOnClickListener(v -> {
-            showDrawer(false);
-            showLicense();
-        });
         findViewById(R.id.pairing_cancel).setOnClickListener(v -> {
             if (service != null) {
                 service.cancelPairing();
             }
-            finish(); // отмена сопряжения: возвращаемся к списку, ничего не переключив
+            openDevices();
         });
 
-        // Обновлятор: сюда PackageInstaller присылает статус сессии установки.
-        updateReceiver = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-                int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -1);
-                if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-                    Intent confirm = Build.VERSION.SDK_INT >= 33
-                            ? intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class)
-                            : intent.getParcelableExtra(Intent.EXTRA_INTENT);
-                    if (confirm != null) {
-                        confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        startActivity(confirm);
-                    }
-                } else if (status != PackageInstaller.STATUS_SUCCESS) {
-                    String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-                    Toast.makeText(RemoteActivity.this,
-                            getString(R.string.update_failed, message == null ? "?" : message),
-                            Toast.LENGTH_SHORT).show();
-                }
-            }
-        };
-        IntentFilter updateFilter = new IntentFilter(UpdateChecker.statusAction(this));
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(updateReceiver, updateFilter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(updateReceiver, updateFilter);
-        }
+        bindService(new Intent(this, ConnectionService.class), connection,
+                Context.BIND_AUTO_CREATE);
 
-        bindService(new Intent(this, ConnectionService.class), connection, Context.BIND_AUTO_CREATE);
         keyButton(R.id.btn_home, RemoteKey.HOME);
         keyButton(R.id.btn_back, RemoteKey.BACK);
         keyButton(R.id.btn_menu, RemoteKey.MENU);
         keyButton(R.id.btn_mute_quick, RemoteKey.MUTE);
-        // Как в оригинале: кнопка чередует MEDIA_PLAY (126) и MEDIA_PAUSE (127).
-        findViewById(R.id.btn_play).setOnClickListener(v -> togglePlayPause());
-        // D-pad как в оригинале: четыре сектора круга и круглая кнопка OK.
+        findViewById(R.id.btn_play).setOnClickListener(v -> {
+            tapHaptic(v);
+            togglePlayPause();
+        });
         ((DpadView) findViewById(R.id.dpad)).setListener((action, keyCode) -> {
             RemoteTV tv = tv();
             if (tv == null) {
                 return;
             }
-            // Удержание сектора = pressAndHold с репитом в ядре. DpadView при
-            // переезде между секторами уже шлёт UP(старый)+DOWN(новый) — подхватываем как есть.
             RemoteKey key = RemoteKey.fromAndroidCode(keyCode);
             if (key == null) {
                 tv.sendKeyEvent(action, keyCode);
             } else if (action == RemoteTV.ACTION_DOWN) {
+                if (settings.hapticsEnabled()) {
+                    Haptics.tap(findViewById(R.id.dpad));
+                }
                 tv.pressAndHold(key);
             } else if (action == RemoteTV.ACTION_UP) {
                 tv.releaseKey(key);
             }
         });
+
         voiceButton.setOnClickListener(v -> toggleVoice());
-        // Телефон: удержание = push-to-talk, как на физическом пульте. Клик оставлен
-        // для DPAD/accessibility (на TV-приставке удержание стиком не различить).
         voiceButton.setOnTouchListener((v, event) -> {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     voiceHolding = true;
                     v.setPressed(true);
-                    v.setAlpha(0.75f); // видно, что кнопка удерживается
+                    v.setAlpha(0.75f);
                     startVoiceHold();
                     return true;
                 case MotionEvent.ACTION_UP:
@@ -387,14 +392,23 @@ public final class RemoteActivity extends Activity {
             }
         });
 
-        findViewById(R.id.mode_dpad).setOnClickListener(v -> showPanel(0));
-        findViewById(R.id.mode_trackpad).setOnClickListener(v -> showPanel(1));
-        findViewById(R.id.mode_keyboard).setOnClickListener(v -> showPanel(2));
-        findViewById(R.id.mode_media).setOnClickListener(v -> showPanel(3));
-        showPanel(0);
+        modeDpad.setOnClickListener(v -> {
+            tapHaptic(v);
+            showPanel(0);
+        });
+        modeTrackpad.setOnClickListener(v -> {
+            tapHaptic(v);
+            showPanel(1);
+        });
+        modeKeyboard.setOnClickListener(v -> {
+            tapHaptic(v);
+            showPanel(2);
+        });
+        modeMedia.setOnClickListener(v -> {
+            tapHaptic(v);
+            showPanel(3);
+        });
 
-        // Медиакнопки и «аппаратные» клавиши: коды из белого списка Google (сервер KEYEVENT
-        // не фильтрует, кроме 177). Mute — в круглой кнопке справа от микрофона.
         Object[][] keys = {
                 {R.id.m_prev, RemoteKey.MEDIA_PREVIOUS}, {R.id.m_rewind, RemoteKey.MEDIA_REWIND},
                 {R.id.m_stop, RemoteKey.MEDIA_STOP},
@@ -415,17 +429,20 @@ public final class RemoteActivity extends Activity {
         for (Object[] key : keys) {
             holdButton(findViewById((Integer) key[0]), (RemoteKey) key[1]);
         }
-        findViewById(R.id.m_play).setOnClickListener(v -> togglePlayPause());
+        findViewById(R.id.m_play).setOnClickListener(v -> {
+            tapHaptic(v);
+            togglePlayPause();
+        });
 
-        EditText text = textField;
         findViewById(R.id.send_text).setOnClickListener(v -> {
-            String value = text.getText().toString();
+            String value = textField.getText().toString();
             RemoteTV tv = tv();
             if (!value.isEmpty() && tv != null) {
-                tv.commitText(value, 1); // завершает composing и ставит текст целиком
+                tv.commitText(value, 1);
                 clearTextField();
             }
         });
+        findViewById(R.id.paste_text).setOnClickListener(v -> pasteIntoField());
         findViewById(R.id.enter).setOnClickListener(v -> {
             RemoteTV tv = tv();
             if (tv != null) {
@@ -433,104 +450,179 @@ public final class RemoteActivity extends Activity {
             }
         });
 
-        findViewById(R.id.pair).setOnClickListener(v -> {
-            String pin = pinField.getText().toString().trim();
-            if (service == null) {
-                return;
-            }
-            if (service.isPairingActive()) {
-                service.submitPin(pin); // сессия уже ждёт код с ТВ
-            } else {
-                // Сессия стартует с пустым кодом: ТВ покажет НОВЫЙ код, его и вводим.
-                service.pair("");
-            }
-        });
+        findViewById(R.id.pair).setOnClickListener(v -> onPairClicked());
+
+        showPanel(mapStartTab(settings.startTab()));
     }
 
-    /** Выдвижное меню слева и затемнение под ним. */
-    private void showDrawer(boolean show) {
-        findViewById(R.id.drawer).setVisibility(show ? View.VISIBLE : View.GONE);
-        findViewById(R.id.drawer_scrim).setVisibility(show ? View.VISIBLE : View.GONE);
+    private static int mapStartTab(int setting) {
+        if (setting == 1) {
+            return 1;
+        }
+        if (setting == 2) {
+            return 3;
+        }
+        return 0;
     }
 
-    /**
-     * Шапка пульта: имя текущего ТВ и знак его протокола.
-     * Без устройства (current == null) остаётся только заголовок «Подключение».
-     */
+    private View trackpad() {
+        return findViewById(R.id.trackpad_view);
+    }
+
+    private RemoteTV tv() {
+        return service == null ? null : service.remote();
+    }
+
+    private void tapHaptic(View view) {
+        if (settings.hapticsEnabled()) {
+            Haptics.tap(view);
+        }
+    }
+
     private void showHeader(Device device) {
         if (titleView != null) {
             titleView.setText(device == null ? getString(R.string.connection) : device.name);
         }
         if (protoIcon != null) {
-            protoIcon.setImageResource(ProtocolIcon.of(device == null ? null : device.protocol));
+            protoIcon.setImageResource(ProtocolIcon.of(
+                    device == null ? null : device.protocol));
             protoIcon.setVisibility(device == null ? View.GONE : View.VISIBLE);
         }
     }
 
-    /** Выбор другого ТВ из «Подключения» (singleTask: сюда приходит новый intent). */
-    @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        setIntent(intent);
-        String host = intent.getStringExtra("host");
-        if (host == null) {
+    private void showSwitcher() {
+        List<Device> devices = repository.forNetwork(NetworkKey.current(this));
+        String currentKey = service != null
+                ? service.currentUiKey()
+                : (current == null ? null : current.uiKey());
+        DeviceSwitcherSheet.show(this, devices, currentKey, new DeviceSwitcherSheet.Listener() {
+            @Override
+            public void onPick(Device device) {
+                connectTo(device);
+            }
+
+            @Override
+            public void onAll() {
+                Intent chooser = new Intent(RemoteActivity.this, MainActivity.class);
+                chooser.putExtra("chooser", true);
+                startActivity(chooser);
+            }
+
+            @Override
+            public void onAdd() {
+                startActivityForResult(new Intent(RemoteActivity.this, AddTvActivity.class),
+                        REQ_ADD_TV);
+            }
+
+            @Override
+            public void onInfo() {
+                ProtocolInfoSheet.show(RemoteActivity.this,
+                        current == null ? "" : ProtocolNames.label(current.protocol), tv());
+            }
+        });
+    }
+
+    private void connectTo(Device device) {
+        if (device == null) {
             return;
         }
-        int port = intent.getIntExtra("port", 6466);
-        String name = intent.getStringExtra("name");
-        Device device = new Device(name == null ? host : name, host, port);
-        String protocol = intent.getStringExtra("protocol");
-        if (protocol != null) {
-            device.protocol = protocol;
-        }
-        String fingerprint = intent.getStringExtra("fingerprint");
-        if (fingerprint != null) {
-            device.fingerprint = fingerprint;
-        }
-        showHeader(device);
-        if (current != null && current.uiKey().equals(device.uiKey())) {
-            return;
-        }
+        boolean same = current != null && device.uiKey().equals(current.uiKey());
         current = device;
+        showHeader(device);
+        if (same && service != null && service.remote() != null
+                && tv() != null && tv().state() == RemoteTV.State.CONNECTED) {
+            return;
+        }
+        pairVisible = false;
+        pairSession = false;
+        pairingPanel.setVisibility(View.GONE);
+        clearPin();
         if (service != null) {
+            service.connect(device);
+        }
+    }
+
+    private void updateBanner() {
+        boolean pairing = lastState == RemoteTV.State.PAIRING_REQUIRED
+                || lastState == RemoteTV.State.PAIRING;
+        if (pairing || lastState == RemoteTV.State.CONNECTED) {
+            statusBanner.setVisibility(View.GONE);
+            return;
+        }
+        statusBanner.setVisibility(View.VISIBLE);
+        bannerText.setText(lastStateText);
+        bannerProgress.setVisibility(lastState == RemoteTV.State.CONNECTING
+                || lastState == RemoteTV.State.RECONNECTING ? View.VISIBLE : View.GONE);
+        bannerAction1.setVisibility(View.GONE);
+        bannerAction2.setVisibility(View.GONE);
+        bannerAction1.setOnClickListener(null);
+        bannerAction2.setOnClickListener(null);
+        int color = R.color.color_text_primary;
+        if (lastState == RemoteTV.State.RECONNECTING) {
+            color = R.color.color_warning;
+            bannerAction1.setVisibility(View.VISIBLE);
+            bannerAction1.setText(R.string.action_switch_tv);
+            bannerAction1.setOnClickListener(v -> showSwitcher());
+        } else if (lastState == RemoteTV.State.CONNECTION_LOST
+                || lastState == RemoteTV.State.FAILED) {
+            color = R.color.color_danger;
+            bannerAction1.setVisibility(View.VISIBLE);
+            bannerAction1.setText(R.string.action_retry);
+            bannerAction1.setOnClickListener(v -> retryConnection());
+            bannerAction2.setVisibility(View.VISIBLE);
+            bannerAction2.setText(R.string.action_switch_tv);
+            bannerAction2.setOnClickListener(v -> showSwitcher());
+        } else if (lastState == RemoteTV.State.DISCONNECTED) {
+            color = R.color.color_text_secondary;
+            bannerAction1.setVisibility(View.VISIBLE);
+            bannerAction1.setText(R.string.connect);
+            bannerAction1.setOnClickListener(v -> {
+                if (current != null) {
+                    connectTo(current);
+                } else {
+                    showSwitcher();
+                }
+            });
+        }
+        bannerText.setTextColor(getColor(color));
+    }
+
+    private void retryConnection() {
+        if (service != null && current != null) {
             service.connect(current);
+        } else {
+            showSwitcher();
         }
     }
 
-    private void showAbout() {
-        String version = "";
-        try {
-            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-        } catch (Exception ignored) {
+    private void updateCapabilities(RemoteTV tv) {
+        boolean voice = tv != null && (tv.supportsVoice() || tv.supportsVoiceSearch());
+        voiceButton.setVisibility(voice ? View.VISIBLE : View.GONE);
+        boolean textAllowed = tv == null || tv.supportsText() || imeSession;
+        modeKeyboard.setVisibility(textAllowed ? View.VISIBLE : View.GONE);
+        if (currentTab == 2 && modeKeyboard.getVisibility() != View.VISIBLE) {
+            showPanel(0);
         }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.about)
-                .setMessage(getString(R.string.about_text) + "\n\n"
-                        + getString(R.string.about_version, version))
-                .setNeutralButton(R.string.check_version, (d, w) -> checkForUpdates())
-                .setNegativeButton(R.string.update, (d, w) -> checkForUpdates())
-                .setPositiveButton(android.R.string.ok, null)
-                .show();
+        wireTrackpad(tv);
+        updateMouseToggle(tv);
     }
 
-    /**
-     * Трекпад = нативные жесты или жесты→клавиши; мышь — отдельный режим (курсор),
-     * включается чипом «МЫШЬ» и только у протоколов с supportsMouse().
-     */
     private void wireTrackpad(RemoteTV tv) {
         if (tv == null) {
             return;
         }
+        TrackpadView pad = (TrackpadView) trackpad();
         if (mouseMode && tv.supportsMouse()) {
-            trackpad().setMouseSender(new TrackpadView.MouseSender() {
+            final float scale = settings.mouseSensitivity();
+            pad.setMouseSender(new TrackpadView.MouseSender() {
                 @Override
                 public void onMove(float dx, float dy) {
                     if (gyroMode) {
-                        return; // в режиме гиро курсор ведёт сенсор, палец только кликает
+                        return;
                     }
                     RemoteTV t = tv();
                     if (t != null) {
-                        t.mouseMove(dx, dy);
+                        t.mouseMove(dx * scale, dy * scale);
                     }
                 }
 
@@ -543,14 +635,14 @@ public final class RemoteActivity extends Activity {
                 }
             });
         } else if (tv.supportsTouchpad()) {
-            trackpad().setSender((action, pointerIds, touches) -> {
+            pad.setSender((action, pointerIds, touches) -> {
                 RemoteTV t = tv();
                 if (t != null) {
                     t.motion(action, pointerIds, touches);
                 }
             });
         } else {
-            trackpad().setKeySender(keyCode -> {
+            pad.setKeySender(keyCode -> {
                 RemoteTV t = tv();
                 if (t == null) {
                     return;
@@ -577,11 +669,13 @@ public final class RemoteActivity extends Activity {
             trackpadModes.setVisibility(show ? View.VISIBLE : View.GONE);
         }
         mouseToggle.setVisibility(show ? View.VISIBLE : View.GONE);
-        mouseToggle.setAlpha(mouseMode ? 1f : 0.55f);
         if (gyroToggle != null) {
             boolean showGyro = show && mouseMode && gyroMouse != null && gyroMouse.available();
             gyroToggle.setVisibility(showGyro ? View.VISIBLE : View.GONE);
-            gyroToggle.setAlpha(gyroMode ? 1f : 0.55f);
+        }
+        mouseToggle.setSelected(mouseMode);
+        if (gyroToggle != null) {
+            gyroToggle.setSelected(gyroMode);
         }
     }
 
@@ -617,64 +711,206 @@ public final class RemoteActivity extends Activity {
         } else {
             gyroMouse.disable();
         }
+        updateMouseToggle(tv());
     }
 
-    private void showLicense() {
-        String text;
-        try (java.io.InputStream in = getResources().openRawResource(R.raw.license)) {
-            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-            byte[] buffer = new byte[8192];
-            int read;
-            while ((read = in.read(buffer)) > 0) {
-                out.write(buffer, 0, read);
-            }
-            text = out.toString("UTF-8");
-        } catch (Exception e) {
-            text = e.toString();
+    private void showPanel(int index) {
+        if (index == 2 && modeKeyboard.getVisibility() != View.VISIBLE) {
+            index = 0;
         }
-        TextView view = new TextView(this);
-        view.setText(text);
-        view.setTextSize(10);
-        int pad = (int) (16 * getResources().getDisplayMetrics().density);
-        view.setPadding(pad, pad, pad, pad);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(view);
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.license)
-                .setView(scroll)
-                .setPositiveButton(android.R.string.ok, null)
-                .show();
+        currentTab = index;
+        panelDpad.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
+        panelTrackpad.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
+        panelKeyboard.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
+        panelMedia.setVisibility(index == 3 ? View.VISIBLE : View.GONE);
+        updateMouseToggle(tv());
+        Button[] tabs = {modeDpad, modeTrackpad, modeKeyboard, modeMedia};
+        for (int i = 0; i < tabs.length; i++) {
+            tabs[i].setSelected(i == index);
+            tabs[i].setTextColor(getColor(i == index
+                    ? R.color.color_accent : R.color.color_text_primary));
+        }
     }
 
-    /** Очистить поле ввода, не запуская зеркалирование. */
+    private void configurePairOverlay() {
+        String protocol = current == null ? null : current.protocol;
+        pairProtocol.setText(current == null ? "" : ProtocolNames.label(protocol));
+        pairHintText.setText(R.string.pairing_hint);
+        int formatRes = pinFormatRes(protocol);
+        if (formatRes != 0) {
+            pairFormat.setText(formatRes);
+            pairFormat.setVisibility(View.VISIBLE);
+        } else {
+            pairFormat.setVisibility(View.GONE);
+        }
+        configurePinInput(protocol);
+        pairStatus.setVisibility(View.GONE);
+        pinField.setText("");
+    }
+
+    private static int pinFormatRes(String protocol) {
+        if (RemoteTV.V2.equals(protocol)) {
+            return R.string.pin_hint_v2;
+        }
+        if (RemoteTV.UGOOS.equals(protocol)) {
+            return R.string.pin_hint_ugoos;
+        }
+        if (RemoteTV.LEGACY.equals(protocol)) {
+            return R.string.pin_hint_v1;
+        }
+        if (RemoteTV.ADB.equals(protocol)) {
+            return R.string.pair_wait_adb;
+        }
+        return 0;
+    }
+
+    private void configurePinInput(String protocol) {
+        if (RemoteTV.V2.equals(protocol) || RemoteTV.UGOOS.equals(protocol)) {
+            pinField.setInputType(InputType.TYPE_CLASS_NUMBER);
+            pinField.setFilters(new InputFilter[]{
+                    new InputFilter.LengthFilter(RemoteTV.V2.equals(protocol) ? 6 : 5)});
+        } else {
+            pinField.setInputType(InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                    | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+            pinField.setFilters(new InputFilter[]{new InputFilter.LengthFilter(4)});
+        }
+    }
+
+    private void onPairClicked() {
+        if (service == null) {
+            return;
+        }
+        if (service.isPairingActive()) {
+            String pin = pinField.getText().toString().trim();
+            if (pin.isEmpty()) {
+                return;
+            }
+            service.submitPin(pin);
+            pairStatus.setVisibility(View.VISIBLE);
+            pairStatus.setTextColor(getColor(R.color.color_text_secondary));
+            pairStatus.setText(R.string.state_pairing);
+        } else {
+            service.pair("");
+        }
+    }
+
+    private void clearPin() {
+        pinField.setText("");
+        InputMethodManager imm =
+                (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(pinField.getWindowToken(), 0);
+        }
+    }
+
     private void clearTextField() {
         applying = true;
         textField.setText("");
         applying = false;
     }
 
-    /** После успешного сопряжения: пустое поле кода и убранная клавиатура. */
-    private void clearPin() {
-        pinField.setText("");
-        android.view.inputmethod.InputMethodManager imm =
-                (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-        if (imm != null) {
-            imm.hideSoftInputFromWindow(pinField.getWindowToken(), 0);
+    private void pasteIntoField() {
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (clipboard == null || !clipboard.hasPrimaryClip()) {
+            return;
+        }
+        ClipData clip = clipboard.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) {
+            return;
+        }
+        CharSequence text = clip.getItemAt(0).coerceToText(this);
+        if (text != null && text.length() > 0) {
+            textField.append(text.toString());
         }
     }
 
-    private TrackpadView trackpad() {
-        return findViewById(R.id.panel_trackpad);
+    private void handleBack() {
+        if (pairVisible && service != null) {
+            service.cancelPairing();
+        }
+        openDevices();
     }
 
-    private RemoteTV tv() {
-        return service == null ? null : service.remote();
+    private void openDevices() {
+        if (isTaskRoot()) {
+            startActivity(new Intent(this, MainActivity.class));
+        }
+        finish();
     }
 
-    /**
-     * Клик (DPAD/accessibility): переключатель, как раньше. На телефоне касание
-     * перехватывает {@link #startVoiceHold()}/{@link #stopVoiceHold()}.
-     */
+    @Override
+    public void onBackPressed() {
+        handleBack();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String host = intent.getStringExtra("host");
+        if (host == null) {
+            return;
+        }
+        int port = intent.getIntExtra("port", 6466);
+        String name = intent.getStringExtra("name");
+        Device device = new Device(name == null ? host : name, host, port);
+        String protocol = intent.getStringExtra("protocol");
+        if (protocol != null) {
+            device.protocol = protocol;
+        }
+        String fingerprint = intent.getStringExtra("fingerprint");
+        if (fingerprint != null) {
+            device.fingerprint = fingerprint;
+        }
+        showHeader(device);
+        if (current != null && current.uiKey().equals(device.uiKey())) {
+            return;
+        }
+        current = device;
+        pairVisible = false;
+        pairSession = false;
+        pairingPanel.setVisibility(View.GONE);
+        clearPin();
+        if (service != null) {
+            service.connect(current);
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_ADD_TV && resultCode == RESULT_OK && data != null) {
+            Device device = new Device(data.getStringExtra("name"),
+                    data.getStringExtra("host"), data.getIntExtra("port", 6466));
+            device.protocol = data.getStringExtra("protocol");
+            device.fingerprint = data.getStringExtra("fingerprint");
+            if (device.name == null || device.name.isEmpty()) {
+                device.name = device.host;
+            }
+            current = device;
+            showHeader(device);
+            pairVisible = false;
+            pairSession = false;
+            pairingPanel.setVisibility(View.GONE);
+            clearPin();
+            updateCapabilities(tv());
+            updateBanner();
+            return;
+        }
+        if (requestCode == REQUEST_VOICE_RECOGNIZE && resultCode == RESULT_OK && data != null) {
+            ArrayList<String> results =
+                    data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+            if (results == null || results.isEmpty()) {
+                return;
+            }
+            String text = results.get(0);
+            if (text != null && !text.trim().isEmpty()) {
+                deliverVoiceQuery(text.trim());
+            }
+        }
+    }
+
     private void toggleVoice() {
         RemoteTV tv = tv();
         if (tv == null) {
@@ -687,7 +923,8 @@ public final class RemoteActivity extends Activity {
         if (tv.isVoiceActive()) {
             tv.stopVoiceSearch();
         } else if (tv.state() == RemoteTV.State.CONNECTED) {
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                    == PackageManager.PERMISSION_GRANTED) {
                 tv.startVoiceSearch();
             } else {
                 voicePermissionFromHold = false;
@@ -696,7 +933,6 @@ public final class RemoteActivity extends Activity {
         }
     }
 
-    /** Палец на кнопке: начинаем сессию и держим её, пока палец не отпустят. */
     private void startVoiceHold() {
         RemoteTV tv = tv();
         if (tv == null || tv.state() != RemoteTV.State.CONNECTED || tv.isVoiceActive()) {
@@ -706,7 +942,8 @@ public final class RemoteActivity extends Activity {
             startPhoneVoiceSearch();
             return;
         }
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED) {
             tv.startVoiceSearch();
         } else {
             voicePermissionFromHold = true;
@@ -714,11 +951,13 @@ public final class RemoteActivity extends Activity {
         }
     }
 
-    /**
-     * Язык распознавания: локаль телефона; но на аппаратах региона RU/BY/UA
-     * с английской локалью (частый случай) спрашиваем по-русски, иначе запрос
-     * уходит английским вразрез с ожиданиями.
-     */
+    private void stopVoiceHold() {
+        RemoteTV tv = tv();
+        if (tv != null && tv.isVoiceActive()) {
+            tv.stopVoiceSearch();
+        }
+    }
+
     private static String voiceLanguageTag() {
         Locale def = Locale.getDefault();
         String country = def.getCountry();
@@ -730,14 +969,9 @@ public final class RemoteActivity extends Activity {
         if (eastSlavicRegion && !eastSlavicLanguage) {
             return "ru-RU";
         }
-        // BCP47-дефис: Google тег с подчёркиванием (ru_RU) не принимает и молча отстаёт на системный.
         return country.isEmpty() ? language : language + "-" + country;
     }
 
-    /**
-     * Голосовой поиск без PCM-канала (ADB): распознаёт системный распознаватель
-     * на телефоне (UI Google), распознанный текст уходит на ТВ запросом ассистенту.
-     */
     private void startPhoneVoiceSearch() {
         RemoteTV tv = tv();
         if (tv == null || tv.state() != RemoteTV.State.CONNECTED) {
@@ -748,7 +982,6 @@ public final class RemoteActivity extends Activity {
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         String languageTag = voiceLanguageTag();
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag);
-        // UI распознавателя на ряде прошивок смотрит именно preference-экстру.
         intent.putExtra("android.speech.extra.LANGUAGE_PREFERENCE", languageTag);
         intent.putExtra(RecognizerIntent.EXTRA_PROMPT, getString(R.string.voice_speak_prompt));
         try {
@@ -758,56 +991,32 @@ public final class RemoteActivity extends Activity {
         }
     }
 
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQUEST_VOICE_RECOGNIZE || resultCode != RESULT_OK || data == null) {
-            return;
-        }
-        ArrayList<String> results = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-        if (results == null || results.isEmpty()) {
-            return;
-        }
-        String text = results.get(0);
-        if (text != null && !text.trim().isEmpty()) {
-            deliverVoiceQuery(text.trim());
-        }
-    }
-
-    /** Распознанный запрос: открываем ассистента на ТВ и кладём текст в его поле. */
     private void deliverVoiceQuery(String text) {
         RemoteTV tv = tv();
         if (tv == null || tv.state() != RemoteTV.State.CONNECTED) {
             return;
         }
         tv.launchAssistant();
-        // Полю ассистента нужно время появиться, иначе текст уйдёт в предыдущее окно.
         voiceButton.postDelayed(() -> {
-            RemoteTV current = tv();
-            if (current != null && current.state() == RemoteTV.State.CONNECTED) {
-                current.commitText(text, 1);
-                current.performEditorAction(6);
+            RemoteTV currentTv = tv();
+            if (currentTv != null && currentTv.state() == RemoteTV.State.CONNECTED) {
+                currentTv.commitText(text, 1);
+                currentTv.performEditorAction(6);
             }
         }, 700);
     }
 
-    /** Палец отпущен/жест отменён: закрываем микрофон и отдаём фразу на распознавание. */
-    private void stopVoiceHold() {
-        RemoteTV tv = tv();
-        if (tv != null && tv.isVoiceActive()) {
-            tv.stopVoiceSearch();
-        }
-    }
-
     @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+                                           int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         RemoteTV tv = tv();
-        if (requestCode == REQUEST_MIC && tv != null && tv.state() == RemoteTV.State.CONNECTED) {
+        if (requestCode == REQUEST_MIC && tv != null
+                && tv.state() == RemoteTV.State.CONNECTED) {
             boolean fromHold = voicePermissionFromHold;
             voicePermissionFromHold = false;
-            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                // Если это был push-to-talk и палец уже отпустили — не начинаем зря.
+            if (grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 if (!fromHold || voiceHolding) {
                     tv.startVoiceSearch();
                 }
@@ -818,28 +1027,16 @@ public final class RemoteActivity extends Activity {
         }
     }
 
-    /** Иконка «дышит» громкостью микрофона, пока ТВ слушает. */
     private void setVoiceLevel(float level) {
         float scale = 1f + 0.25f * level;
         voiceButton.setScaleX(scale);
         voiceButton.setScaleY(scale);
     }
 
-    private String[] deviceNames() {
-        java.util.List<Device> devices = repository.forNetwork(NetworkKey.current(RemoteActivity.this));
-        String[] names = new String[devices.size()];
-        for (int i = 0; i < devices.size(); i++) {
-            names[i] = devices.get(i).name;
-        }
-        return names;
-    }
-
     private void keyButton(int id, RemoteKey key) {
         holdButton(findViewById(id), key);
     }
 
-    /** Кнопка с удержанием как у настоящего пульта: DOWN при касании, автоповтор в ядре
-     *  ({@link RemoteTV#pressAndHold}), UP при отпускании. Касание потребляем всегда — клика нет. */
     private void holdButton(View button, RemoteKey key) {
         button.setOnTouchListener((v, event) -> {
             RemoteTV tv = tv();
@@ -848,6 +1045,7 @@ public final class RemoteActivity extends Activity {
             }
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    tapHaptic(v);
                     tv.pressAndHold(key);
                     v.setPressed(true);
                     return true;
@@ -862,21 +1060,6 @@ public final class RemoteActivity extends Activity {
         });
     }
 
-    private void showPanel(int index) {
-        currentTab = index;
-        panelDpad.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
-        panelTrackpad.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
-        updateMouseToggle(tv());
-        panelKeyboard.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
-        panelMedia.setVisibility(index == 3 ? View.VISIBLE : View.GONE);
-        // Активный таб — светлее (state_selected в glass_outline_chip).
-        int[] tabs = {R.id.mode_dpad, R.id.mode_trackpad, R.id.mode_keyboard, R.id.mode_media};
-        for (int i = 0; i < tabs.length; i++) {
-            findViewById(tabs[i]).setSelected(i == index);
-        }
-    }
-
-    /** Оригинал чередует MEDIA_PLAY (126) и MEDIA_PAUSE (127). */
     private void togglePlayPause() {
         RemoteTV tv = tv();
         if (tv != null) {
@@ -887,20 +1070,27 @@ public final class RemoteActivity extends Activity {
         }
     }
 
-    /**
-     * Фишка оригинала (CoreRemoteActivity.onKeyDown/onKeyUp): аппаратные кнопки громкости
-     * телефона управляют ТВ. DOWN и UP пересылаются отдельно, громкость телефона не меняется.
-     */
+    private void flashVolumeHint() {
+        if (volumeHintShown || volumeHint == null) {
+            return;
+        }
+        volumeHintShown = true;
+        volumeHint.removeCallbacks(hideVolumeHint);
+        volumeHint.setVisibility(View.VISIBLE);
+        volumeHint.postDelayed(hideVolumeHint, 900);
+    }
+
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         RemoteTV tv = tv();
-        if (isVolumeKey(keyCode) && tv != null && tv.state() == RemoteTV.State.CONNECTED) {
-            // Телефонный репит не форвардим: ядро само повторяет с темпом протокола
-            // (у ADB — по фактической скорости бокса), без очереди и дрейфа после отпускания.
+        if (isVolumeKey(keyCode) && tv != null
+                && tv.state() == RemoteTV.State.CONNECTED
+                && settings.volumeKeysControlTv()) {
             if (event.getRepeatCount() == 0) {
                 RemoteKey key = RemoteKey.fromAndroidCode(keyCode);
                 if (key != null) {
                     tv.pressAndHold(key);
+                    flashVolumeHint();
                 }
             }
             return true;
@@ -911,7 +1101,7 @@ public final class RemoteActivity extends Activity {
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent event) {
         RemoteTV tv = tv();
-        if (isVolumeKey(keyCode) && tv != null && tv.state() == RemoteTV.State.CONNECTED) {
+        if (isVolumeKey(keyCode) && tv != null && settings.volumeKeysControlTv()) {
             RemoteKey key = RemoteKey.fromAndroidCode(keyCode);
             if (key != null) {
                 tv.releaseKey(key);
@@ -922,7 +1112,8 @@ public final class RemoteActivity extends Activity {
     }
 
     private static boolean isVolumeKey(int keyCode) {
-        return keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN;
+        return keyCode == KeyEvent.KEYCODE_VOLUME_UP
+                || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN;
     }
 
     @Override
@@ -932,8 +1123,6 @@ public final class RemoteActivity extends Activity {
         if (gyroMode && gyroMouse != null) {
             gyroMouse.enable();
         }
-        // Экран пульта активен: ТВ включает свой IME для ввода с телефона и начинает
-        // проверять связь пингами каждые ~5 с (заодно это наш индикатор «ТВ жив»).
         if (service != null) {
             service.setActive(true);
         }
@@ -956,126 +1145,10 @@ public final class RemoteActivity extends Activity {
         if (gyroMouse != null) {
             gyroMouse.disable();
         }
-        if (updateReceiver != null) {
-            try {
-                unregisterReceiver(updateReceiver);
-            } catch (IllegalArgumentException ignored) {
-                // уже разрегистрирован
-            }
-        }
-        if (updateProgress != null) {
-            updateProgress.dismiss();
-            updateProgress = null;
-        }
         if (service != null) {
             service.unregister(serviceCallback);
         }
         unbindService(connection);
         super.onDestroy();
-    }
-
-    private String currentVersion() {
-        try {
-            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-        } catch (Exception e) {
-            return "";
-        }
-    }
-
-    /**
-     * Обновлятор: проверить GitHub Releases, предложить свежую версию, скачать и отдать
-     * в PackageInstaller. Обе кнопки «О программе» (проверить/обновить) идут этим путём.
-     */
-    private void checkForUpdates() {
-        if (updateBusy) {
-            return;
-        }
-        updateBusy = true;
-        String version = currentVersion();
-        new Thread(() -> {
-            UpdateChecker.UpdateInfo found = null;
-            String failure = null;
-            try {
-                found = UpdateChecker.check(version);
-            } catch (Exception e) {
-                failure = String.valueOf(e.getMessage());
-            }
-            final UpdateChecker.UpdateInfo info = found;
-            final String problem = failure;
-            runOnUiThread(() -> {
-                updateBusy = false;
-                if (isFinishing()) {
-                    return;
-                }
-                if (problem != null) {
-                    Toast.makeText(this, getString(R.string.update_failed, problem),
-                            Toast.LENGTH_SHORT).show();
-                } else if (info == null) {
-                    Toast.makeText(this, R.string.update_up_to_date, Toast.LENGTH_SHORT).show();
-                } else {
-                    long mb = (info.sizeBytes + 1048575) / 1048576;
-                    new AlertDialog.Builder(this)
-                            .setTitle(R.string.update)
-                            .setMessage(getString(R.string.update_available,
-                                    info.versionName, (int) mb))
-                            .setPositiveButton(R.string.update,
-                                    (d, w) -> downloadUpdate(info))
-                            .setNegativeButton(R.string.cancel, null)
-                            .show();
-                }
-            });
-        }, "atv-update").start();
-    }
-
-    private void downloadUpdate(final UpdateChecker.UpdateInfo info) {
-        if (updateBusy) {
-            return;
-        }
-        updateBusy = true;
-        @SuppressWarnings("deprecation")
-        ProgressDialog progress = new ProgressDialog(this);
-        updateProgress = progress;
-        progress.setTitle(R.string.update_downloading);
-        progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
-        progress.setMax(100);
-        progress.setCanceledOnTouchOutside(false);
-        progress.show();
-        new Thread(() -> {
-            File ready = null;
-            String failure = null;
-            try {
-                ready = UpdateChecker.download(this, info, percent -> runOnUiThread(() -> {
-                    ProgressDialog p = updateProgress;
-                    if (p != null) {
-                        p.setProgress(percent);
-                    }
-                }));
-            } catch (Exception e) {
-                failure = String.valueOf(e.getMessage());
-            }
-            final File apk = ready;
-            final String problem = failure;
-            runOnUiThread(() -> {
-                updateBusy = false;
-                if (updateProgress != null) {
-                    updateProgress.dismiss();
-                    updateProgress = null;
-                }
-                if (isFinishing()) {
-                    return;
-                }
-                if (problem != null || apk == null) {
-                    Toast.makeText(this, getString(R.string.update_failed,
-                            problem == null ? "?" : problem), Toast.LENGTH_SHORT).show();
-                } else {
-                    try {
-                        UpdateChecker.install(this, apk, UpdateChecker.statusAction(this));
-                    } catch (Exception e) {
-                        Toast.makeText(this, getString(R.string.update_failed,
-                                String.valueOf(e.getMessage())), Toast.LENGTH_SHORT).show();
-                    }
-                }
-            });
-        }, "atv-download").start();
     }
 }

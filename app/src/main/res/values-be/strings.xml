@@ -250,4 +250,16 @@
     <string name="settings_check_updates">Праверыць абнаўленні</string>
     <string name="settings_checking_updates">Правяраем абнаўленні…</string>
     <string name="settings_downloading">Спампоўка абнаўлення…</string>
+    <string name="paste_text">Уставіць</string>
+    <string name="volume_tv_hint">Гучнасць ТВ</string>
+    <string name="action_switch_tv">Змяніць ТВ</string>
+    <string name="switcher_title">Тэлевізары</string>
+    <string name="switcher_empty">Няма захаваных ТВ</string>
+    <string name="switcher_all">Усе ТВ…</string>
+    <string name="switcher_add">Дадаць ТВ…</string>
+    <string name="switcher_info">Пра падключэнне і магчымасці…</string>
+    <string name="proto_info_voice">Галасавы пошук</string>
+    <string name="proto_info_text">Увод тэксту</string>
+    <string name="proto_info_mouse">Мыш / курсор</string>
+    <string name="proto_info_trackpad">Трэкпад</string>
 </resources>

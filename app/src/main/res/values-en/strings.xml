@@ -250,4 +250,16 @@
     <string name="settings_check_updates">Check for updates</string>
     <string name="settings_checking_updates">Checking for updates…</string>
     <string name="settings_downloading">Downloading update…</string>
+    <string name="paste_text">Paste</string>
+    <string name="volume_tv_hint">TV volume</string>
+    <string name="action_switch_tv">Switch TV</string>
+    <string name="switcher_title">Televisions</string>
+    <string name="switcher_empty">No saved TVs</string>
+    <string name="switcher_all">All TVs…</string>
+    <string name="switcher_add">Add TV…</string>
+    <string name="switcher_info">About connection and capabilities…</string>
+    <string name="proto_info_voice">Voice search</string>
+    <string name="proto_info_text">Text input</string>
+    <string name="proto_info_mouse">Mouse / cursor</string>
+    <string name="proto_info_trackpad">Trackpad</string>
 </resources>
