@@ -46,7 +46,8 @@ public final class LivePair {
             "Usage: livePair --host <ip> [--port 6466] [--identity file] [--pin-file file]\n"
             + "                [--pin-timeout 120] [--name name] [--no-pair] [--key keyCode]\n"
             + "                [--keys csv] [--key-delay ms]\n"
-            + "                [--swipe dx,dy] [--mouse dx,dy] [--click] [--wheel n] [--interactive] [--hold seconds]\n"
+            + "                [--swipe dx,dy] [--mouse dx,dy] [--moves dx,dy;dx,dy...] [--click] [--wheel n]\n"
+            + "                [--interactive] [--hold seconds]\n"
             + "                [--voice [--voice-wav file.wav]] [--compose text] [--protocol v1|v2|ugoos|cetus|zank|adb|droidmote]";
 
     /** Флаги без значения; остальные опции — «--ключ значение». */
@@ -136,6 +137,21 @@ public final class LivePair {
             float dy = Float.parseFloat(parts[1].trim());
             tv.mouseMove(dx, dy);
             System.out.println("MOUSE moved: " + dx + "," + dy);
+        }
+        String moves = args.get("--moves");
+        if (moves != null) {
+            // Несколько mouseMove подряд: RemoteTV.mouseMove схлопывает их в один
+            // пакет, пока executor не забрал предыдущий (проверка батчинга живьём).
+            for (String part : moves.split(";")) {
+                if (part.trim().isEmpty()) {
+                    continue;
+                }
+                String[] pair = part.split(",");
+                float dx = Float.parseFloat(pair[0].trim());
+                float dy = Float.parseFloat(pair[1].trim());
+                tv.mouseMove(dx, dy);
+            }
+            System.out.println("MOUSE batch queued: " + moves);
         }
         if (args.containsKey("--click")) {
             tv.mouseClick();
