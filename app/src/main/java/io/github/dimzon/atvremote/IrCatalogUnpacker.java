@@ -40,11 +40,11 @@ public final class IrCatalogUnpacker {
     public static final String ASSET_LAYOUTS = "ir/layouts.json";
 
     /** Bump when the bundled catalog asset changes. */
-    public static final int CATALOG_VERSION = 8;
+    public static final int CATALOG_VERSION = 9;
 
-    private static final long UNPACKED_SIZE = 84115456L;
+    private static final long UNPACKED_SIZE = 122765312L;
     private static final String UNPACKED_SHA256 =
-            "5571d2f50f39a2ecbcf39d5f60312ae0951d5c3fde7024ffb7258ca3fdb74c76";
+            "00d5facaef2896eea147f0b48e6818e0108c63d63c73fcd06899d91168ce21dd";
     private static final String META_TEXT =
             CATALOG_VERSION + " " + UNPACKED_SIZE + " " + UNPACKED_SHA256;
     private static final long FREE_SPACE_MARGIN = 8L * 1024 * 1024;
