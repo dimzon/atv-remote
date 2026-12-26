@@ -369,7 +369,7 @@
     <string name="ir_learn_success">Сігнал атрыманы</string>
     <string name="ir_learn_failed">Не ўдалося злавіць сігнал</string>
     <string name="ir_learn_unsupported">Гэты выпраменьвальнік не падтрымлівае навучанне</string>
-    <string name="ir_learn_unsupported_hint">Выберыце сеткавы ІК-выпраменьвальнік, напрыклад Tuya.</string>
+    <string name="ir_learn_unsupported_hint">Выберыце сеткавы ІК-выпраменьвальнік (напрыклад Tuya). Тэлефон з ІЧ па ADB таксама не падтрымлівае навучанне — толькі перадачу.</string>
     <string name="ir_learn_error_timeout">Час чакання скончыўся. Націсніце кнопку яшчэ раз.</string>
     <string name="ir_learn_error_connection">Праверце сувязь з выпраменьвальнікам.</string>
     <string name="ir_learn_error_generic">Не ўдалося атрымаць сігнал. Паспрабуйце яшчэ раз.</string>
@@ -417,4 +417,20 @@
     <string name="adb_tls_pair_hint">На прыладзе: «Бесправодная адладка» → «Супраўджванне па кодзе». Увядзіце порт і 6‑значны код з акна на экране.</string>
     <string name="adb_tls_pair_port_hint">Порт супраўджвання (з акна кода)</string>
     <string name="adb_tls_pair_port_missing">Увядзіце порт супраўджвання або адкрыйце акно кода на прыладзе — порт знойдзецца праз mDNS</string>
+    <string name="ir_driver_adb_phone">Тэлефон з ІЧ (ADB)</string>
+    <string name="ir_adb_phone_hint">Тэлефон з ІЧ-перадатчыкам праз ADB. Classic: уключыце адладку па сетцы (adb tcpip 5555). Android 11+: «Бесправодная адладка» → знойдзіце тэлефон у сетцы або ўвядзіце порт, затым супраўдзіце па 6-значным кодзе.</string>
+    <string name="ir_adb_phone_ip">IP-адрас тэлефона</string>
+    <string name="ir_adb_phone_port">Порт ADB</string>
+    <string name="ir_adb_phone_find">Знайсці тэлефон у сетцы</string>
+    <string name="ir_adb_finding">Пошук тэлефонаў з адладкай…</string>
+    <string name="ir_adb_found_title">Выберыце тэлефон-выпраменьвальнік</string>
+    <string name="ir_adb_found_none">Тэлефоны з бесправоднай адладкай не знойдзены</string>
+    <string name="ir_adb_invalid_config">Укажыце IP-адрас тэлефона і порт ADB</string>
+    <string name="ir_adb_pair_section">Супраўджванне па кодзе (бесправодная адладка)</string>
+    <string name="ir_adb_pair_btn">Супраўдзіць тэлефон</string>
+    <string name="ir_adb_pairing">Супраўджванне…</string>
+    <string name="ir_adb_pair_ok">Тэлефон супраўджаны</string>
+    <string name="ir_adb_pair_fail">Не ўдалося супраўдзіць: %1$s</string>
+    <string name="ir_adb_pair_code_bad">Увядзіце порт супраўджвання і 6-значны код</string>
+    <string name="ir_adb_pair_port_found">Порт супраўджвання знойдзены: %1$d</string>
 </resources>

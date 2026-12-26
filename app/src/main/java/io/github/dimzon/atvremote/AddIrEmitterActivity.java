@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
+import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
@@ -64,6 +65,11 @@ public final class AddIrEmitterActivity extends Activity implements IrConfigHost
     private Button loadButton;
     private ListView cloudList;
     private EditText nameInput;
+    private Spinner typeSpinner;
+    private TextView typeLabel;
+    private final List<IrDriverFactory> driverTypes = new ArrayList<>();
+    private boolean suppressTypeEvent;
+    private io.github.dimzon.atvremote.core.IdentityStore identity;
     private TextView status;
     private Button checkButton;
     private Button saveButton;
@@ -80,6 +86,7 @@ public final class AddIrEmitterActivity extends Activity implements IrConfigHost
         Insets.apply(this);
         manager = IrEmitterManager.get();
         manager.init(this);
+        identity = io.github.dimzon.atvremote.ir.IdentityFiles.load(this);
         ((TextView) findViewById(R.id.top_title)).setText(R.string.ir_emitter_add_title);
         findViewById(R.id.top_back).setOnClickListener(v -> finish());
 
@@ -94,6 +101,8 @@ public final class AddIrEmitterActivity extends Activity implements IrConfigHost
         loadButton = findViewById(R.id.ir_emitter_load);
         cloudList = findViewById(R.id.ir_emitter_cloud_list);
         nameInput = findViewById(R.id.ir_emitter_name);
+        typeSpinner = findViewById(R.id.ir_emitter_type);
+        typeLabel = findViewById(R.id.ir_emitter_type_label);
         status = findViewById(R.id.ir_emitter_status);
         checkButton = findViewById(R.id.ir_emitter_check);
         saveButton = findViewById(R.id.ir_emitter_save);
@@ -108,6 +117,8 @@ public final class AddIrEmitterActivity extends Activity implements IrConfigHost
         editUid = getIntent().getLongExtra(EXTRA_UID, NEW);
         if (editUid != NEW) {
             forceExpertMode();
+            typeSpinner.setVisibility(View.GONE);
+            typeLabel.setVisibility(View.GONE);
             IrEmitterRecord record = manager.store().get(editUid);
             if (record == null) {
                 finish();
@@ -123,6 +134,7 @@ public final class AddIrEmitterActivity extends Activity implements IrConfigHost
             configured = factory.fromJson(record.json);
             showPanel(configured, record.name);
         } else {
+            initTypeSpinner();
             modeGroup.setOnCheckedChangeListener((group, checked) ->
                     setMode(checked == R.id.ir_emitter_mode_cloud));
             setMode(true);
@@ -144,6 +156,56 @@ public final class AddIrEmitterActivity extends Activity implements IrConfigHost
         expertPanel.setVisibility(View.VISIBLE);
     }
 
+    private void initTypeSpinner() {
+        driverTypes.clear();
+        driverTypes.addAll(IrDriverRegistry.all());
+        List<String> labels = new ArrayList<>();
+        for (IrDriverFactory f : driverTypes) {
+            labels.add(getString(f.labelRes()));
+        }
+        typeSpinner.setAdapter(new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_dropdown_item, labels));
+        typeSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (suppressTypeEvent || editUid != NEW || position < 0
+                        || position >= driverTypes.size()) {
+                    return;
+                }
+                IrDriverFactory next = driverTypes.get(position);
+                if (factory != null && next.type().equals(factory.type())) {
+                    return;
+                }
+                factory = next;
+                configured = next.createDefault();
+                showPanel(configured, nameInput.getText().toString());
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+    }
+
+    private void selectDriverType(String type) {
+        suppressTypeEvent = true;
+        for (int i = 0; i < driverTypes.size(); i++) {
+            if (driverTypes.get(i).type().equals(type)) {
+                typeSpinner.setSelection(i, false);
+                break;
+            }
+        }
+        suppressTypeEvent = false;
+    }
+
+    private IrDriverFactory selectedDriverFactory() {
+        int pos = typeSpinner.getSelectedItemPosition();
+        if (pos >= 0 && pos < driverTypes.size()) {
+            return driverTypes.get(pos);
+        }
+        return driverTypes.isEmpty() ? null : driverTypes.get(0);
+    }
+
     private void setMode(boolean cloud) {
         cloudPanel.setVisibility(cloud ? View.VISIBLE : View.GONE);
         expertPanel.setVisibility(cloud ? View.GONE : View.VISIBLE);
@@ -151,7 +213,8 @@ public final class AddIrEmitterActivity extends Activity implements IrConfigHost
         saveButton.setVisibility(cloud ? View.GONE : View.VISIBLE);
         showStatus("", false);
         if (!cloud && uiPanel == null && editUid == NEW) {
-            factory = new TuyaDriverFactory();
+            IrDriverFactory selected = selectedDriverFactory();
+            factory = selected != null ? selected : new TuyaDriverFactory();
             configured = factory.createDefault();
             showPanel(configured, nameInput.getText().toString());
         }
@@ -258,6 +321,7 @@ public final class AddIrEmitterActivity extends Activity implements IrConfigHost
             }
         }
         factory = new TuyaDriverFactory();
+        selectDriverType("tuya");
         configured = factory.fromJson(c.toJson());
         cloudPanel.setVisibility(View.GONE);
         expertPanel.setVisibility(View.VISIBLE);
@@ -305,6 +369,11 @@ public final class AddIrEmitterActivity extends Activity implements IrConfigHost
     @Override
     public long editingUid() {
         return editUid == NEW ? -1L : editUid;
+    }
+
+    @Override
+    public io.github.dimzon.atvremote.core.IdentityStore identity() {
+        return identity;
     }
 
     @Override

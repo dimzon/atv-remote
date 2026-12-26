@@ -20,4 +20,9 @@ public interface IrConfigHost {
     /** Уже сохранённый излучатель узнан и обновлён в БД. */
     default void onExistingEmitterUpdated(IrEmitterRecord record) {
     }
+
+    /** Общая identity приложения (нужна драйверам, которые ставят подпись/сопрягаются по TLS). */
+    default io.github.dimzon.atvremote.core.IdentityStore identity() {
+        return null;
+    }
 }

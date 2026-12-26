@@ -34,6 +34,7 @@ public final class IrDriverRegistry {
         synchronized (FACTORIES) {
             if (FACTORIES.isEmpty()) {
                 register(new io.github.dimzon.atvremote.ir.tuya.TuyaDriverFactory());
+                register(new io.github.dimzon.atvremote.ir.adbphone.AdbPhoneDriverFactory());
                 // Дальше: register(new BroadlinkDriverFactory()); register(new HttpDriverFactory()); ...
             }
         }

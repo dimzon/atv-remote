@@ -71,8 +71,8 @@ checksum:u32, magic:u32`, где `magic = command ^ 0xFFFFFFFF`, затем payl
    `uid=2000(shell)`). Classic `adb tcpip 5555` на Android 11+ тоже продолжает работать.
 
 Общие детали реализации: единый контракт `AdbLink`/`AdbStream` (`AdbClient` и TLS-ветка
-дают одинаковые `shell`/`openShell`/`openStream`), поэтому `RemoteTvAdb` и будущий
-ADB-драйвер ИК-излучателя работают поверх любого транспорта. mDNS-поиск портов вынесен в
+дают одинаковые `shell`/`openShell`/`openStream`), поэтому `RemoteTvAdb` и ADB-драйвер
+ИК-излучателя работают поверх любого транспорта. mDNS-поиск портов вынесен в
 `app/.../adb/AdbMdnsDiscovery.java`, UI-поля pairing-порта/кода — в
 `app/.../ui/AdbPairingExtras.java`.
 
@@ -89,6 +89,40 @@ Shell_once командами ввода не ходит (только служ�
 доставка dex и чтение порта). Нет живого инжектора — нет соединения:
 `linkLost` и переподключение с нуля (ранний shell-фолбэк убран: полуживая
 сессия клинила очередь команд, жалобы с форума).
+
+## ИК-излучатель на телефоне по ADB (remote IR)
+
+Тот же ADB-транспорт (classic или TLS wireless debugging) позволяет использовать другой
+телефон с ИК-передатчиком как сетевой ИК-излучатель. Реализация:
+`core-protocol/.../adbir/AdbIrPhoneSession.java` + helper `tools/irphone/` (dex
+`core-protocol/src/main/resources/irphone.bin`, ~9 КБ) + `app/.../ir/adbphone/`
+(драйвер `type="adb_phone"`, JSON `{"v":1,"ip":"…","port":5555}` плюс TLS-порт
+wireless debugging).
+
+1. `AdbIrPhoneSession` подключается через `AdbClient.connectAuto`, сверяет размер
+   `/data/local/tmp/atv-irphone-1.dex` (`wc -c`) и при отличии заливает dex через
+   `printf %s '<base64>' | base64 -d > …`.
+2. Запускает helper в удерживаемой shell-сессии:
+   `CLASSPATH=/data/local/tmp/atv-irphone-1.dex app_process / io.github.dimzon.atvremote.irphone.Main`;
+   helper слушает loopback TCP, пишет порт в `/data/local/tmp/irphone.port`, лог — в
+   `/data/local/tmp/irphone.log`.
+3. Открывает `openStream("tcp:<port>")`; helper шлёт приветствие
+   `R ir=1 api=36 model=…` (`ir=0`, если ИК-передатчика нет — проба отклоняется).
+4. Строковый протокол: `T<base64>` — передать (int32 BE `freq`, `count`, `count` длительностей
+   мкс), `P`/пустая строка — ping/keepalive (раз в 10 с), `Q` — закрыть соединение;
+   ответ — `A` или `E<текст>`. ACK ждётся по счётчику строк стрима (`awaitAck`), разбор — из
+   `capturedOutput()`. При обрыве — переподключение и повторный запуск helper.
+5. Под shell-UID (`com.android.shell`) передача идёт через binder `consumer_ir`
+   (`IConsumerIrService$Stub.asInterface(ServiceManager.getService("consumer_ir"))`):
+   на Android 12+ сигнатура `transmit(String packageName, int freq, int[] pattern)` —
+   передаётся `"com.android.shell"`, на старых — `transmit(int, int[])`. Права
+   `android.permission.TRANSMIT_IR` у shell уже выданы (`granted=true`), root/установка
+   приложений на телефоне-излучателе не нужны.
+
+Живая проверка на Infinix X6855 (Android 16, `192.168.1.162:34555`, TLS-ADB): helper
+поднялся (`IR has=true api=36 model=Infinix X6855`), `probe` = OK, NEC 38 кГц
+(`38000`, `{9000,4500,560,560,560,1690}`) → ACK `A`. Обучение с ADB-телефона
+недоступно (`supportsLearning=false`) — только передача.
 
 ## Ограничения
 

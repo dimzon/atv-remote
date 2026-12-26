@@ -369,7 +369,7 @@
     <string name="ir_learn_success">Сигнал отримано</string>
     <string name="ir_learn_failed">Не вдалося зловити сигнал</string>
     <string name="ir_learn_unsupported">Цей випромінювач не підтримує навчання</string>
-    <string name="ir_learn_unsupported_hint">Виберіть мережевий ІК-випромінювач, наприклад Tuya.</string>
+    <string name="ir_learn_unsupported_hint">Виберіть мережевий ІК-випромінювач (наприклад Tuya). Телефон з ІЧ через ADB також не підтримує навчання — лише передачу.</string>
     <string name="ir_learn_error_timeout">Час очікування минув. Натисніть кнопку ще раз.</string>
     <string name="ir_learn_error_connection">Перевірте зв\'язок із випромінювачем.</string>
     <string name="ir_learn_error_generic">Не вдалося отримати сигнал. Спробуйте ще раз.</string>
@@ -417,4 +417,20 @@
     <string name="adb_tls_pair_hint">На пристрої: «Бездротова налагодження» → «Спарювання за кодом». Введіть порт і 6‑значний код з вікна на екрані.</string>
     <string name="adb_tls_pair_port_hint">Порт спарювання (з вікна коду)</string>
     <string name="adb_tls_pair_port_missing">Введіть порт спарювання або відкрийте вікно коду на пристрої — порт знайдеться через mDNS</string>
+    <string name="ir_driver_adb_phone">Телефон з ІЧ (ADB)</string>
+    <string name="ir_adb_phone_hint">Телефон з ІЧ-передавачем через ADB. Classic: увімкніть налагодження по мережі (adb tcpip 5555). Android 11+: «Бездротове налагодження» → знайдіть телефон у мережі або введіть порт, потім спаруйте за 6-значним кодом.</string>
+    <string name="ir_adb_phone_ip">IP-адреса телефона</string>
+    <string name="ir_adb_phone_port">Порт ADB</string>
+    <string name="ir_adb_phone_find">Знайти телефон у мережі</string>
+    <string name="ir_adb_finding">Пошук телефонів із налагодженням…</string>
+    <string name="ir_adb_found_title">Виберіть телефон-випромінювач</string>
+    <string name="ir_adb_found_none">Телефони з бездротовим налагодженням не знайдено</string>
+    <string name="ir_adb_invalid_config">Вкажіть IP-адресу телефона та порт ADB</string>
+    <string name="ir_adb_pair_section">Спарювання за кодом (бездротове налагодження)</string>
+    <string name="ir_adb_pair_btn">Спарувати телефон</string>
+    <string name="ir_adb_pairing">Спарювання…</string>
+    <string name="ir_adb_pair_ok">Телефон спаровано</string>
+    <string name="ir_adb_pair_fail">Не вдалося спарувати: %1$s</string>
+    <string name="ir_adb_pair_code_bad">Введіть порт спарювання та 6-значний код</string>
+    <string name="ir_adb_pair_port_found">Порт спарювання знайдено: %1$d</string>
 </resources>

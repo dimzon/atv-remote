@@ -60,6 +60,12 @@ public final class IrEmitterManager {
         return store;
     }
 
+    /** Контекст приложения (для драйверов, которым нужны SharedPreferences/identity). */
+    public Context context() {
+        ensure();
+        return app;
+    }
+
     public String displayName(IrTransport transport) {
         ensure();
         if (transport == null) {

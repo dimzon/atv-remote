@@ -82,7 +82,15 @@
                 android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:visibility="gone">
 
+                <TextView android:id="@+id/ir_emitter_type_label"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:text="@string/ir_emitter_select_type"
+                    android:textAppearance="@style/TextAppearance.Passatizhi.Section" />
+                <Spinner android:id="@+id/ir_emitter_type"
+                    android:layout_width="match_parent" android:layout_height="48dp" />
+
                 <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
                     android:text="@string/ir_emitter_name"
                     android:textAppearance="@style/TextAppearance.Passatizhi.Section" />
                 <EditText android:id="@+id/ir_emitter_name"

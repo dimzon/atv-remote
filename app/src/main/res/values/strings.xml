@@ -369,7 +369,7 @@
     <string name="ir_learn_success">Сигнал получен</string>
     <string name="ir_learn_failed">Не удалось поймать сигнал</string>
     <string name="ir_learn_unsupported">Этот излучатель не поддерживает обучение</string>
-    <string name="ir_learn_unsupported_hint">Выберите сетевой ИК-излучатель, например Tuya.</string>
+    <string name="ir_learn_unsupported_hint">Выберите сетевой ИК-излучатель (например Tuya). Телефон с ИК по ADB тоже не поддерживает обучение — только передачу.</string>
     <string name="ir_learn_error_timeout">Время ожидания истекло. Нажмите кнопку ещё раз.</string>
     <string name="ir_learn_error_connection">Проверьте связь с излучателем.</string>
     <string name="ir_learn_error_generic">Не удалось получить сигнал. Попробуйте ещё раз.</string>
@@ -417,4 +417,20 @@
     <string name="adb_tls_pair_hint">На устройстве: «Беспроводная отладка» → «Сопряжение по коду». Введите порт и 6‑значный код из окна на экране.</string>
     <string name="adb_tls_pair_port_hint">Порт сопряжения (из окна кода)</string>
     <string name="adb_tls_pair_port_missing">Введите порт сопряжения или откройте окно кода на устройстве — порт найдётся по mDNS</string>
+    <string name="ir_driver_adb_phone">Телефон с ИК (ADB)</string>
+    <string name="ir_adb_phone_hint">Телефон с ИК-передатчиком по ADB. Classic: включите отладку по сети (adb tcpip 5555). Android 11+: «Беспроводная отладка» → найдите телефон в сети или введите порт, затем сопрягите по 6-значному коду.</string>
+    <string name="ir_adb_phone_ip">IP-адрес телефона</string>
+    <string name="ir_adb_phone_port">Порт ADB</string>
+    <string name="ir_adb_phone_find">Найти телефон в сети</string>
+    <string name="ir_adb_finding">Поиск телефонов с отладкой…</string>
+    <string name="ir_adb_found_title">Выберите телефон-излучатель</string>
+    <string name="ir_adb_found_none">Телефоны с беспроводной отладкой не найдены</string>
+    <string name="ir_adb_invalid_config">Укажите IP-адрес телефона и порт ADB</string>
+    <string name="ir_adb_pair_section">Сопряжение по коду (беспроводная отладка)</string>
+    <string name="ir_adb_pair_btn">Сопрячь телефон</string>
+    <string name="ir_adb_pairing">Сопряжение…</string>
+    <string name="ir_adb_pair_ok">Телефон сопряжён</string>
+    <string name="ir_adb_pair_fail">Не удалось сопрячь: %1$s</string>
+    <string name="ir_adb_pair_code_bad">Введите порт сопряжения и 6-значный код</string>
+    <string name="ir_adb_pair_port_found">Порт сопряжения найден: %1$d</string>
 </resources>

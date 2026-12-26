@@ -369,7 +369,7 @@
     <string name="ir_learn_success">Signal captured</string>
     <string name="ir_learn_failed">Could not capture the signal</string>
     <string name="ir_learn_unsupported">This emitter does not support learning</string>
-    <string name="ir_learn_unsupported_hint">Choose a network IR emitter, such as Tuya.</string>
+    <string name="ir_learn_unsupported_hint">Choose a network IR emitter (such as Tuya). An IR phone over ADB also does not support learning — transmit only.</string>
     <string name="ir_learn_error_timeout">Timed out. Press the button again.</string>
     <string name="ir_learn_error_connection">Check the connection to the emitter.</string>
     <string name="ir_learn_error_generic">Could not get the signal. Try again.</string>
@@ -417,4 +417,20 @@
     <string name="adb_tls_pair_hint">On the device: Wireless debugging → Pair device with pairing code. Enter the port and the 6‑digit code shown on screen.</string>
     <string name="adb_tls_pair_port_hint">Pairing port (from the code dialog)</string>
     <string name="adb_tls_pair_port_missing">Enter the pairing port or open the pairing-code dialog on the device so mDNS can find it</string>
+    <string name="ir_driver_adb_phone">IR phone (ADB)</string>
+    <string name="ir_adb_phone_hint">Phone with an IR blaster over ADB. Classic: enable network debugging (adb tcpip 5555). Android 11+: Wireless debugging → find the phone on the network or enter the port, then pair with the 6-digit code.</string>
+    <string name="ir_adb_phone_ip">Phone IP address</string>
+    <string name="ir_adb_phone_port">ADB port</string>
+    <string name="ir_adb_phone_find">Find phone on network</string>
+    <string name="ir_adb_finding">Searching for debugging-enabled phones…</string>
+    <string name="ir_adb_found_title">Select IR phone</string>
+    <string name="ir_adb_found_none">No phones with wireless debugging found</string>
+    <string name="ir_adb_invalid_config">Enter the phone IP address and ADB port</string>
+    <string name="ir_adb_pair_section">Pair by code (wireless debugging)</string>
+    <string name="ir_adb_pair_btn">Pair phone</string>
+    <string name="ir_adb_pairing">Pairing…</string>
+    <string name="ir_adb_pair_ok">Phone paired</string>
+    <string name="ir_adb_pair_fail">Pairing failed: %1$s</string>
+    <string name="ir_adb_pair_code_bad">Enter the pairing port and 6-digit code</string>
+    <string name="ir_adb_pair_port_found">Pairing port found: %1$d</string>
 </resources>

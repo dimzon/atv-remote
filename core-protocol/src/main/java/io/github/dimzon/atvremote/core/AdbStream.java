@@ -15,6 +15,9 @@ public interface AdbStream extends Closeable {
 
     boolean awaitAck(long since, long timeoutMs);
 
+    /** Накопленный вывод стрима текстом (для разбора ответов helper'а). */
+    String capturedOutput();
+
     boolean isClosed();
 
     @Override

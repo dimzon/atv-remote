@@ -420,6 +420,7 @@ public final class AdbClient implements AdbLink {
         }
 
         /** Весь захваченный вывод сессии на текущий момент. */
+        @Override
         public String capturedOutput() {
             synchronized (captured) {
                 return captured.toString();
