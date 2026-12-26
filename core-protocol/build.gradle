@@ -37,6 +37,14 @@ tasks.register('tuyaLive', JavaExec) {
     standardInput = System.in
 }
 
+tasks.register('tlsAdbLive', JavaExec) {
+    group = 'verification'
+    description = 'Live ADB over TLS (wireless debugging): SPAKE2 pair by 6-digit code and STLS shell.'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'io.github.dimzon.atvremote.core.tlsadb.TlsAdbLive'
+    standardInput = System.in
+}
+
 tasks.register('tuyaOpenApiLive', JavaExec) {
     group = 'verification'
     description = 'Live Tuya OpenAPI test (reads local openapi.local.json, never prints secrets).'

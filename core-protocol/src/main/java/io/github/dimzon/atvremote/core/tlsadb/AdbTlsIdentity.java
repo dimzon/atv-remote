@@ -62,6 +62,54 @@ public final class AdbTlsIdentity {
         return new KeyPair(certificate.getPublicKey(), privateKey);
     }
 
+    /** Сохранение identity между запусками (приватный ключ + сертификат, DER). */
+    public byte[] toBytes() throws java.io.IOException {
+        byte[] key = privateKey.getEncoded();
+        byte[] cert;
+        try {
+            cert = certificate.getEncoded();
+        } catch (java.security.cert.CertificateEncodingException e) {
+            throw new java.io.IOException("certificate encoding failed", e);
+        }
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        java.io.DataOutputStream data = new java.io.DataOutputStream(out);
+        data.writeInt(0x544c5341); // "TLSA"
+        data.writeInt(1);
+        data.writeInt(key.length);
+        data.write(key);
+        data.writeInt(cert.length);
+        data.write(cert);
+        data.flush();
+        return out.toByteArray();
+    }
+
+    /** Восстановление identity из {@link #toBytes()}. */
+    public static AdbTlsIdentity fromBytes(byte[] bytes) throws Exception {
+        java.io.DataInputStream in = new java.io.DataInputStream(
+                new java.io.ByteArrayInputStream(bytes));
+        if (in.readInt() != 0x544c5341 || in.readInt() != 1) {
+            throw new java.io.IOException("Bad AdbTlsIdentity format");
+        }
+        int keyLen = in.readInt();
+        if (keyLen <= 0 || keyLen > 16384) {
+            throw new java.io.IOException("Bad key length " + keyLen);
+        }
+        byte[] keyBytes = new byte[keyLen];
+        in.readFully(keyBytes);
+        int certLen = in.readInt();
+        if (certLen <= 0 || certLen > 65536) {
+            throw new java.io.IOException("Bad cert length " + certLen);
+        }
+        byte[] certBytes = new byte[certLen];
+        in.readFully(certBytes);
+        PrivateKey key = java.security.KeyFactory.getInstance("RSA")
+                .generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(keyBytes));
+        X509Certificate cert = (X509Certificate) java.security.cert.CertificateFactory
+                .getInstance("X.509").generateCertificate(
+                        new java.io.ByteArrayInputStream(certBytes));
+        return new AdbTlsIdentity(new KeyPair(cert.getPublicKey(), key), cert);
+    }
+
     KeyManager[] keyManagers() {
         return new KeyManager[]{new X509KeyManager() {
             @Override
