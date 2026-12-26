@@ -13,11 +13,11 @@ import java.security.cert.X509Certificate;
 import java.util.Date;
 
 /** Генерация самоподписанного X.509 v1 без BouncyCastle (экономия ~1.5 МБ dex). */
-final class SelfSignedCert {
+public final class SelfSignedCert {
     private SelfSignedCert() {
     }
 
-    static X509Certificate generate(KeyPair pair, String commonName, BigInteger serial) throws Exception {
+    public static X509Certificate generate(KeyPair pair, String commonName, BigInteger serial) throws Exception {
         byte[] signatureAlgorithm = Der.seq(Der.oid("1.2.840.113549.1.1.11"), Der.nullValue());
         byte[] name = Der.seq(Der.set(Der.seq(Der.oid("2.5.4.3"), Der.utf8(commonName))));
         long now = System.currentTimeMillis();
