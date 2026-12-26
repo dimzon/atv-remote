@@ -36,6 +36,15 @@ public class TuyaLanLearnTest {
 
     @Test
     public void learnReceivesDp202AndSendsStudyExit() throws Exception {
+        checkLearning("{\"dps\":{\"202\":\"" + LEARNED_B64 + "\"}}", false);
+    }
+
+    @Test
+    public void learnReceivesVersionedNestedDp202AndNotifiesListener() throws Exception {
+        checkLearning("{\"protocol\":4,\"data\":{\"dps\":{\"202\":\"" + LEARNED_B64 + "\"}}}", true);
+    }
+
+    private void checkLearning(String report, boolean withVersionHeader) throws Exception {
         AtomicBoolean started = new AtomicBoolean();
         AtomicBoolean studyExitSeen = new AtomicBoolean();
         AtomicReference<String> pushSeen = new AtomicReference<>();
@@ -74,10 +83,9 @@ public class TuyaLanLearnTest {
                             .get("201").getAsString().contains("\"control\":\"study\""));
                     out.write(TuyaFrameCodec.encode6699Reply(1001, 0x0D, 0,
                             new byte[0], skey, false));
-                    // DP 202 приходит асинхронно, до ACKstudy_exit
+                    // DP 202 приходит асинхронно, до study_exit.
                     out.write(TuyaFrameCodec.encode6699Reply(1002, 0x08, 0,
-                            ("{\"dps\":{\"202\":\"" + LEARNED_B64 + "\"}}")
-                                    .getBytes(StandardCharsets.UTF_8), skey, false));
+                            report.getBytes(StandardCharsets.UTF_8), skey, withVersionHeader));
                     // study_exit
                     TuyaFrameCodec.Frame exit = TuyaFrameCodec.decodeFromClient(
                             TuyaFrameCodec.readRawFrame(in), skey, true);

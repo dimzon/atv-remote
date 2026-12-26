@@ -289,13 +289,14 @@ public final class TuyaLanClient implements AutoCloseable {
      *  Возвращает base64 сырых длительностей u16 LE; fallback-выход из study не бросает ошибку.
      */
     public String learn(long timeoutMs, LearnerListener learnerListener) throws IOException {
-        learnedCodes.clear();
         long waitMs = Math.max(1000, timeoutMs);
-        // study — toggle: сбрасываем возможный прежний режим перед включением.
+        // Сброс предыдущего сеанса, как в TinyTuya receive_button().
         try {
             studyExit();
         } catch (IOException ignored) {
         }
+        // Отбросить старые отчёты до study, не потеряв push перед его ACK.
+        learnedCodes.clear();
         try {
             studyStart();
             if (learnerListener != null) {
@@ -325,8 +326,7 @@ public final class TuyaLanClient implements AutoCloseable {
                         disconnectLogged = true;
                     }
                     try {
-                        // study — состояние хаба, а не сокета: не шлём study повторно,
-                        // иначе переключим его обратно. Просто открываем новый канал.
+                        // Восстанавливаем только канал, без повторной отправки study.
                         connect();
                         retryAfterMs = 0;
                         disconnectLogged = false;
@@ -382,7 +382,11 @@ public final class TuyaLanClient implements AutoCloseable {
                 try {
                     TuyaFrameCodec.Frame frame = TuyaFrameCodec.decodeFromDevice(
                             TuyaFrameCodec.readRawFrame(in), key, gcm);
-                    dispatchPush(frame.payload);
+                    if (frame.payload.length != 0) {
+                        log.log("tuya " + host + " rx cmd=0x" + Integer.toHexString(frame.cmd)
+                                + " ret=" + frame.retcode + " bytes=" + frame.payload.length);
+                        dispatchPush(frame.payload);
+                    }
                     incoming.offer(frame);
                 } catch (IOException e) {
                     if (!closed) {
@@ -411,39 +415,49 @@ public final class TuyaLanClient implements AutoCloseable {
     }
 
     private void dispatchPush(byte[] payload) {
-        if (payload == null || payload.length == 0) {
-            return;
-        }
         Listener l = listener;
         String text = new String(TuyaFrameCodec.stripVersionHeader(payload), StandardCharsets.UTF_8)
                 .replace("\u0000", "").trim();
         if (!text.startsWith("{")) {
             return;
         }
+        JsonObject root;
         try {
-            JsonObject root = JsonParser.parseString(text).getAsJsonObject();
-            JsonObject dps = root.has("dps") && root.get("dps").isJsonObject()
-                    ? root.getAsJsonObject("dps") : null;
-            if (dps == null || dps.size() == 0) {
-                return;
-            }
-            if (dps.has("202") && !dps.get("202").isJsonNull()) {
-                String b64;
-                try {
-                    b64 = dps.get("202").getAsString();
-                } catch (RuntimeException ignored) {
-                    b64 = "";
-                }
-                if (!b64.isEmpty()) {
-                    learnedCodes.offer(b64);
-                }
-            }
-            if (l != null) {
-                l.onDpsPush(dps);
-            }
+            root = JsonParser.parseString(text).getAsJsonObject();
         } catch (RuntimeException ignored) {
-            // Не-JSON ответы (например «json obj data unvalid») — нормальное состояние IR-хаба.
+            log.log("tuya " + host + " invalid push JSON");
+            return;
         }
+        // Tuya 3.4/3.5 can wrap reports in data.dps (TinyTuya _decode_payload).
+        JsonObject dps = objectField(root, "dps");
+        boolean nested = dps == null || dps.size() == 0;
+        if (nested) {
+            dps = objectField(objectField(root, "data"), "dps");
+        }
+        if (dps == null || dps.size() == 0) {
+            return;
+        }
+        if (dps.has("202") && dps.get("202").isJsonPrimitive()
+                && dps.getAsJsonPrimitive("202").isString()) {
+            String b64 = dps.get("202").getAsString();
+            if (!b64.isEmpty()) {
+                log.log("tuya " + host + (nested ? " data.dps.202" : " dps.202")
+                        + " chars=" + b64.length());
+                learnedCodes.offer(b64);
+            }
+        }
+        if (l != null) {
+            try {
+                l.onDpsPush(dps);
+            } catch (RuntimeException ignored) {
+                log.log("tuya " + host + " push listener failed");
+            }
+        }
+    }
+
+    private static JsonObject objectField(JsonObject parent, String key) {
+        return parent != null && parent.has(key) && parent.get(key).isJsonObject()
+                ? parent.getAsJsonObject(key) : null;
     }
 
     private int nextSeq() {
