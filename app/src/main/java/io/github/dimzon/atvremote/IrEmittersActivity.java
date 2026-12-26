@@ -15,8 +15,8 @@ import android.widget.TextView;
 import android.widget.Toast;
 import io.github.dimzon.atvremote.ir.IrEmitterManager;
 import io.github.dimzon.atvremote.ir.IrEmitterRecord;
-import io.github.dimzon.atvremote.ir.ProbeCallback;
 import io.github.dimzon.atvremote.ir.IrTransport;
+import io.github.dimzon.atvremote.ui.ActionSheet;
 import java.util.List;
 
 /** Список встроенного и сетевых ИК-излучателей: выбор активного, проверка, правка, удаление. */
@@ -26,6 +26,7 @@ public final class IrEmittersActivity extends Activity {
     private LinearLayout list;
     private TextView phoneRow;
     private TextView empty;
+    private int probeGeneration;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -64,28 +65,58 @@ public final class IrEmittersActivity extends Activity {
     }
 
     private void render() {
+        final int gen = ++probeGeneration;
         boolean hasPhone = IrEmitter.isAvailable(this);
         phoneRow.setVisibility(hasPhone ? View.VISIBLE : View.GONE);
         String pref = settings.irDefaultEmitter();
         String active = pref.isEmpty() ? (hasPhone ? "phone" : "") : pref;
+        if (hasPhone) {
+            boolean phoneActive = "phone".equals(active);
+            String phoneMeta = getString(R.string.ir_emitter_cap_send)
+                    + (phoneActive ? " · " + getString(R.string.ir_emitter_active) : "");
+            phoneRow.setText(getString(R.string.ir_emitter_phone) + "\n" + phoneMeta);
+            phoneRow.setSelected(phoneActive);
+        }
 
         list.removeAllViews();
         List<IrEmitterRecord> records = manager.store().list();
         empty.setVisibility(records.isEmpty() ? View.VISIBLE : View.GONE);
-        for (IrEmitterRecord r : records) {
+        for (final IrEmitterRecord r : records) {
             View row = LayoutInflater.from(this).inflate(R.layout.item_ir_emitter, list, false);
             TextView name = row.findViewById(R.id.ir_emitter_row_name);
-            TextView summary = row.findViewById(R.id.ir_emitter_row_summary);
+            final TextView summary = row.findViewById(R.id.ir_emitter_row_summary);
             name.setText(r.name + " · " + manager.typeLabel(r.type));
-            boolean isActive = Long.toString(r.uid).equals(active);
-            summary.setText(manager.summary(r) + (isActive ? " · " + getString(R.string.ir_emitter_active) : ""));
+            final boolean isActive = Long.toString(r.uid).equals(active);
+            row.setSelected(isActive);
+            IrTransport t = manager.byId(r.transportId());
+            final String base = manager.summary(r)
+                    + (t != null ? " · " + manager.capabilitySummary(t) : "")
+                    + (isActive ? " · " + getString(R.string.ir_emitter_active) : "");
+            summary.setText(base + " · " + getString(R.string.ir_emitter_status_checking));
             summary.setTextColor(getColor(isActive ? R.color.color_success : R.color.color_text_secondary));
+            if (t != null) {
+                t.probe((ok, detail) -> {
+                    if (isFinishing() || isDestroyed() || gen != probeGeneration) {
+                        return;
+                    }
+                    String statusLabel = getString(ok
+                            ? R.string.ir_emitter_status_ok : R.string.ir_emitter_status_fail);
+                    summary.setText(base + " · " + statusLabel);
+                    if (!ok) {
+                        summary.setTextColor(getColor(R.color.color_danger));
+                    } else if (isActive) {
+                        summary.setTextColor(getColor(R.color.color_success));
+                    } else {
+                        summary.setTextColor(getColor(R.color.color_text_secondary));
+                    }
+                });
+            }
             row.setOnClickListener(v -> showActions(r));
             list.addView(row);
         }
     }
 
-    private void showActions(IrEmitterRecord r) {
+    private void showActions(final IrEmitterRecord r) {
         String[] items = {
                 getString(R.string.ir_emitter_make_active),
                 getString(R.string.ir_emitter_check),
@@ -93,24 +124,30 @@ public final class IrEmittersActivity extends Activity {
                 getString(R.string.ir_emitter_edit),
                 getString(R.string.ir_emitter_delete)
         };
+        ActionSheet.show(this, r.name, items, which -> {
+            if (which == 0) {
+                settings.setIrDefaultEmitter(Long.toString(r.uid));
+                render();
+            } else if (which == 1) {
+                check(r);
+            } else if (which == 2) {
+                confirmShare(r);
+            } else if (which == 3) {
+                Intent i = new Intent(this, AddIrEmitterActivity.class);
+                i.putExtra(AddIrEmitterActivity.EXTRA_UID, r.uid);
+                startActivityForResult(i, 1);
+            } else if (which == 4) {
+                confirmDelete(r);
+            }
+        });
+    }
+
+    private void confirmShare(final IrEmitterRecord r) {
         new AlertDialog.Builder(this)
-                .setTitle(r.name)
-                .setItems(items, (dialog, which) -> {
-                    if (which == 0) {
-                        settings.setIrDefaultEmitter(Long.toString(r.uid));
-                        render();
-                    } else if (which == 1) {
-                        check(r);
-                    } else if (which == 2) {
-                        IrArchiveShare.shareEmitter(this, r);
-                    } else if (which == 3) {
-                        Intent i = new Intent(this, AddIrEmitterActivity.class);
-                        i.putExtra(AddIrEmitterActivity.EXTRA_UID, r.uid);
-                        startActivityForResult(i, 1);
-                    } else if (which == 4) {
-                        confirmDelete(r);
-                    }
-                })
+                .setTitle(R.string.ir_emitter_share_warn_title)
+                .setMessage(R.string.ir_emitter_share_warn_text)
+                .setPositiveButton(R.string.ir_emitter_share_confirm,
+                        (dialog, which) -> IrArchiveShare.shareEmitter(this, r))
                 .setNegativeButton(R.string.cancel, null)
                 .show();
     }

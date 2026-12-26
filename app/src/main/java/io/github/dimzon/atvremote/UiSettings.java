@@ -89,4 +89,28 @@ public final class UiSettings {
     public void setNotificationsAsked(boolean value) {
         prefs.edit().putBoolean("notifications_asked", value).apply();
     }
+
+    /** Шрифт интерфейса: 0 = системный, 1 = Play, 2 = PT Sans Narrow. */
+    public int fontMode() {
+        return prefs.getInt("font_mode", 0);
+    }
+
+    public void setFontMode(int mode) {
+        prefs.edit().putInt("font_mode", mode).apply();
+    }
+
+    /** Сохранённый режим ИК-пульта (-1 = не выбран, иначе 0=Мини, 1=Пульт, 2=Сетка). */
+    public int irRemoteMode(String uid) {
+        if (uid == null || uid.isEmpty()) {
+            return -1;
+        }
+        return prefs.getInt("ir_mode_" + uid, -1);
+    }
+
+    public void setIrRemoteMode(String uid, int mode) {
+        if (uid == null || uid.isEmpty()) {
+            return;
+        }
+        prefs.edit().putInt("ir_mode_" + uid, mode).apply();
+    }
 }

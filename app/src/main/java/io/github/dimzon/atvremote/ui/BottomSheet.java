@@ -34,6 +34,7 @@ public final class BottomSheet {
             window.setAttributes(lp);
         }
         dialog.show();
+        FontMode.applyToView(context, content);
         return dialog;
     }
 

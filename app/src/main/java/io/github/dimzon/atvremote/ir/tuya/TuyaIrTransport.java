@@ -43,16 +43,29 @@ public final class TuyaIrTransport implements IrTransport {
     }
 
     @Override
+    public boolean supportsLearning() {
+        return true;
+    }
+
+    @Override
     public void probe(ProbeCallback callback) {
         session.probe(callback);
     }
 
     @Override
     public void send(IrSignal signal) {
+        send(signal, null);
+    }
+
+    @Override
+    public void send(IrSignal signal, SendCallback callback) {
         if (signal == null || !isAvailable()) {
+            if (callback != null) {
+                callback.onResult(false, null);
+            }
             return;
         }
-        session.send(signal);
+        session.send(signal, callback);
     }
 
     @Override

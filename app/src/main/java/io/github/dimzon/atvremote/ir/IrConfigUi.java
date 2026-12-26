@@ -25,6 +25,14 @@ public interface IrConfigUi {
     /** Проверка связи своим протоколом; null — драйвер её не поддерживает. */
     void probe(ProbeCallback callback);
 
+    /**
+     * Кандидат endpoint по текущим полям панели для узнавания уже сохранённого
+     * излучателя. null — панель этого не умеет.
+     */
+    default IrEndpointCandidate endpointCandidate() {
+        return null;
+    }
+
     boolean isBusy();
 
     /** Остановить discovery/таймеры/потоки панели. */

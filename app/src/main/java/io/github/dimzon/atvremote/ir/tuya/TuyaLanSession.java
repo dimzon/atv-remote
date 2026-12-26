@@ -9,6 +9,7 @@ import android.os.Looper;
 import io.github.dimzon.atvremote.IrSignal;
 import io.github.dimzon.atvremote.core.ProtocolLog;
 import io.github.dimzon.atvremote.core.tuya.TuyaLanClient;
+import io.github.dimzon.atvremote.ir.IrTransport;
 import io.github.dimzon.atvremote.ir.ProbeCallback;
 import java.io.IOException;
 import java.util.concurrent.ExecutorService;
@@ -72,12 +73,25 @@ final class TuyaLanSession {
     }
 
     void send(IrSignal signal) {
+        send(signal, null);
+    }
+
+    void send(IrSignal signal, IrTransport.SendCallback callback) {
         if (signal == null || !isComplete()) {
+            if (callback != null) {
+                ui.post(() -> callback.onResult(false, "invalid config"));
+            }
             return;
         }
         tx.execute(() -> {
+            String detail;
             synchronized (opLock) {
-                transmit(signal);
+                detail = transmitWithDetail(signal);
+            }
+            if (callback != null) {
+                final boolean ok = detail == null;
+                final String err = detail;
+                ui.post(() -> callback.onResult(ok, err));
             }
         });
     }
@@ -87,18 +101,19 @@ final class TuyaLanSession {
             return false;
         }
         synchronized (opLock) {
-            return transmit(signal);
+            return transmitWithDetail(signal) == null;
         }
     }
 
-    private boolean transmit(IrSignal signal) {
+    private String transmitWithDetail(IrSignal signal) {
         try {
             client().sendIrRaw(signal.freq, signal.pattern());
-            return true;
+            return null;
         } catch (RuntimeException | IOException e) {
-            log.log("tuya " + config.ip + " send failed: " + e.getMessage());
+            String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            log.log("tuya " + config.ip + " send failed: " + msg);
             dropClient();
-            return false;
+            return msg;
         }
     }
 

@@ -151,6 +151,27 @@ public final class IrEmitterManager {
         }
     }
 
+    /** Поиск излучателя, поддерживающего обучение (или null). */
+    public synchronized IrTransport firstLearnerTransport() {
+        ensure();
+        for (IrTransport t : transports()) {
+            if (t.supportsLearning() && learnerFor(t.id()) != null) {
+                return t;
+            }
+        }
+        return null;
+    }
+
+    /** Имя драйвера или телефонного передатчика. */
+    public String capabilitySummary(IrTransport transport) {
+        ensure();
+        if (transport == null) {
+            return "";
+        }
+        return app.getString(transport.supportsLearning()
+                ? R.string.ir_emitter_cap_learn : R.string.ir_emitter_cap_send);
+    }
+
     /** Обучатель выбранного излучателя или null, если драйвер не умеет учить. */
     public synchronized IrLearner learnerFor(String emitterId) {
         ensure();
@@ -184,16 +205,67 @@ public final class IrEmitterManager {
         if (app == null) {
             return;
         }
+        resetRuntime(uid);
+        String pref = settings.irDefaultEmitter();
+        if (Long.toString(uid).equals(pref)) {
+            settings.setIrDefaultEmitter("");
+        }
+    }
+
+    private void resetRuntime(long uid) {
         String key = Long.toString(uid);
         drivers.remove(key);
         IrTransport old = active.remove(key);
         if (old != null) {
             old.close();
         }
-        String pref = settings.irDefaultEmitter();
-        if (Long.toString(uid).equals(pref)) {
-            settings.setIrDefaultEmitter("");
+    }
+
+    /**
+     * Найти среди сохранённых излучателей того же типа уже известное устройство,
+     * обновить его JSON в БД и сбросить рантайм-кэш. UID и имя сохраняются.
+     *
+     * <p>Если у кандидата нет deviceId, драйвер может проверить адрес сетевым
+     * probe без отправки ИК — вызывать не с main-потока.
+     */
+    public synchronized IrEmitterRecord adoptExisting(String type, IrEndpointCandidate candidate,
+                                                      long excludeUid) {
+        ensure();
+        if (type == null || candidate == null) {
+            return null;
         }
+        for (IrEmitterRecord record : store.list()) {
+            if (record == null || record.uid == excludeUid || !type.equals(record.type)) {
+                continue;
+            }
+            ConfiguredIrDriver driver = driver(record);
+            if (driver == null) {
+                continue;
+            }
+            String updated;
+            try {
+                updated = driver.adoptEndpoint(candidate);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "ir emitter adopt failed: uid=" + record.uid + " type=" + record.type, e);
+                continue;
+            }
+            if (updated == null || updated.trim().isEmpty()) {
+                continue;
+            }
+            if (updated.equals(record.json)) {
+                return record;
+            }
+            if (!store.update(record.uid, record.name, record.type, updated)) {
+                continue;
+            }
+            resetRuntime(record.uid);
+            return new IrEmitterRecord(record.uid, record.name, record.type, updated);
+        }
+        return null;
+    }
+
+    public synchronized IrEmitterRecord adoptExisting(String type, IrEndpointCandidate candidate) {
+        return adoptExisting(type, candidate, -1L);
     }
 
     /** Пересоздать транспорт (после редактирования конфига). */

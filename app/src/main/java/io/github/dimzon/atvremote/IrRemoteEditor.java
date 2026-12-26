@@ -455,6 +455,7 @@ final class IrRemoteEditor {
             IrLayout.Row row = layout.rows().get(r);
             LinearLayout rowWrap = new LinearLayout(activity);
             rowWrap.setOrientation(LinearLayout.HORIZONTAL);
+            rowWrap.setBaselineAligned(false);
             LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             wlp.bottomMargin = dp(4);
@@ -470,6 +471,7 @@ final class IrRemoteEditor {
 
             LinearLayout rowInner = new LinearLayout(activity);
             rowInner.setOrientation(LinearLayout.HORIZONTAL);
+            rowInner.setBaselineAligned(false);
             rowInner.setWeightSum(IrLayout.COLUMNS);
             rowWrap.addView(rowInner, new LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -541,10 +543,7 @@ final class IrRemoteEditor {
 
     private Button editButton(String key) {
         Button b = new Button(activity);
-        b.setText(IrRemoteActivity.labelFor(key));
-        b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        b.setTextColor(IrRemoteActivity.textColorFor(key));
+        IrRemoteActivity.styleKeyButton(b, key);
         b.setBackgroundResource(R.drawable.glass_outline_chip);
         b.setPadding(dp(2), 0, dp(2), 0);
         b.setClickable(false);
@@ -554,9 +553,7 @@ final class IrRemoteEditor {
 
     private Button missingButton(String key) {
         Button b = new Button(activity);
-        b.setText(IrRemoteActivity.labelFor(key));
-        b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        IrRemoteActivity.styleKeyButton(b, key);
         b.setTextColor(activity.getColor(R.color.color_danger));
         b.setBackgroundResource(R.drawable.ir_learn_missing_chip);
         b.setPadding(dp(2), 0, dp(2), 0);
@@ -600,6 +597,7 @@ final class IrRemoteEditor {
                 int count = Math.min(3, remaining);
                 LinearLayout row = new LinearLayout(activity);
                 row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setBaselineAligned(false);
                 row.setWeightSum(IrLayout.COLUMNS);
                 LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
@@ -677,6 +675,19 @@ final class IrRemoteEditor {
         listener.onSelectionChanged();
     }
 
+    /** Список ключей шаблона, у которых ещё нет выученного сигнала (по порядку в раскладке). */
+    List<String> missingKeys() {
+        List<String> out = new ArrayList<>();
+        for (IrLayout.Row row : layout.rows()) {
+            for (IrLayout.Cell cell : row.cells) {
+                if (cell.hasKey() && !remote.has(cell.key) && !out.contains(cell.key)) {
+                    out.add(cell.key);
+                }
+            }
+        }
+        return out;
+    }
+
     /** Записывает выученный сигнал в кнопку; placeholder остаётся на своём месте. */
     void applyLearnedSignal(String key, IrSignal signal) {
         if (key == null || key.isEmpty() || signal == null) {
@@ -700,6 +711,22 @@ final class IrRemoteEditor {
                 break;
             }
         }
+        listener.onLayoutChanged(layout);
+        listener.onButtonsRestored(remote.buttons);
+        render();
+        listener.onSelectionChanged();
+    }
+
+    /** Записывает пакетно выученные сигналы одним шагом Undo. */
+    void applyLearnedSignals(Map<String, IrSignal> signals) {
+        if (signals == null || signals.isEmpty()) {
+            return;
+        }
+        Snapshot before = capture();
+        remote.buttons.putAll(signals);
+        pushUndo(before);
+        selectedRow = -1;
+        selectedCell = -1;
         listener.onLayoutChanged(layout);
         listener.onButtonsRestored(remote.buttons);
         render();

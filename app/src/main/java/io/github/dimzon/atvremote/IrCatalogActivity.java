@@ -21,6 +21,9 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import io.github.dimzon.atvremote.ir.IrEmitterManager;
+import io.github.dimzon.atvremote.ir.IrTransport;
+import io.github.dimzon.atvremote.ui.EmitterPickerSheet;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -36,6 +39,9 @@ public final class IrCatalogActivity extends Activity {
     private static final String RECENT_KEY = "ir_recent_queries";
     private static final int MAX_RECENT = 8;
     private static final int REQUEST_CUSTOM_TEMPLATE = 5001;
+    private static final String[] DEFAULT_BRANDS = {
+            "LG", "Samsung", "Sony", "TCL", "Xiaomi", "Philips", "Hisense"
+    };
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -76,6 +82,7 @@ public final class IrCatalogActivity extends Activity {
         chipsScroll = findViewById(R.id.ir_chips_scroll);
         chips = findViewById(R.id.ir_chips);
         findViewById(R.id.ir_retry).setOnClickListener(v -> loadCatalog());
+        setupEmitterChip();
         findViewById(R.id.ir_catalog_custom).setOnClickListener(v -> {
             Intent intent = new Intent(this, IrLayoutGalleryActivity.class);
             startActivityForResult(intent, REQUEST_CUSTOM_TEMPLATE);
@@ -237,6 +244,11 @@ public final class IrCatalogActivity extends Activity {
     private void renderChips() {
         chips.removeAllViews();
         List<String> recent = recentQueries();
+        if (recent.isEmpty()) {
+            for (String brand : DEFAULT_BRANDS) {
+                recent.add(brand);
+            }
+        }
         chipsScroll.setVisibility(recent.isEmpty() ? View.GONE : View.VISIBLE);
         for (String query : recent) {
             TextView chip = new TextView(this);
@@ -251,9 +263,29 @@ public final class IrCatalogActivity extends Activity {
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT);
             lp.setMarginEnd(dp(6));
-            chip.setOnClickListener(v -> search.setText(query));
+            chip.setOnClickListener(v -> {
+                search.setText(query);
+                search.setSelection(query.length());
+            });
             chips.addView(chip, lp);
         }
+    }
+
+    private void setupEmitterChip() {
+        Button chip = findViewById(R.id.ir_catalog_emitter_chip);
+        if (chip == null) {
+            return;
+        }
+        IrEmitterManager manager = IrEmitterManager.get();
+        manager.init(this);
+        List<IrTransport> transports = manager.transports();
+        chip.setVisibility(transports.size() > 1 ? View.VISIBLE : View.GONE);
+        if (transports.size() <= 1) {
+            return;
+        }
+        IrTransport active = manager.resolve();
+        chip.setText(getString(R.string.ir_emitter_chip_label, manager.displayName(active)));
+        chip.setOnClickListener(v -> EmitterPickerSheet.show(this, transport -> setupEmitterChip()));
     }
 
     private List<String> recentQueries() {
@@ -383,6 +415,7 @@ public final class IrCatalogActivity extends Activity {
         super.onResume();
         selecting = false;
         renderChips();
+        setupEmitterChip();
     }
 
     @Override

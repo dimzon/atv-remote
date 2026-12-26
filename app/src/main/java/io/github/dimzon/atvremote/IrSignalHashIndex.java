@@ -19,7 +19,7 @@ import java.io.IOException;
  */
 final class IrSignalHashIndex {
     private static final int MAGIC = 0x49524958; // "IRIX"
-    private static final int FORMAT = 1;
+    private static final int FORMAT = 2;
     private static final int MAX_ENTRIES = 5_000_000;
 
     private final long[] hashes;
@@ -28,6 +28,67 @@ final class IrSignalHashIndex {
     IrSignalHashIndex(long[] hashes, int[] ids) {
         this.hashes = hashes;
         this.ids = ids;
+    }
+
+    /**
+     * Канонический хеш формы сигнала для «Похожих пультов» и суперсета пула:
+     * - игнорирует несущую частоту (напр. 37.7 vs 38 кГц);
+     * - отрезает хвостовые NEC-повторы (~9000/2250/560/gap) и финальную межкадровую паузу;
+     * - нормирует длительности относительно медианного короткого импульса (mark),
+     *   чтобы сигналы с живого пульта / Tuya и из каталога с разбросом ±5% совпадали.
+     */
+    static long shapeHash(int[] pulses) {
+        int[] norm = normalizeShape(pulses);
+        if (norm == null) {
+            return 0L;
+        }
+        long h = 0xcbf29ce484222325L;
+        h = mixInt(h, norm.length);
+        for (int v : norm) {
+            h = mixInt(h, v);
+        }
+        return h;
+    }
+
+    static int[] normalizeShape(int[] pulses) {
+        if (pulses == null) {
+            return null;
+        }
+        int end = pulses.length;
+        // Отрезаем хвостовые NEC-повторы (9000 мкс mark, 2250 мкс space, 560 мкс mark, пауза >= 15 мс).
+        while (end >= 72
+                && pulses[end - 4] >= 7500 && pulses[end - 4] <= 10500
+                && pulses[end - 3] >= 1800 && pulses[end - 3] <= 2800
+                && pulses[end - 2] >= 350 && pulses[end - 2] <= 800
+                && pulses[end - 1] >= 15000) {
+            end -= 4;
+        }
+        // Финальная длинная пауза зависит только от периода повтора / отсечки (40мс vs 96мс).
+        if (end >= 2 && pulses[end - 1] >= 10000) {
+            end--;
+        }
+        if (end < 6) {
+            return null;
+        }
+        int[] shortMarks = new int[(end + 1) / 2];
+        int smCount = 0;
+        for (int i = 0; i < end; i += 2) {
+            int m = pulses[i];
+            if (m >= 200 && m <= 1100) {
+                shortMarks[smCount++] = m;
+            }
+        }
+        int unit = 560;
+        if (smCount > 0) {
+            java.util.Arrays.sort(shortMarks, 0, smCount);
+            unit = Math.max(250, shortMarks[smCount / 2]);
+        }
+        int[] out = new int[end];
+        for (int i = 0; i < end; i++) {
+            float r = pulses[i] / (float) unit;
+            out[i] = r >= 5.5f ? Math.round(r / 2.0f) * 2 : Math.round(r);
+        }
+        return out;
     }
 
     static long hash(int freq, int wide, byte[] pattern) {

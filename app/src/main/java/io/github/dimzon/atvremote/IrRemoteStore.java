@@ -106,12 +106,6 @@ public final class IrRemoteStore {
                 }
             }
         }
-        if (templateId == null || templateId.isEmpty()) {
-            IrLayouts.Variant v = IrLayouts.get(context).selectOptimal(buttons.keySet());
-            if (v != null) {
-                templateId = v.id;
-            }
-        }
         return new IrRemote(uid, name, brand, model, deviceType, buttons,
                 templateId, catalogRemoteId);
     }
@@ -152,11 +146,8 @@ public final class IrRemoteStore {
 
     private void write(IrRemote remote, int saved) {
         String templateId = remote.templateId;
-        if (templateId == null || templateId.isEmpty()) {
-            IrLayouts.Variant v = IrLayouts.get(context).selectOptimal(remote.buttons.keySet());
-            if (v != null) {
-                templateId = v.id;
-            }
+        if (templateId != null && templateId.isEmpty()) {
+            templateId = null;
         }
         SQLiteDatabase db = helper.getWritableDatabase();
         db.beginTransaction();

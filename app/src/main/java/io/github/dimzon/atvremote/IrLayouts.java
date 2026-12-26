@@ -54,18 +54,39 @@ public final class IrLayouts {
         this.byType = byType;
     }
 
+    /**
+     * Lazy classloader-based singleton (holder idiom): reads and parses
+     * layouts.json from classpath/APK assets only on first actual access
+     * (editing, template gallery, or remotes without a saved template/layout).
+     */
+    private static final class Holder {
+        static final IrLayouts INSTANCE = loadFromClassLoader();
+    }
+
+    public static IrLayouts get() {
+        IrLayouts local = Holder.INSTANCE;
+        return local != null ? local
+                : new IrLayouts(Collections.<String, List<Variant>>emptyMap());
+    }
+
     public static IrLayouts get(Context context) {
-        IrLayouts local = cached;
-        if (local == null) {
-            synchronized (IrLayouts.class) {
-                local = cached;
-                if (local == null) {
-                    local = load(context.getApplicationContext());
-                    cached = local;
-                }
-            }
+        if (cached != null) {
+            return cached;
         }
-        return local;
+        IrLayouts local = Holder.INSTANCE;
+        if (local != null && !local.isEmpty()) {
+            return local;
+        }
+        synchronized (IrLayouts.class) {
+            if (cached == null) {
+                cached = load(context.getApplicationContext());
+            }
+            return cached;
+        }
+    }
+
+    boolean isEmpty() {
+        return byType.isEmpty();
     }
 
     private static IrLayouts load(Context context) {
@@ -80,6 +101,33 @@ public final class IrLayouts {
         } catch (Exception e) {
             return new IrLayouts(Collections.<String, List<Variant>>emptyMap());
         }
+    }
+
+    private static IrLayouts loadFromClassLoader() {
+        String[] candidates = {
+                "assets/" + IrCatalogUnpacker.ASSET_LAYOUTS,
+                IrCatalogUnpacker.ASSET_LAYOUTS
+        };
+        ClassLoader cl = IrLayouts.class.getClassLoader();
+        for (String path : candidates) {
+            try (InputStream in = cl != null ? cl.getResourceAsStream(path)
+                    : IrLayouts.class.getResourceAsStream("/" + path)) {
+                if (in == null) {
+                    continue;
+                }
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                byte[] chunk = new byte[8192];
+                int n;
+                while ((n = in.read(chunk)) > 0) {
+                    buf.write(chunk, 0, n);
+                }
+                IrLayouts parsed = parse(new String(buf.toByteArray(), StandardCharsets.UTF_8));
+                cached = parsed;
+                return parsed;
+            } catch (Exception ignored) {
+            }
+        }
+        return new IrLayouts(Collections.<String, List<Variant>>emptyMap());
     }
 
     static IrLayouts parse(String text) throws Exception {

@@ -41,9 +41,10 @@ public final class IrEmitterImport {
     }
 
     /**
-     * Validates the driver type/config and finds an existing emitter with the
-     * same normalized JSON. Duplicate detection intentionally compares
-     * {@code factory.normalizeJson(...)} of both configs.
+     * Validates the driver type/config and finds an existing emitter for the
+     * same physical device: either the same normalized JSON or a driver-level
+     * identity match (e.g. Tuya devId). Import never rewrites an existing row:
+     * a duplicate is only reported, not applied.
      */
     public static Result resolve(String archiveName, String type, String configJson,
                                  List<IrEmitterRecord> existing) throws IrArchiveException {
@@ -103,7 +104,15 @@ public final class IrEmitterImport {
                 } catch (RuntimeException e) {
                     continue;
                 }
-                if (normalized.equals(otherNormalized)) {
+                boolean same = normalized.equals(otherNormalized);
+                if (!same) {
+                    try {
+                        same = factory.sameDevice(normalized, otherNormalized);
+                    } catch (RuntimeException ignored) {
+                        same = false;
+                    }
+                }
+                if (same) {
                     duplicateUid = record.uid;
                     duplicateName = record.name;
                     break;

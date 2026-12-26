@@ -185,6 +185,13 @@ public final class DpadView extends View {
     public boolean onTouchEvent(MotionEvent event) {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                int hit = getButton(event.getX(event.getActionIndex()),
+                        event.getY(event.getActionIndex()));
+                if (hit != BUTTON_NONE && getParent() != null) {
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                }
+                processButton(hit);
+                return true;
             case MotionEvent.ACTION_MOVE:
             case MotionEvent.ACTION_POINTER_DOWN:
                 processButton(getButton(event.getX(event.getActionIndex()),
@@ -193,6 +200,9 @@ public final class DpadView extends View {
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP:
             case MotionEvent.ACTION_CANCEL:
+                if (getParent() != null) {
+                    getParent().requestDisallowInterceptTouchEvent(false);
+                }
                 processButton(BUTTON_NONE);
                 return true;
             default:

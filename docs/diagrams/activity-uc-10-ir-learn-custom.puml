@@ -1,0 +1,42 @@
+@startuml activity-uc-10-ir-learn-custom
+!theme plain
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam dpi 160
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F5F9FF
+  BorderColor #2F5D8A
+  ArrowColor #2F5D8A
+  DiamondBackgroundColor #FFF6E5
+  DiamondBorderColor #B26A00
+  FontColor #16212B
+}
+skinparam note {
+  BackgroundColor #FFF8E1
+  BorderColor #C9A227
+}
+
+start
+if (способ старта?) then (С нуля)
+  :IrCatalogActivity →\n«Создать свой пульт с нуля»;
+  :IrLayoutGalleryActivity:\nвыбор типа (16 категорий) и шаблона;
+  :Открыть черновик в IrRemoteActivity\n(редактор, незаполненные кнопки обведены красным);
+else (Готовый пульт / пул)
+  :IrRemoteEditor: красная кнопка или «Обучить»\nлибо IrSignalPoolActivity: «Обучить сигнал»\nлибо пакетное «Обучить все (N)»;
+endif
+
+if (активный излучатель умеет обучение?) then (нет)
+  :Предупреждение: телефонный ИК не умеет учить;\nпредложить переключить на Tuya-хаб\nили открыть «Добавить излучатель»;
+  stop
+else (да)
+  :IrLearnActivity (экран не гаснет):\nTuyaLanSession → DP 201 study +\nheartbeat каждые 10 с;
+  :onArmed(): «Направьте пульт на излучатель\nи коротко нажмите кнопку»;
+  if (получен полный DP 202 код за 20 с?\n(короткий NEC-повтор отфильтрован)) then (да)
+    :Вернуть IrSignal в редактор / пул\n(или перейти к следующей кнопке в очереди);
+  else (нет: таймаут / обрыв)
+    :Показать причину + «Повторить» / «Закрыть»\n(при уходе — study_exit);
+  endif
+  stop
+endif
+@enduml

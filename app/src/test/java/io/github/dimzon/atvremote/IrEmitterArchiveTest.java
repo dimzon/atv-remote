@@ -160,7 +160,7 @@ public final class IrEmitterArchiveTest {
     }
 
     @Test
-    public void deduplicatesByNormalizedJson() throws Exception {
+    public void deduplicatesByDeviceIdentityOrNormalizedJson() throws Exception {
         IrEmitterRecord existing = new IrEmitterRecord(42L, "Гостиная", "tuya",
                 "{\"devId\":\"dev-abc\",\"ip\":\"192.168.1.209\",\"localKey\":\"0123456789abcdef\","
                         + "\"port\":6668,\"version\":\"3.5\",\"v\":1,\"unknown\":\"ignored\"}");
@@ -175,17 +175,24 @@ public final class IrEmitterArchiveTest {
         assertEquals(42L, dup.duplicateUid);
         assertEquals("Гостиная", dup.duplicateName);
 
-        // Different IP is a different emitter.
+        // Same devId with a different IP is the same physical hub -> duplicate, no overwrite.
         String otherIp = TUYA_JSON.replace("192.168.1.209", "192.168.1.210");
-        IrEmitterImport.Result distinct = IrEmitterImport.resolve("Other", "tuya",
+        IrEmitterImport.Result sameDevOtherIp = IrEmitterImport.resolve("Other", "tuya",
                 otherIp, all);
-        assertFalse(distinct.isDuplicate());
+        assertTrue(sameDevOtherIp.isDuplicate());
+        assertEquals(42L, sameDevOtherIp.duplicateUid);
 
-        // Different localKey is a different emitter.
+        // Same devId with a different localKey is still the same device.
         String otherKey = TUYA_JSON.replace("0123456789abcdef", "fedcba9876543210");
-        IrEmitterImport.Result distinctKey = IrEmitterImport.resolve("OtherKey", "tuya",
+        IrEmitterImport.Result sameDevOtherKey = IrEmitterImport.resolve("OtherKey", "tuya",
                 otherKey, all);
-        assertFalse(distinctKey.isDuplicate());
+        assertTrue(sameDevOtherKey.isDuplicate());
+
+        // Different devId is a different emitter even if the rest looks similar.
+        String otherDev = TUYA_JSON.replace("dev-abc", "dev-def");
+        IrEmitterImport.Result distinctDev = IrEmitterImport.resolve("OtherDev", "tuya",
+                otherDev, all);
+        assertFalse(distinctDev.isDuplicate());
     }
 
     private static void assertReason(IrArchiveException.Reason expected, String manifestJson)

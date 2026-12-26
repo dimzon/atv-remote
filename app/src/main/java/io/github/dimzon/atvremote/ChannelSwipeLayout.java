@@ -65,7 +65,7 @@ final class ChannelSwipeLayout extends LinearLayout {
                 fired = false;
                 previewDir = 0;
                 // Keep an enclosing ScrollView from stealing vertical swipes, but
-                // don't block a gallery pager's horizontal page switching.
+                // don't block a gallery/mode pager's horizontal page switching.
                 if (hasScrollingParent() && getParent() != null) {
                     getParent().requestDisallowInterceptTouchEvent(true);
                 }
@@ -76,6 +76,11 @@ final class ChannelSwipeLayout extends LinearLayout {
                 }
                 float dx = ev.getX() - downX;
                 float dy = ev.getY() - downY;
+                if (Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy)) {
+                    // Horizontal gesture belongs to the parent pager, not vertical ScrollView/ChannelSwipeLayout.
+                    releaseScrollingParent();
+                    return false;
+                }
                 if (Math.abs(dy) > touchSlop && Math.abs(dy) > Math.abs(dx)) {
                     swiping = true;
                     updatePreview(dy);
@@ -111,10 +116,15 @@ final class ChannelSwipeLayout extends LinearLayout {
                 downY = ev.getY();
                 return true;
             case MotionEvent.ACTION_MOVE:
-                float dy = ev.getY() - downY;
+                float mdx = ev.getX() - downX;
+                float mdy = ev.getY() - downY;
+                if (!swiping && !fired && Math.abs(mdx) > touchSlop && Math.abs(mdx) > Math.abs(mdy)) {
+                    releaseScrollingParent();
+                    return false;
+                }
                 if (!fired) {
-                    updatePreview(dy);
-                    maybeFire(dy);
+                    updatePreview(mdy);
+                    maybeFire(mdy);
                 }
                 return true;
             case MotionEvent.ACTION_UP:
@@ -166,6 +176,14 @@ final class ChannelSwipeLayout extends LinearLayout {
             p = p.getParent();
         }
         return false;
+    }
+
+    private void releaseScrollingParent() {
+        ViewParent p = getParent();
+        while (p != null) {
+            p.requestDisallowInterceptTouchEvent(false);
+            p = p.getParent();
+        }
     }
 
     private void maybeFire(float dy) {

@@ -41,6 +41,7 @@ public final class SettingsActivity extends Activity {
     private UiSettings settings;
     private LinearLayout container;
     private TextView startTabValue;
+    private TextView fontValue;
     private TextView updateSubtitle;
 
     private boolean updateBusy;
@@ -96,6 +97,7 @@ public final class SettingsActivity extends Activity {
         switchRow(R.string.settings_volume_keys, R.string.settings_volume_keys_hint,
                 settings.volumeKeysControlTv(), settings::setVolumeKeysControlTv);
         startTabValue = valueRow(R.string.settings_start_tab, startTabLabel(), this::pickStartTab);
+        fontValue = valueRow(R.string.settings_font, fontLabel(), this::pickFontMode);
         switchRow(R.string.settings_open_last, 0, settings.openLastRemote(),
                 settings::setOpenLastRemote);
 
@@ -120,13 +122,6 @@ public final class SettingsActivity extends Activity {
         clickRow(R.string.settings_check_updates, 0, this::checkForUpdates);
         clickRow(R.string.license, 0,
                 () -> startActivity(new Intent(this, LicenseActivity.class)));
-
-        TextView note = new TextView(this);
-        note.setText(R.string.settings_placeholder_note);
-        note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        note.setTextColor(getColor(R.color.color_text_secondary));
-        note.setPadding(0, dp(24), 0, dp(8));
-        container.addView(note);
     }
 
     private void section(int titleRes) {
@@ -149,6 +144,20 @@ public final class SettingsActivity extends Activity {
         row.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         return row;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (fontValue != null) {
+            fontValue.setText(fontLabel());
+        }
+        int mode = io.github.dimzon.atvremote.ui.FontMode.get(this);
+        if (mode == io.github.dimzon.atvremote.ui.FontMode.SYSTEM) {
+            io.github.dimzon.atvremote.ui.FontMode.resetToSystem(getWindow().getDecorView());
+        } else {
+            io.github.dimzon.atvremote.ui.FontMode.applyToDecor(this);
+        }
     }
 
     private LinearLayout textColumn(int titleRes, int subtitleRes) {
@@ -327,23 +336,54 @@ public final class SettingsActivity extends Activity {
         return R.string.dpad;
     }
 
+    private String fontLabel() {
+        return getString(fontLabelRes(io.github.dimzon.atvremote.ui.FontMode.get(this)));
+    }
+
+    private static int fontLabelRes(int mode) {
+        if (mode == io.github.dimzon.atvremote.ui.FontMode.PLAY) {
+            return R.string.settings_font_play;
+        }
+        if (mode == io.github.dimzon.atvremote.ui.FontMode.PT_SANS_NARROW) {
+            return R.string.settings_font_pt_sans_narrow;
+        }
+        return R.string.settings_font_system;
+    }
+
+    private void pickFontMode() {
+        final String[] items = new String[]{
+                getString(R.string.settings_font_system),
+                getString(R.string.settings_font_play),
+                getString(R.string.settings_font_pt_sans_narrow)
+        };
+        io.github.dimzon.atvremote.ui.ActionSheet.show(this,
+                getString(R.string.settings_font), items, which -> {
+                    io.github.dimzon.atvremote.ui.FontMode.set(this, which);
+                    if (fontValue != null) {
+                        fontValue.setText(fontLabelRes(which));
+                    }
+                    if (which == io.github.dimzon.atvremote.ui.FontMode.SYSTEM) {
+                        io.github.dimzon.atvremote.ui.FontMode.resetToSystem(
+                                getWindow().getDecorView());
+                    } else {
+                        io.github.dimzon.atvremote.ui.FontMode.applyToDecor(this);
+                    }
+                });
+    }
+
     private void pickStartTab() {
         final String[] items = new String[]{
                 getString(R.string.dpad),
                 getString(R.string.trackpad),
                 getString(R.string.hw)
         };
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.settings_start_tab)
-                .setSingleChoiceItems(items, settings.startTab(), (dialog, which) -> {
+        io.github.dimzon.atvremote.ui.ActionSheet.show(this,
+                getString(R.string.settings_start_tab), items, which -> {
                     settings.setStartTab(which);
                     if (startTabValue != null) {
                         startTabValue.setText(startTabLabelRes(which));
                     }
-                    dialog.dismiss();
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
+                });
     }
 
     private String scaleLabel(float value) {

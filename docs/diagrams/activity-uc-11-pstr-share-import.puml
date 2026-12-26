@@ -1,0 +1,53 @@
+@startuml activity-uc-11-pstr-share-import
+!theme plain
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam dpi 160
+skinparam shadowing false
+skinparam activity {
+  BackgroundColor #F5F9FF
+  BorderColor #2F5D8A
+  ArrowColor #2F5D8A
+  DiamondBackgroundColor #FFF6E5
+  DiamondBorderColor #B26A00
+  FontColor #16212B
+}
+skinparam note {
+  BackgroundColor #FFF8E1
+  BorderColor #C9A227
+}
+
+start
+if (направление?) then (Экспорт .pstr)
+  if (что экспортируем?) then (ИК-пульт)
+    :IrRemoteActivity / MainActivity →\n«Поделиться пультом»;
+    :IrRemoteArchiveCodec.writeArchive()\n(кнопки, раскладка, пул; без секретов);
+  else (ИК-излучатель)
+    :IrEmittersActivity → «Поделиться излучателем»;
+    :Подтверждение: «Файл содержит localKey»;
+    :IrEmitterArchiveCodec.writeArchive()\n(имя, тип, JSON конфига);
+  endif
+  :IrShareProvider → системный chooser ACTION_SEND;
+  stop
+else (Импорт .pstr)
+  :Вход: ACTION_VIEW (.pstr)\nили кнопка «Импортировать…» → ACTION_OPEN_DOCUMENT;
+  :IrImportActivity → IrArchiveEnvelope.read()\n(проверка формата, версии схемы, лимитов);
+  if (валидный архив?) then (нет)
+    :Показать понятную ошибку +\n«Выбрать файл» / «Закрыть»;
+    stop
+  elseif (format == passatizhi-remote?) then
+    :Превью: имя, бренд/модель, кнопок, пул;
+    :«Импортировать» → сохранить в IrRemoteStore\nи открыть IrRemoteActivity;
+    stop
+  else (format == passatizhi-emitter)
+    :IrEmitterImport.resolve() —\nпроверка драйвера и дубликатов;
+    :Превью: имя, тип, сводка,\nпометка «Содержит ключи подключения»;
+    if (дубликат уже есть?) then (да)
+      :Показать существующее имя +\n«Открыть список»;
+    else (нет)
+      :«Импортировать» → сохранить в IrEmitterStore\n(первый сделать активным);
+    endif
+    stop
+  endif
+endif
+@enduml

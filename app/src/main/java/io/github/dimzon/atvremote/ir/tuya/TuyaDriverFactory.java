@@ -50,6 +50,6 @@ public final class TuyaDriverFactory implements IrDriverFactory {
     public boolean sameDevice(String a, String b) {
         String da = TuyaIrConfig.fromJson(a).devId.trim();
         String db = TuyaIrConfig.fromJson(b).devId.trim();
-        return !da.isEmpty() && da.equals(db);
+        return !da.isEmpty() && da.equalsIgnoreCase(db);
     }
 }

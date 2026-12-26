@@ -1156,8 +1156,12 @@ public final class RemoteActivity extends Activity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        io.github.dimzon.atvremote.ui.FontMode.applyToDecor(this);
         if (gyroMode && gyroMouse != null) {
             gyroMouse.enable();
+        }
+        if (current != null && !current.uiKey().equals(LastDeviceStore.get(this))) {
+            LastDeviceStore.set(this, current.uiKey());
         }
         if (service != null) {
             service.setActive(true);

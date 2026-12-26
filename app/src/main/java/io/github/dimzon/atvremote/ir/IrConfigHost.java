@@ -11,4 +11,13 @@ public interface IrConfigHost {
     void showStatus(String text, boolean error);
 
     void finishWithResult();
+
+    /** UID редактируемой записи, либо -1 для нового излучателя. */
+    default long editingUid() {
+        return -1L;
+    }
+
+    /** Уже сохранённый излучатель узнан и обновлён в БД. */
+    default void onExistingEmitterUpdated(IrEmitterRecord record) {
+    }
 }

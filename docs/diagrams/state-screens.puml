@@ -20,26 +20,35 @@ hide empty description
 
 [*] --> MainList
 
-state "MainActivity — «Подключение»" as MainList {
-  state "Список ТВ и ИК-пультов" as List
+state "MainActivity — «Устройства»" as MainList {
+  state "Секции ТВ и ИК + поиск" as List
   state "Сканирование подсети" as Scan
-  state "Диалог «Добавить ТВ»\n(адрес → проверка → PIN)" as AddDlg
-  state "Диалог «Лог протокола»" as LogDlg
+  state "AddDeviceSheet" as AddSheet
   [*] --> List
-  List --> Scan : «Сканировать»
+  List --> Scan : «Найти ТВ в сети»
   Scan --> List : готово / «Прервать»
-  List --> AddDlg : «Добавить ТВ»
-  AddDlg --> List : отмена / ошибка / успех
-  List --> LogDlg : «Лог»
-  LogDlg --> List : OK / «Очистить лог»
+  List --> AddSheet : «Добавить устройство»
+  AddSheet --> List : закрыть
+}
+
+state "AddTvActivity" as AddTv {
+  state "1. Адрес" as S1
+  state "2. Проверка" as S2
+  state "3. Выбор способа" as S3
+  state "4. Сопряжение (PIN/ADB)" as S4
+  [*] --> S1
+  S1 --> S2 : «Проверить»
+  S2 --> S3 : >1 протокола
+  S2 --> S4 : 1 протокол (нужен PIN)
+  S3 --> S4 : выбрать протокол
 }
 
 state "RemoteActivity — «Пульт»" as Remote {
-  state "Подключение / сопряжение" as Connecting
-  state "Экран «Сопряжение»\n(PIN с экрана ТВ)" as Pairing
+  state "Подключение / Баннер" as Connecting
+  state "Экран «Сопряжение»" as Pairing
   state "CONNECTED — рабочая область" as Connected {
     state "D-Pad" as TabDpad
-    state "Трекпад\n(МЫШЬ / ГИРО)" as TabTrack
+    state "Трекпад\n(МЫШЬ / ГИРО / колесо)" as TabTrack
     state "Клавиатура\n(IME-зеркало)" as TabKbd
     state "ПУЛЬТ\n(клавиши / цифры / рокеры)" as TabHw
     [*] --> TabDpad
@@ -47,46 +56,67 @@ state "RemoteActivity — «Пульт»" as Remote {
     TabTrack --> TabKbd : вкладка
     TabKbd --> TabHw : вкладка
     TabHw --> TabDpad : вкладка
-    TabTrack --> TabTrack : «МЫШЬ» / «ГИРО»
   }
-  state "Переподключение" as Reconn
-  state "Ошибка (FAILED)" as Failed
   [*] --> Connecting
   Connecting --> Pairing : PAIRING_REQUIRED
-  Connecting --> Connected : CONNECTED (paired)
+  Connecting --> Connected : CONNECTED
   Pairing --> Connected : CONNECTED
-  Pairing --> MainList : «Отмена»
-  Connected --> Reconn : обрыв связи
-  Reconn --> Connected : восстановлено
-  Reconn --> Failed : FAILED
-  Connected --> Connected : drawer: О программе / Лицензия / Подключение
+  Connected --> Connected : шапка ▾ → DeviceSwitcherSheet
+}
+
+state "Настройки и обслуживание" as Maint {
+  state "SettingsActivity" as Settings
+  state "LogActivity" as Log
+  state "LicenseActivity" as License
+  state "IrEmittersActivity" as Emitters
+  state "AddIrEmitterActivity" as AddEmitter
+  [*] --> Settings
+  Settings --> Log : «Лог протокола»
+  Settings --> License : «Лицензия»
+  Settings --> Emitters : «ИК-излучатели»
+  Emitters --> AddEmitter : «Добавить» / «Изменить»
 }
 
 state "ИК-поток" as IR {
-  state "IrCatalogActivity\nпоиск по каталогу" as IRCatalog
+  state "IrCatalogActivity\nпоиск / недавние / с нуля" as IRCatalog
   state "IrAutoPickActivity\nмастер / автоскан" as IRAutoPick
-  state "IrRemoteActivity\nпредпросмотр / галерея кандидатов" as IRPreview
-  state "IrRemoteActivity\nсохранённый: мини / полный" as IRSaved
+  state "IrLayoutGalleryActivity\n16 типов устройств" as IRGallery
+  state "IrRemoteActivity\nпревью / галерея кандидатов" as IRPreview
+  state "IrRemoteActivity\nсохранённый: мини / пульт / сетка" as IRSaved
   state "Режим редактора\n(IrRemoteEditor)" as IREdit
+  state "IrLearnActivity\nзахват кнопки" as IRLearn
   state "IrSignalPoolActivity\nпул сигналов" as IRPool
   state "IrSimilarActivity\nпохожие пульты" as IRSimilar
   [*] --> IRCatalog
   IRCatalog --> IRAutoPick : «Автоподбор»
+  IRCatalog --> IRGallery : «Создать свой пульт с нуля»
   IRCatalog --> IRPreview : тап по пульту
   IRAutoPick --> IRPreview : выбрать кандидата
+  IRGallery --> IREdit : выбрать шаблон (черновик)
   IRPreview --> IRSaved : «Сохранить в список»
-  IRSaved --> IREdit : карандаш (полный пульт)
+  IRSaved --> IREdit : карандаш
+  IREdit --> IRLearn : красная кнопка / «Обучить»
   IREdit --> IRPool : «Сигналы (N)»
+  IREdit --> IRGallery : «Подобрать шаблон»
+  IRPool --> IRLearn : «Обучить сигнал»
   IRPool --> IREdit : «В кнопку» → разместить
-  IREdit --> IRSaved : «Готово» / Back
   IRSaved --> IRSimilar : «Похожие»
   IRSimilar --> IRPreview : выбрать похожий
 }
 
-MainList --> Remote : тап по ТВ
+state "IrImportActivity (.pstr)" as Import
+
+MainList --> AddTv : «Добавить ТВ»
+AddTv --> Remote : CONNECTED
+MainList --> Remote : тап по ТВ / автозапуск
+Remote --> MainList : «Все ТВ…» (chooser)
+MainList --> Settings : шестерёнка
+Remote --> Settings : шестерёнка
 MainList --> IRCatalog : «Добавить ИК-пульт»
-Remote --> MainList : «Отмена» в сопряжении\nили chooser из drawer
-IRPreview --> IRCatalog : Back
-IRSaved --> MainList : Back
-IRCatalog --> MainList : Back
+MainList --> Emitters : нет излучателя (NoIrEmitterSheet)
+MainList --> Import : «Импортировать пульт» / ACTION_VIEW
+Emitters --> Import : «Импортировать излучатель»
+Import --> IRSaved : импорт пульта
+Import --> Emitters : импорт излучателя
+MainList --> IRSaved : тап по ИК-пульту
 @enduml

@@ -16,6 +16,7 @@ final class Insets {
     }
 
     static void apply(Activity activity) {
+        io.github.dimzon.atvremote.ui.FontMode.applyToDecor(activity);
         View content = activity.findViewById(android.R.id.content);
         content.setOnApplyWindowInsetsListener((view, insets) -> {
             view.setPadding(0, insets.getSystemWindowInsetTop(),

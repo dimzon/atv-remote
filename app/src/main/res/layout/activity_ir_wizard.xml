@@ -17,6 +17,13 @@
             android:text="@string/ir_wizard_close" />
     </LinearLayout>
 
+    <Button android:id="@+id/ir_wizard_emitter_chip"
+        style="@style/Widget.Passatizhi.Tab"
+        android:layout_width="wrap_content" android:layout_height="36dp"
+        android:layout_marginTop="8dp"
+        android:paddingStart="12dp" android:paddingEnd="12dp"
+        android:textSize="12sp" android:visibility="gone" />
+
     <TextView android:id="@+id/ir_wizard_status"
         android:layout_width="match_parent" android:layout_height="wrap_content"
         android:textSize="14sp" android:lineSpacingExtra="2dp"
@@ -91,5 +98,11 @@
         android:layout_width="match_parent" android:layout_height="0dp"
         android:layout_weight="1" android:layout_marginTop="8dp"
         android:divider="@null" android:dividerHeight="0dp"
+        android:visibility="gone" />
+
+    <Button android:id="@+id/ir_wizard_manual"
+        style="@style/Widget.Passatizhi.Button"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="8dp" android:text="@string/ir_wizard_pick_manual"
         android:visibility="gone" />
 </LinearLayout>

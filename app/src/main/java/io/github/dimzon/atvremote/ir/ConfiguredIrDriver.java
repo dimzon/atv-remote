@@ -26,4 +26,15 @@ public interface ConfiguredIrDriver {
     default IrLearner createLearner(ProtocolLog log) {
         return createLearner();
     }
+
+    /**
+     * Узнать в кандидате уже известное устройство и вернуть обновлённый JSON
+     * (ip/port/version/...), либо null — это не наше устройство.
+     *
+     * <p>Если у кандидата нет deviceId, драйвер вправе проверить адрес сетевым
+     * probe без отправки ИК. Такие вызовы должны идти не с main-потока.
+     */
+    default String adoptEndpoint(IrEndpointCandidate candidate) {
+        return null;
+    }
 }

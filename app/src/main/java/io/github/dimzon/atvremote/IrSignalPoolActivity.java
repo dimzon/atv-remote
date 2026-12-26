@@ -20,6 +20,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import io.github.dimzon.atvremote.ir.IrEmitterManager;
 import io.github.dimzon.atvremote.ir.IrTransport;
+import io.github.dimzon.atvremote.ui.ActionSheet;
 import io.github.dimzon.atvremote.ui.ButtonKeyPickerSheet;
 import java.io.File;
 import java.util.ArrayList;
@@ -187,7 +188,12 @@ public final class IrSignalPoolActivity extends Activity {
         } else {
             list.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
         }
-        emitter.send(signal);
+        emitter.send(signal, (ok, detail) -> {
+            if (!destroyed && !ok) {
+                Toast.makeText(this, R.string.ir_emitter_offline_warn,
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     private void collect() {
@@ -251,20 +257,16 @@ public final class IrSignalPoolActivity extends Activity {
     }
 
     private void showMakeButtonDialog(IrPoolSignal row) {
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.ir_pool_make_title)
-                .setItems(new String[]{
-                        getString(R.string.ir_pool_wellknown),
-                        getString(R.string.ir_pool_custom)
-                }, (dialog, which) -> {
-                    if (which == 0) {
-                        showWellKnownDialog(row);
-                    } else {
-                        showCustomDialog(row);
-                    }
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
+        ActionSheet.show(this, getString(R.string.ir_pool_make_title), new String[]{
+                getString(R.string.ir_pool_wellknown),
+                getString(R.string.ir_pool_custom)
+        }, which -> {
+            if (which == 0) {
+                showWellKnownDialog(row);
+            } else {
+                showCustomDialog(row);
+            }
+        });
     }
 
     private void showWellKnownDialog(IrPoolSignal row) {

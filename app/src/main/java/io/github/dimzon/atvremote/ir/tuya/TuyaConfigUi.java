@@ -4,11 +4,12 @@
  */
 package io.github.dimzon.atvremote.ir.tuya;
 
-import android.app.AlertDialog;
+import android.app.Activity;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -21,7 +22,11 @@ import io.github.dimzon.atvremote.core.tuya.TuyaDiscovery;
 import io.github.dimzon.atvremote.core.tuya.TuyaLanClient;
 import io.github.dimzon.atvremote.ir.IrConfigHost;
 import io.github.dimzon.atvremote.ir.IrConfigPanel;
+import io.github.dimzon.atvremote.ir.IrEmitterManager;
+import io.github.dimzon.atvremote.ir.IrEmitterRecord;
+import io.github.dimzon.atvremote.ir.IrEndpointCandidate;
 import io.github.dimzon.atvremote.ir.ProbeCallback;
+import io.github.dimzon.atvremote.ui.ActionSheet;
 import java.io.IOException;
 import java.util.List;
 
@@ -39,9 +44,12 @@ public final class TuyaConfigUi extends IrConfigPanel {
     private final EditText devIdInput;
     private final EditText localKeyInput;
     private final RadioGroup versionGroup;
+    private final LinearLayout advancedBox;
+    private final Button advancedToggle;
     private final Button findButton;
     private volatile boolean busy;
     private boolean closed;
+    private boolean advancedOpen;
     private String name = "";
 
     public TuyaConfigUi(Context context, IrConfigHost host, TuyaIrConfig config) {
@@ -49,9 +57,41 @@ public final class TuyaConfigUi extends IrConfigPanel {
         int pad = context.getResources().getDimensionPixelSize(R.dimen.screen_padding);
         setPadding(pad, pad / 2, pad, pad);
 
+        findButton = new Button(context);
+        findButton.setBackground(context.getDrawable(R.drawable.glass_outline_chip));
+        findButton.setTextColor(context.getColor(R.color.color_text_primary));
+        findButton.setAllCaps(false);
+        findButton.setText(R.string.ir_tuya_find);
+        findButton.setOnClickListener(v -> startDiscovery());
+        LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        btnParams.bottomMargin = pad / 2;
+        addView(findButton, btnParams);
+
         addFieldLabel(context, R.string.ir_tuya_ip);
         ipInput = addInput(context, config.ip, InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_URI, R.string.ir_tuya_ip_hint);
+
+        addFieldLabel(context, R.string.ir_tuya_dev_id);
+        devIdInput = addInput(context, config.devId, InputType.TYPE_CLASS_TEXT, 0);
+
+        addFieldLabel(context, R.string.ir_tuya_local_key);
+        localKeyInput = addInput(context, config.localKey,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, 0);
+
+        advancedToggle = new Button(context);
+        advancedToggle.setBackground(context.getDrawable(R.drawable.glass_outline_chip));
+        advancedToggle.setTextColor(context.getColor(R.color.color_text_secondary));
+        advancedToggle.setAllCaps(false);
+        advancedToggle.setText(R.string.ir_tuya_advanced);
+        LinearLayout.LayoutParams advBtnParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        advBtnParams.topMargin = pad / 2;
+        addView(advancedToggle, advBtnParams);
+
+        advancedBox = new LinearLayout(context);
+        advancedBox.setOrientation(VERTICAL);
+        advancedBox.setVisibility(View.GONE);
 
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(HORIZONTAL);
@@ -79,25 +119,19 @@ public final class TuyaConfigUi extends IrConfigPanel {
         addRadio(versionGroup, "3.3", "3.3".equals(config.version));
         verWrap.addView(versionGroup);
         row.addView(verWrap);
-        addView(row);
+        advancedBox.addView(row);
+        addView(advancedBox);
 
-        addFieldLabel(context, R.string.ir_tuya_dev_id);
-        devIdInput = addInput(context, config.devId, InputType.TYPE_CLASS_TEXT, 0);
+        advancedToggle.setOnClickListener(v -> setAdvancedOpen(!advancedOpen));
+    }
 
-        addFieldLabel(context, R.string.ir_tuya_local_key);
-        localKeyInput = addInput(context, config.localKey,
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, 0);
+    public void setDiscoveryVisible(boolean visible) {
+        findButton.setVisibility(visible ? View.VISIBLE : View.GONE);
+    }
 
-        findButton = new Button(context);
-        findButton.setBackground(context.getDrawable(R.drawable.glass_outline_chip));
-        findButton.setTextColor(context.getColor(R.color.color_text_primary));
-        findButton.setAllCaps(false);
-        findButton.setText(R.string.ir_tuya_find);
-        findButton.setOnClickListener(v -> startDiscovery());
-        LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        btnParams.topMargin = pad / 2;
-        addView(findButton, btnParams);
+    public void setAdvancedOpen(boolean open) {
+        advancedOpen = open;
+        advancedBox.setVisibility(open ? View.VISIBLE : View.GONE);
     }
 
     private void addFieldLabel(Context c, int res) {
@@ -173,21 +207,82 @@ public final class TuyaConfigUi extends IrConfigPanel {
                     TuyaDiscovery.Device d = found.get(i);
                     labels[i] = d.ip + " · v" + d.version + " · " + d.devId;
                 }
-                new AlertDialog.Builder(getContext())
-                        .setTitle(R.string.ir_tuya_found_title)
-                        .setItems(labels, (dialog, which) -> {
-                            TuyaDiscovery.Device d = found.get(which);
-                            ipInput.setText(d.ip);
-                            devIdInput.setText(d.devId);
-                            if ("3.3".equals(d.version) || "3.5".equals(d.version)) {
-                                versionGroup.check("3.3".equals(d.version) ? 2 : 1);
-                            }
-                            host.showStatus("", false);
-                        })
-                        .setNegativeButton(android.R.string.cancel, null)
-                        .show();
+                if (getContext() instanceof Activity) {
+                    ActionSheet.show((Activity) getContext(),
+                            getContext().getString(R.string.ir_tuya_found_title),
+                            labels, which -> {
+                                TuyaDiscovery.Device d = found.get(which);
+                                ipInput.setText(d.ip);
+                                devIdInput.setText(d.devId);
+                                if ("3.3".equals(d.version) || "3.5".equals(d.version)) {
+                                    versionGroup.check("3.3".equals(d.version) ? 2 : 1);
+                                }
+                                host.showStatus("", false);
+                                if (host.editingUid() < 0) {
+                                    adoptDiscovered(d);
+                                }
+                            });
+                }
             });
         }, "tuya-discovery").start();
+    }
+
+    private void adoptDiscovered(TuyaDiscovery.Device d) {
+        if (busy || closed) {
+            return;
+        }
+        int port;
+        try {
+            port = Integer.parseInt(portInput.getText().toString().trim());
+        } catch (NumberFormatException ignored) {
+            port = 6668;
+        }
+        final IrEndpointCandidate candidate = new IrEndpointCandidate(
+                d.devId, d.ip, port, d.version, "");
+        final long excludedUid = host.editingUid();
+        busy = true;
+        findButton.setEnabled(false);
+        host.setBusy(true);
+        host.showStatus(getContext().getString(R.string.ir_emitter_status_checking), false);
+        new Thread(() -> {
+            IrEmitterRecord adopted = null;
+            try {
+                adopted = IrEmitterManager.get().adoptExisting("tuya", candidate, excludedUid);
+            } catch (RuntimeException ignored) {
+            }
+            final IrEmitterRecord result = adopted;
+            ui.post(() -> {
+                busy = false;
+                findButton.setEnabled(true);
+                host.setBusy(false);
+                if (closed) {
+                    return;
+                }
+                if (result != null) {
+                    host.onExistingEmitterUpdated(result);
+                } else {
+                    host.showStatus("", false);
+                }
+            });
+        }, "tuya-adopt").start();
+    }
+
+    @Override
+    public IrEndpointCandidate endpointCandidate() {
+        String ip = ipInput.getText().toString().trim();
+        if (ip.isEmpty()) {
+            return null;
+        }
+        String devId = devIdInput.getText().toString().trim();
+        String key = localKeyInput.getText().toString().trim();
+        int port;
+        try {
+            port = Integer.parseInt(portInput.getText().toString().trim());
+        } catch (NumberFormatException ignored) {
+            port = 6668;
+        }
+        return new IrEndpointCandidate(devId, ip, port, "",
+                key.length() == 16 ? key : "");
     }
 
     @Override

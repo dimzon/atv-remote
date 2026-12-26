@@ -36,6 +36,8 @@ public final class DeviceListAdapter extends BaseAdapter {
         void onTvEmptyClick();
 
         void onIrEmptyClick();
+
+        void onEmitterChipClick();
     }
 
     public static final class Section {
@@ -68,6 +70,7 @@ public final class DeviceListAdapter extends BaseAdapter {
     private final Listener listener;
     private boolean scanning;
     private String currentKey;
+    private String emitterLabel;
 
     public DeviceListAdapter(Context context, List<Object> rows, Listener listener) {
         this.context = context;
@@ -82,6 +85,10 @@ public final class DeviceListAdapter extends BaseAdapter {
 
     public void setCurrentKey(String value) {
         currentKey = value;
+    }
+
+    public void setEmitterLabel(String value) {
+        emitterLabel = value;
     }
 
     @Override
@@ -143,12 +150,14 @@ public final class DeviceListAdapter extends BaseAdapter {
         View view = convertView != null ? convertView
                 : inflater.inflate(R.layout.item_empty_hint, parent, false);
         bindEmpty(view, (EmptyRow) item);
+        FontMode.applyToView(context, view);
         return view;
     }
 
     private void bindSection(View view, Section section) {
         TextView title = view.findViewById(R.id.section_title);
         TextView action = view.findViewById(R.id.section_action);
+        TextView chip = view.findViewById(R.id.section_emitter_chip);
         title.setText(section.ir ? R.string.section_ir : R.string.section_tv);
         action.setText(section.ir ? R.string.section_add
                 : (scanning ? R.string.stop : R.string.scan_network));
@@ -162,6 +171,20 @@ public final class DeviceListAdapter extends BaseAdapter {
                 listener.onTvSectionAction();
             }
         });
+        if (chip != null) {
+            if (section.ir && emitterLabel != null && !emitterLabel.isEmpty()) {
+                chip.setVisibility(View.VISIBLE);
+                chip.setText(emitterLabel);
+                chip.setOnClickListener(v -> {
+                    if (listener != null) {
+                        listener.onEmitterChipClick();
+                    }
+                });
+            } else {
+                chip.setVisibility(View.GONE);
+                chip.setOnClickListener(null);
+            }
+        }
     }
 
     private void bindDevice(View view, Device device) {

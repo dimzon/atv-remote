@@ -46,6 +46,37 @@
         android:layout_marginBottom="6dp" android:paddingStart="12dp" android:paddingEnd="12dp"
         android:textSize="12sp" android:visibility="gone" />
 
+    <LinearLayout android:id="@+id/ir_error_banner"
+        android:orientation="horizontal" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginBottom="6dp"
+        android:gravity="center_vertical" android:padding="10dp"
+        android:background="@drawable/bg_banner" android:visibility="gone">
+        <TextView android:id="@+id/ir_error_banner_text"
+            android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="wrap_content"
+            android:textSize="12.5sp" android:lineSpacingExtra="2dp"
+            android:maxLines="2" android:ellipsize="end"
+            android:textColor="@color/color_danger" />
+        <TextView android:id="@+id/ir_error_retry"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:minHeight="36dp" android:gravity="center"
+            android:paddingStart="8dp" android:paddingEnd="8dp"
+            android:textSize="12.5sp" android:textStyle="bold"
+            android:textColor="@color/color_accent"
+            android:background="?android:attr/selectableItemBackground"
+            android:clickable="true" android:focusable="true"
+            android:text="@string/action_retry" />
+        <TextView android:id="@+id/ir_error_switch"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:minHeight="36dp" android:gravity="center"
+            android:paddingStart="8dp" android:paddingEnd="8dp"
+            android:textSize="12.5sp" android:textStyle="bold"
+            android:textColor="@color/color_accent"
+            android:background="?android:attr/selectableItemBackground"
+            android:clickable="true" android:focusable="true"
+            android:text="@string/ir_emitter_switch" />
+    </LinearLayout>
+
     <FrameLayout android:id="@+id/ir_content_host"
         android:layout_width="match_parent" android:layout_height="0dp"
         android:layout_weight="1" />
@@ -60,25 +91,22 @@
         android:layout_marginTop="6dp" android:text="@string/ir_save_remote"
         android:textColor="@color/color_success" android:visibility="gone" />
 
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="horizontal" android:layout_marginTop="6dp">
-        <LinearLayout android:id="@+id/ir_mode_group"
+    <LinearLayout android:id="@+id/ir_mode_group"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="6dp" android:orientation="horizontal">
+        <Button android:id="@+id/ir_mode_mini"
+            style="@style/Widget.Passatizhi.Tab"
             android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="wrap_content" android:orientation="horizontal">
-            <Button android:id="@+id/ir_mode_mini"
-                style="@style/Widget.Passatizhi.Tab"
-                android:layout_width="0dp" android:layout_weight="1"
-                android:layout_height="48dp" android:text="@string/ir_mini_remote" />
-            <Button android:id="@+id/ir_mode_full"
-                style="@style/Widget.Passatizhi.Tab"
-                android:layout_width="0dp" android:layout_weight="1"
-                android:layout_height="48dp" android:layout_marginStart="4dp"
-                android:text="@string/ir_full_remote" />
-        </LinearLayout>
-        <Button android:id="@+id/ir_similar"
-            style="@style/Widget.Passatizhi.Button"
-            android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:layout_marginStart="6dp" android:text="@string/ir_similar_button"
-            android:visibility="gone" />
+            android:layout_height="48dp" android:text="@string/ir_mini_remote" />
+        <Button android:id="@+id/ir_mode_compact"
+            style="@style/Widget.Passatizhi.Tab"
+            android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="48dp" android:layout_marginStart="4dp"
+            android:text="@string/ir_mode_compact" />
+        <Button android:id="@+id/ir_mode_full"
+            style="@style/Widget.Passatizhi.Tab"
+            android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="48dp" android:layout_marginStart="4dp"
+            android:text="@string/ir_mode_grid" />
     </LinearLayout>
 </LinearLayout>

@@ -30,6 +30,7 @@ import io.github.dimzon.atvremote.ir.IrDriverFactory;
 import io.github.dimzon.atvremote.ir.IrDriverRegistry;
 import io.github.dimzon.atvremote.ir.IrEmitterManager;
 import io.github.dimzon.atvremote.ir.IrEmitterRecord;
+import io.github.dimzon.atvremote.ir.IrEndpointCandidate;
 import io.github.dimzon.atvremote.ir.tuya.TuyaDriverFactory;
 import io.github.dimzon.atvremote.ir.tuya.TuyaIrConfig;
 import java.util.ArrayList;
@@ -247,10 +248,33 @@ public final class AddIrEmitterActivity extends Activity implements IrConfigHost
                 ? "3.5" : d.version;
         c.devId = d.id;
         c.localKey = d.localKey;
+        if (editUid == NEW) {
+            IrEmitterRecord adopted = manager.adoptExisting("tuya",
+                    new IrEndpointCandidate(d.id, d.ip, c.port, d.version, d.localKey),
+                    editUid);
+            if (adopted != null) {
+                onExistingEmitterUpdated(adopted);
+                return;
+            }
+        }
         factory = new TuyaDriverFactory();
         configured = factory.fromJson(c.toJson());
-        modeExpert.setChecked(true);
+        cloudPanel.setVisibility(View.GONE);
+        expertPanel.setVisibility(View.VISIBLE);
+        checkButton.setVisibility(View.VISIBLE);
+        saveButton.setVisibility(View.VISIBLE);
         showPanel(configured, d.name);
+        if (uiPanel instanceof io.github.dimzon.atvremote.ir.tuya.TuyaConfigUi) {
+            io.github.dimzon.atvremote.ir.tuya.TuyaConfigUi tui =
+                    (io.github.dimzon.atvremote.ir.tuya.TuyaConfigUi) uiPanel;
+            tui.setDiscoveryVisible(false);
+            tui.setAdvancedOpen(c.ip == null || c.ip.isEmpty());
+        }
+        if (c.ip == null || c.ip.isEmpty()) {
+            showStatus(getString(R.string.ir_tuya_cloud_no_ip, d.name), true);
+        } else {
+            showStatus(getString(R.string.ir_tuya_cloud_selected, d.name, c.ip, c.version), false);
+        }
     }
 
     @Override
@@ -278,7 +302,62 @@ public final class AddIrEmitterActivity extends Activity implements IrConfigHost
         finish();
     }
 
+    @Override
+    public long editingUid() {
+        return editUid == NEW ? -1L : editUid;
+    }
+
+    @Override
+    public void onExistingEmitterUpdated(IrEmitterRecord record) {
+        Toast.makeText(this,
+                getString(R.string.ir_emitter_existing_updated,
+                        record == null ? "" : record.name),
+                Toast.LENGTH_SHORT).show();
+        finishWithResult();
+    }
+
+    private void tryAdoptExisting(Runnable onNoMatch) {
+        if (editUid != NEW || uiPanel == null || factory == null) {
+            onNoMatch.run();
+            return;
+        }
+        final IrEndpointCandidate candidate = uiPanel.endpointCandidate();
+        if (candidate == null) {
+            onNoMatch.run();
+            return;
+        }
+        final String type = factory.type();
+        setBusy(true);
+        showStatus(getString(R.string.ir_emitter_status_checking), false);
+        new Thread(() -> {
+            IrEmitterRecord adopted = null;
+            try {
+                adopted = manager.adoptExisting(type, candidate, editUid);
+            } catch (RuntimeException ignored) {
+            }
+            final IrEmitterRecord result = adopted;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                setBusy(false);
+                if (result != null) {
+                    onExistingEmitterUpdated(result);
+                } else {
+                    onNoMatch.run();
+                }
+            });
+        }, "ir-adopt-existing").start();
+    }
+
     private void runProbe() {
+        if (uiPanel == null || uiPanel.isBusy() || busy) {
+            return;
+        }
+        tryAdoptExisting(this::doProbe);
+    }
+
+    private void doProbe() {
         if (uiPanel == null || uiPanel.isBusy()) {
             return;
         }
@@ -295,6 +374,13 @@ public final class AddIrEmitterActivity extends Activity implements IrConfigHost
     }
 
     private void save() {
+        if (uiPanel == null || factory == null || uiPanel.isBusy() || busy) {
+            return;
+        }
+        tryAdoptExisting(this::doSave);
+    }
+
+    private void doSave() {
         if (uiPanel == null || factory == null || uiPanel.isBusy()) {
             return;
         }

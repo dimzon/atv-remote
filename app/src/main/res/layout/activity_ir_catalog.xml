@@ -27,6 +27,13 @@
                 android:layout_width="wrap_content" android:layout_height="wrap_content" />
         </HorizontalScrollView>
 
+        <Button android:id="@+id/ir_catalog_emitter_chip"
+            style="@style/Widget.Passatizhi.Tab"
+            android:layout_width="wrap_content" android:layout_height="36dp"
+            android:layout_marginTop="8dp"
+            android:paddingStart="12dp" android:paddingEnd="12dp"
+            android:textSize="12sp" android:visibility="gone" />
+
         <Button android:id="@+id/ir_catalog_custom"
             style="@style/Widget.Passatizhi.Button"
             android:layout_width="match_parent" android:layout_height="wrap_content"

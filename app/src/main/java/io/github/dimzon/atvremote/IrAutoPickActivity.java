@@ -6,6 +6,7 @@ package io.github.dimzon.atvremote;
 import android.app.Activity;
 import io.github.dimzon.atvremote.ir.IrEmitterManager;
 import io.github.dimzon.atvremote.ir.IrTransport;
+import io.github.dimzon.atvremote.ui.EmitterPickerSheet;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.os.Bundle;
@@ -60,6 +61,8 @@ public final class IrAutoPickActivity extends Activity {
     private Button stopButton;
     private Button scanButton;
     private Button scanStopButton;
+    private Button manualButton;
+    private Button emitterChip;
     private ListView list;
     private ArrayAdapter<IrCatalog.Item> adapter;
 
@@ -170,7 +173,11 @@ public final class IrAutoPickActivity extends Activity {
         stopButton = findViewById(R.id.ir_wizard_stop);
         scanButton = findViewById(R.id.ir_wizard_scan);
         scanStopButton = findViewById(R.id.ir_wizard_scan_stop);
+        manualButton = findViewById(R.id.ir_wizard_manual);
+        emitterChip = findViewById(R.id.ir_wizard_emitter_chip);
         list = findViewById(R.id.ir_wizard_list);
+        setupEmitterChip();
+        manualButton.setOnClickListener(v -> closeWizard());
         adapter = new ArrayAdapter<IrCatalog.Item>(this, R.layout.item_ir_remote, resultItems) {
             @Override
             public View getView(int position, View convertView, ViewGroup parent) {
@@ -194,10 +201,17 @@ public final class IrAutoPickActivity extends Activity {
                 select(position));
         test.setOnClickListener(v -> {
             if (signalReady && currentSignal != null && !showingResults) {
-                if (emitter.isAvailable()) {
-                    v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                if (!emitter.isAvailable()) {
+                    Toast.makeText(this, R.string.ir_no_emitter, Toast.LENGTH_SHORT).show();
+                    return;
                 }
-                emitter.send(currentSignal);
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                emitter.send(currentSignal, (ok, detail) -> {
+                    if (!destroyed && !ok) {
+                        Toast.makeText(this, R.string.ir_emitter_offline_warn,
+                                Toast.LENGTH_SHORT).show();
+                    }
+                });
                 probeTried = true;
                 setButtonEnabled(yes, true);
                 setButtonEnabled(no, true);
@@ -409,14 +423,17 @@ public final class IrAutoPickActivity extends Activity {
         status.setText(getString(R.string.ir_wizard_scan_status, 1, total));
         io.execute(() -> {
             List<ScanEntry> entries = new ArrayList<>();
+            long avgStepMs = "phone".equals(emitter.id()) ? 160L : 450L;
             for (int i = 0; i < targetGroups.size(); i++) {
                 if (destroyed || gen != scanGeneration || scanStopRequested) {
                     break;
                 }
                 final int pos = i + 1;
+                final int etaSec = Math.max(1,
+                        Math.round((targetGroups.size() - i) * avgStepMs / 1000f));
                 ui.post(() -> {
                     if (!destroyed && gen == scanGeneration && scanning) {
-                        status.setText(getString(R.string.ir_wizard_scan_status, pos, total));
+                        status.setText(getString(R.string.ir_wizard_scan_eta, pos, total, etaSec));
                         progress.setProgress(Math.min(pos, Math.max(1, total)));
                     }
                 });
@@ -432,6 +449,7 @@ public final class IrAutoPickActivity extends Activity {
                 long start = SystemClock.uptimeMillis();
                 boolean ok = emitter.transmitBlocking(sig);
                 long end = SystemClock.uptimeMillis();
+                avgStepMs = Math.max(80L, (avgStepMs * 3 + Math.max(80L, (end - start) + SCAN_GAP_MS)) / 4);
                 entries.add(new ScanEntry(targetGroups.get(i), start, end, ok));
                 if (i + 1 >= targetGroups.size()) {
                     break;
@@ -615,6 +633,7 @@ public final class IrAutoPickActivity extends Activity {
         stopButton.setVisibility(View.VISIBLE);
         stopButton.setText(R.string.ir_wizard_stop);
         scanStopButton.setVisibility(View.GONE);
+        manualButton.setVisibility(View.GONE);
         scanButton.setVisibility(refining ? View.GONE : View.VISIBLE);
         setButtonEnabled(scanButton, true);
         probeTried = false;
@@ -945,6 +964,7 @@ public final class IrAutoPickActivity extends Activity {
         adapter.notifyDataSetChanged();
         scanButton.setVisibility(View.GONE);
         scanStopButton.setVisibility(View.GONE);
+        manualButton.setVisibility(View.GONE);
         undoButton.setVisibility(View.VISIBLE);
         setButtonEnabled(undoButton, !history.isEmpty());
         if (continueAvailable) {
@@ -978,7 +998,27 @@ public final class IrAutoPickActivity extends Activity {
         stopButton.setVisibility(View.GONE);
         scanButton.setVisibility(View.GONE);
         scanStopButton.setVisibility(View.GONE);
+        manualButton.setVisibility(View.VISIBLE);
         status.setText(R.string.ir_wizard_not_found);
+    }
+
+    private void setupEmitterChip() {
+        if (emitterChip == null) {
+            return;
+        }
+        IrEmitterManager manager = IrEmitterManager.get();
+        manager.init(this);
+        emitter = manager.resolve();
+        List<IrTransport> transports = manager.transports();
+        emitterChip.setVisibility(transports.size() > 1 ? View.VISIBLE : View.GONE);
+        if (transports.size() <= 1) {
+            return;
+        }
+        emitterChip.setText(getString(R.string.ir_emitter_chip_label, manager.displayName(emitter)));
+        emitterChip.setOnClickListener(v -> EmitterPickerSheet.show(this, transport -> {
+            emitter = transport;
+            setupEmitterChip();
+        }));
     }
 
     private void select(int position) {

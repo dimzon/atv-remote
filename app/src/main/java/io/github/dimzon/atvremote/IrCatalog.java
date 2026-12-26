@@ -467,16 +467,19 @@ public final class IrCatalog {
         }
         IrSignalHashIndex index = ensureSignalIndex(catalogFile);
         Set<Integer> matchedSet = new HashSet<>();
+        Set<Long> matchedHashes = new HashSet<>();
         for (IrSignal s : unique) {
-            byte[] pattern = s.rawPattern();
-            long hash = IrSignalHashIndex.hash(s.freq, s.wide, pattern);
+            long hash = IrSignalHashIndex.shapeHash(s.pattern());
+            if (hash == 0L || !matchedHashes.add(hash)) {
+                continue;
+            }
             int pos = index.lowerBound(hash);
             for (int i = pos; i < index.size() && index.hashEquals(i, hash); i++) {
                 int sid = index.idAt(i);
                 if (matchedSet.contains(sid)) {
                     continue;
                 }
-                if (signalMatches(sid, s.freq, s.wide, pattern)) {
+                if (signalMatchesShape(sid, s)) {
                     matchedSet.add(sid);
                     matchedIds.add(sid);
                 }
@@ -487,51 +490,84 @@ public final class IrCatalog {
 
     private List<SimilarRemote> querySimilar(List<Integer> allMatched, int excludeRemoteId) {
         List<SimilarRemote> out = new ArrayList<>();
-        // Keep SQLite variable count under the 999 limit.
-        List<Integer> matchedIds = allMatched.size() > 900
-                ? allMatched.subList(0, 900) : allMatched;
-        StringBuilder in = new StringBuilder();
-        for (int i = 0; i < matchedIds.size(); i++) {
-            if (i > 0) {
-                in.append(',');
-            }
-            in.append('?');
+        if (allMatched.isEmpty()) {
+            return out;
         }
-        String sql = "SELECT ts.remote_id, ts.brand, ts.model, ts.buttons_count, ts.aliases, "
-                + "COUNT(DISTINCT rb.sig_id) AS shared "
-                + "FROM remote_buttons rb "
-                + "JOIN tv_search ts ON ts.remote_id=rb.remote_id "
-                + "WHERE rb.sig_id IN (" + in + ")"
-                + (excludeRemoteId > 0 ? " AND ts.remote_id != ?" : "") + " "
-                + "GROUP BY ts.remote_id "
-                + "ORDER BY shared DESC, ts.buttons_count DESC, "
-                + "ts.brand COLLATE NOCASE, ts.model COLLATE NOCASE";
-        String[] args = new String[matchedIds.size() + (excludeRemoteId > 0 ? 1 : 0)];
-        for (int i = 0; i < matchedIds.size(); i++) {
-            args[i] = String.valueOf(matchedIds.get(i));
-        }
-        if (excludeRemoteId > 0) {
-            args[matchedIds.size()] = String.valueOf(excludeRemoteId);
-        }
-        try (Cursor c = db.rawQuery(sql, args)) {
-            while (c.moveToNext()) {
-                int rid = c.getInt(0);
-                if (rid == excludeRemoteId) {
-                    continue;
+        // При нечётком совпадении (разброс длительностей в каталоге) один сигнал может дать
+        // несколько sig_id; батчим по 900 параметров, чтобы не обрезать выборку лимитом SQLite 999.
+        Map<Integer, Item> itemsById = new LinkedHashMap<>();
+        Map<Integer, Set<Integer>> matchedByRemote = new java.util.HashMap<>();
+        for (int start = 0; start < allMatched.size(); start += 900) {
+            List<Integer> chunk = allMatched.subList(start, Math.min(allMatched.size(), start + 900));
+            StringBuilder in = new StringBuilder();
+            for (int i = 0; i < chunk.size(); i++) {
+                if (i > 0) {
+                    in.append(',');
                 }
-                String[] display = displayIdentity(c.getString(1), c.getString(2),
-                        c.getString(4), "");
-                out.add(new SimilarRemote(
-                        new Item(rid, display[0], display[1], c.getInt(3)),
-                        c.getInt(5)));
+                in.append('?');
+            }
+            String sql = "SELECT ts.remote_id, ts.brand, ts.model, ts.buttons_count, ts.aliases, rb.sig_id "
+                    + "FROM remote_buttons rb "
+                    + "JOIN tv_search ts ON ts.remote_id=rb.remote_id "
+                    + "WHERE rb.sig_id IN (" + in + ")"
+                    + (excludeRemoteId > 0 ? " AND ts.remote_id != ?" : "");
+            String[] args = new String[chunk.size() + (excludeRemoteId > 0 ? 1 : 0)];
+            for (int i = 0; i < chunk.size(); i++) {
+                args[i] = String.valueOf(chunk.get(i));
+            }
+            if (excludeRemoteId > 0) {
+                args[chunk.size()] = String.valueOf(excludeRemoteId);
+            }
+            try (Cursor c = db.rawQuery(sql, args)) {
+                while (c.moveToNext()) {
+                    int rid = c.getInt(0);
+                    if (rid == excludeRemoteId) {
+                        continue;
+                    }
+                    if (!itemsById.containsKey(rid)) {
+                        String[] display = displayIdentity(c.getString(1), c.getString(2),
+                                c.getString(4), "");
+                        itemsById.put(rid, new Item(rid, display[0], display[1], c.getInt(3)));
+                    }
+                    Set<Integer> sids = matchedByRemote.get(rid);
+                    if (sids == null) {
+                        sids = new HashSet<>();
+                        matchedByRemote.put(rid, sids);
+                    }
+                    sids.add(c.getInt(5));
+                }
             }
         }
+        for (Map.Entry<Integer, Item> e : itemsById.entrySet()) {
+            Set<Integer> sids = matchedByRemote.get(e.getKey());
+            out.add(new SimilarRemote(e.getValue(), sids == null ? 0 : sids.size()));
+        }
+        Collections.sort(out, (a, b) -> {
+            int c = Integer.compare(b.sharedSignals, a.sharedSignals);
+            if (c != 0) {
+                return c;
+            }
+            c = Integer.compare(b.item.buttonsCount, a.item.buttonsCount);
+            if (c != 0) {
+                return c;
+            }
+            c = a.item.brand.compareToIgnoreCase(b.item.brand);
+            return c != 0 ? c : a.item.model.compareToIgnoreCase(b.item.model);
+        });
         return out;
     }
 
     private static boolean sameSignal(IrSignal a, IrSignal b) {
-        return a != null && b != null && a.freq == b.freq && a.wide == b.wide
-                && Arrays.equals(a.rawPattern(), b.rawPattern());
+        if (a == null || b == null) {
+            return false;
+        }
+        if (a.freq == b.freq && a.wide == b.wide
+                && Arrays.equals(a.rawPattern(), b.rawPattern())) {
+            return true;
+        }
+        int[] na = IrSignalHashIndex.normalizeShape(a.pattern());
+        int[] nb = IrSignalHashIndex.normalizeShape(b.pattern());
+        return na != null && Arrays.equals(na, nb);
     }
 
     private boolean sameButtons(Item item, Map<String, IrSignal> localButtons) {
@@ -611,91 +647,111 @@ public final class IrCatalog {
             effectiveExclude = findSelfRemoteId(allMatched, localButtons);
         }
         Set<Integer> matchedSet = new HashSet<>(allMatched);
-        Set<SigKey> localSigs = new HashSet<>();
+        Set<Long> localShapes = new HashSet<>();
         for (IrSignal s : localSignals) {
             if (s != null) {
-                localSigs.add(new SigKey(s.freq, s.wide, s.rawPattern()));
+                long h = IrSignalHashIndex.shapeHash(s.pattern());
+                if (h != 0L) {
+                    localShapes.add(h);
+                }
             }
         }
-        List<Integer> matchedIds = allMatched.size() > 900
-                ? allMatched.subList(0, 900) : allMatched;
-        StringBuilder in = new StringBuilder();
-        for (int i = 0; i < matchedIds.size(); i++) {
-            if (i > 0) {
-                in.append(',');
-            }
-            in.append('?');
-        }
-        String remoteSub = "SELECT DISTINCT rb1.remote_id FROM remote_buttons rb1 "
-                + "JOIN tv_search ts1 ON ts1.remote_id=rb1.remote_id "
-                + "WHERE rb1.sig_id IN (" + in + ")"
-                + (effectiveExclude > 0 ? " AND rb1.remote_id != ?" : "");
-        String[] args = new String[matchedIds.size() + (effectiveExclude > 0 ? 1 : 0)];
-        for (int i = 0; i < matchedIds.size(); i++) {
-            args[i] = String.valueOf(matchedIds.get(i));
-        }
-        if (effectiveExclude > 0) {
-            args[matchedIds.size()] = String.valueOf(effectiveExclude);
-        }
-
+        // Чанкуем, чтобы не резать кандидатов на 900 sig_id, когда совпадений > 900.
         Map<Integer, List<String>> hintMap = new LinkedHashMap<>();
-        String hintSql = "SELECT rb2.sig_id, b.button_key, COUNT(*) AS c "
-                + "FROM remote_buttons rb2 "
-                + "JOIN buttons b ON b.id=rb2.button_id "
-                + "WHERE rb2.remote_id IN (" + remoteSub + ") "
-                + "GROUP BY rb2.sig_id, b.button_key "
-                + "ORDER BY rb2.sig_id, c DESC, b.button_key";
-        try (Cursor c = db.rawQuery(hintSql, args)) {
-            while (c.moveToNext()) {
-                int sid = c.getInt(0);
-                String key = c.getString(1);
-                if (key == null || key.isEmpty()) {
-                    continue;
+        Map<Integer, IrPoolSignal> collected = new LinkedHashMap<>();
+        for (int start = 0; start < allMatched.size(); start += 900) {
+            List<Integer> matchedIds = allMatched.subList(
+                    start, Math.min(allMatched.size(), start + 900));
+            StringBuilder in = new StringBuilder();
+            for (int i = 0; i < matchedIds.size(); i++) {
+                if (i > 0) {
+                    in.append(',');
                 }
-                List<String> hints = hintMap.get(sid);
-                if (hints == null) {
-                    hints = new ArrayList<>();
-                    hintMap.put(sid, hints);
-                }
-                if (hints.size() < 3 && !hints.contains(key)) {
-                    hints.add(key);
+                in.append('?');
+            }
+            String remoteSub = "SELECT DISTINCT rb1.remote_id FROM remote_buttons rb1 "
+                    + "JOIN tv_search ts1 ON ts1.remote_id=rb1.remote_id "
+                    + "WHERE rb1.sig_id IN (" + in + ")"
+                    + (effectiveExclude > 0 ? " AND rb1.remote_id != ?" : "");
+            String[] args = new String[matchedIds.size() + (effectiveExclude > 0 ? 1 : 0)];
+            for (int i = 0; i < matchedIds.size(); i++) {
+                args[i] = String.valueOf(matchedIds.get(i));
+            }
+            if (effectiveExclude > 0) {
+                args[matchedIds.size()] = String.valueOf(effectiveExclude);
+            }
+
+            String hintSql = "SELECT rb2.sig_id, b.button_key, COUNT(*) AS c "
+                    + "FROM remote_buttons rb2 "
+                    + "JOIN buttons b ON b.id=rb2.button_id "
+                    + "WHERE rb2.remote_id IN (" + remoteSub + ") "
+                    + "GROUP BY rb2.sig_id, b.button_key "
+                    + "ORDER BY rb2.sig_id, c DESC, b.button_key";
+            try (Cursor c = db.rawQuery(hintSql, args)) {
+                while (c.moveToNext()) {
+                    int sid = c.getInt(0);
+                    String key = c.getString(1);
+                    if (key == null || key.isEmpty()) {
+                        continue;
+                    }
+                    List<String> hints = hintMap.get(sid);
+                    if (hints == null) {
+                        hints = new ArrayList<>();
+                        hintMap.put(sid, hints);
+                    }
+                    if (hints.size() < 3 && !hints.contains(key)) {
+                        hints.add(key);
+                    }
                 }
             }
-        }
 
-        Map<Integer, IrPoolSignal> collected = new LinkedHashMap<>();
-        String sigSql = "SELECT DISTINCT s.id, s.freq, s.wide, s.pattern "
-                + "FROM remote_buttons rb2 "
-                + "JOIN signals s ON s.id=rb2.sig_id "
-                + "WHERE rb2.remote_id IN (" + remoteSub + ")";
-        try (Cursor c = db.rawQuery(sigSql, args)) {
-            while (c.moveToNext()) {
-                int sid = c.getInt(0);
-                if (matchedSet.contains(sid)) {
-                    continue;
-                }
-                int freq = c.getInt(1);
-                int wide = c.getInt(2);
-                byte[] pattern = c.getBlob(3);
-                if (localSigs.contains(new SigKey(freq, wide, pattern))) {
-                    continue;
-                }
-                List<String> hints = hintMap.get(sid);
-                String hint = null;
-                if (hints != null && !hints.isEmpty()) {
-                    StringBuilder sb = new StringBuilder();
-                    for (String k : hints) {
-                        if (sb.length() > 0) {
-                            sb.append(',');
-                        }
-                        sb.append(k);
+            String sigSql = "SELECT DISTINCT s.id, s.freq, s.wide, s.pattern "
+                    + "FROM remote_buttons rb2 "
+                    + "JOIN signals s ON s.id=rb2.sig_id "
+                    + "WHERE rb2.remote_id IN (" + remoteSub + ")";
+            try (Cursor c = db.rawQuery(sigSql, args)) {
+                while (c.moveToNext()) {
+                    int sid = c.getInt(0);
+                    if (matchedSet.contains(sid) || collected.containsKey(sid)) {
+                        continue;
                     }
-                    hint = sb.toString();
+                    int freq = c.getInt(1);
+                    int wide = c.getInt(2);
+                    byte[] pattern = c.getBlob(3);
+                    IrSignal sig = new IrSignal(freq, wide, pattern);
+                    long sh = IrSignalHashIndex.shapeHash(sig.pattern());
+                    if (sh != 0L && localShapes.contains(sh)) {
+                        continue;
+                    }
+                    List<String> hints = hintMap.get(sid);
+                    String hint = null;
+                    if (hints != null && !hints.isEmpty()) {
+                        StringBuilder sb = new StringBuilder();
+                        for (String k : hints) {
+                            if (sb.length() > 0) {
+                                sb.append(',');
+                            }
+                            sb.append(k);
+                        }
+                        hint = sb.toString();
+                    }
+                    collected.put(sid, new IrPoolSignal(sig, hint));
                 }
-                collected.put(sid, new IrPoolSignal(new IrSignal(freq, wide, pattern), hint));
             }
         }
         out.addAll(collected.values());
+        // Удаляем дубликаты внутри самого пула по форме сигнала, оставляя первый (с лучшей подсказкой)
+        Map<Long, IrPoolSignal> dedup = new LinkedHashMap<>();
+        for (IrPoolSignal ps : out) {
+            long h = IrSignalHashIndex.shapeHash(ps.signal.pattern());
+            if (h == 0L) {
+                dedup.put((long) dedup.size() + 1, ps);
+            } else if (!dedup.containsKey(h)) {
+                dedup.put(h, ps);
+            }
+        }
+        out.clear();
+        out.addAll(dedup.values());
         Collections.sort(out, (a, b) -> {
             boolean ha = a.hint == null || a.hint.isEmpty();
             boolean hb = b.hint == null || b.hint.isEmpty();
@@ -719,12 +775,17 @@ public final class IrCatalog {
         return out;
     }
 
-    private boolean signalMatches(int sigId, int freq, int wide, byte[] pattern) {
+    private boolean signalMatchesShape(int sigId, IrSignal local) {
+        int[] localShape = IrSignalHashIndex.normalizeShape(local.pattern());
+        if (localShape == null) {
+            return false;
+        }
         try (Cursor c = db.rawQuery("SELECT freq, wide, pattern FROM signals WHERE id=?",
                 new String[]{String.valueOf(sigId)})) {
             if (c.moveToFirst()) {
-                return c.getInt(0) == freq && c.getInt(1) == wide
-                        && Arrays.equals(c.getBlob(2), pattern);
+                IrSignal cand = new IrSignal(c.getInt(0), c.getInt(1), c.getBlob(2));
+                int[] candShape = IrSignalHashIndex.normalizeShape(cand.pattern());
+                return candShape != null && Arrays.equals(localShape, candShape);
             }
         }
         return false;
@@ -750,7 +811,8 @@ public final class IrCatalog {
             try (Cursor c = db.rawQuery("SELECT id, freq, wide, pattern FROM signals", null)) {
                 while (c.moveToNext() && n < count) {
                     ids[n] = c.getInt(0);
-                    hashes[n] = IrSignalHashIndex.hash(c.getInt(1), c.getInt(2), c.getBlob(3));
+                    IrSignal sig = new IrSignal(c.getInt(1), c.getInt(2), c.getBlob(3));
+                    hashes[n] = IrSignalHashIndex.shapeHash(sig.pattern());
                     n++;
                 }
             }

@@ -60,4 +60,8 @@ public final class IrRemote {
     public boolean canShowMini() {
         return hasPowerAction() && hasChannelPair();
     }
+
+    public boolean canShowCompact() {
+        return has("up") && has("down") && has("left") && has("right") && has("ok");
+    }
 }

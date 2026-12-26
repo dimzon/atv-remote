@@ -38,9 +38,11 @@ import io.github.dimzon.atvremote.core.RemoteTvUgoos;
 import io.github.dimzon.atvremote.core.TvqaClient;
 import io.github.dimzon.atvremote.core.ZankClient;
 import io.github.dimzon.atvremote.ir.IrEmitterManager;
+import io.github.dimzon.atvremote.ir.IrTransport;
 import io.github.dimzon.atvremote.ui.ActionSheet;
 import io.github.dimzon.atvremote.ui.AddDeviceSheet;
 import io.github.dimzon.atvremote.ui.DeviceListAdapter;
+import io.github.dimzon.atvremote.ui.EmitterPickerSheet;
 import io.github.dimzon.atvremote.ui.NoIrEmitterSheet;
 import java.io.IOException;
 import java.net.InetAddress;
@@ -91,6 +93,8 @@ public final class MainActivity extends ListActivity {
     private ConnectionService service;
     private boolean bound;
     private boolean autoResumeDone;
+    private boolean initialized;
+    private boolean skipNextResume;
     private final ServiceConnection serviceConnection = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName name, IBinder binder) {
@@ -113,16 +117,48 @@ public final class MainActivity extends ListActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        settings = new UiSettings(this);
+        irStore = new IrRemoteStore(this);
+        chooser = getIntent().getBooleanExtra("chooser", false);
+
+        // Быстрый автостарт ИК-пульта: не поднимаем MainActivity UI/сеть/RSA-identity, пока
+        // пользователь открывает последний ИК-пульт. Полная инициализация произойдёт в onResume
+        // при возврате назад.
+        if (!chooser && settings.openLastRemote()
+                && LastDeviceStore.KIND_IR.equals(LastDeviceStore.lastKind(this))) {
+            String irUid = LastDeviceStore.getIr(this);
+            if (irUid != null && !irUid.isEmpty()) {
+                for (IrRemoteStore.Summary s : irStore.list()) {
+                    if (irUid.equals(s.uid)) {
+                        autoResumeDone = true;
+                        skipNextResume = true;
+                        openIrRemote(s);
+                        return;
+                    }
+                }
+            }
+        }
+        initMain();
+    }
+
+    private void initMain() {
+        if (initialized) {
+            return;
+        }
+        initialized = true;
         setContentView(R.layout.activity_main);
         Insets.apply(this);
         repository = new DeviceRepository(this);
-        irStore = new IrRemoteStore(this);
-        settings = new UiSettings(this);
+        if (settings == null) {
+            settings = new UiSettings(this);
+        }
+        if (irStore == null) {
+            irStore = new IrRemoteStore(this);
+        }
         networkHash = NetworkKey.current(this);
         identity = loadIdentity();
         IrEmitterManager.get().init(this);
 
-        chooser = getIntent().getBooleanExtra("chooser", false);
         titleView = findViewById(R.id.title);
         searchView = findViewById(R.id.search);
         scanBox = findViewById(R.id.scan_box);
@@ -186,6 +222,11 @@ public final class MainActivity extends ListActivity {
             public void onIrEmptyClick() {
                 openIrClick();
             }
+
+            @Override
+            public void onEmitterChipClick() {
+                openEmitterChip();
+            }
         });
         setListAdapter(adapter);
         getListView().setOnItemClickListener(null);
@@ -210,8 +251,6 @@ public final class MainActivity extends ListActivity {
         emptyAddIr.setOnClickListener(v -> openIrClick());
         addButton.setOnClickListener(v -> AddDeviceSheet.show(this,
                 this::toggleScan, this::openAddTv, this::openIrClick, this::openIrImport));
-
-        refresh();
 
         scanQueue = new ScanQueue(new ScanQueue.Sink() {
             @Override
@@ -268,6 +307,17 @@ public final class MainActivity extends ListActivity {
         autoResumeDone = true;
         if (chooser || settings == null || !settings.openLastRemote()) {
             return;
+        }
+        if (LastDeviceStore.KIND_IR.equals(LastDeviceStore.lastKind(this))) {
+            String irUid = LastDeviceStore.getIr(this);
+            if (irUid != null && !irUid.isEmpty()) {
+                for (IrRemoteStore.Summary s : irStore.list()) {
+                    if (irUid.equals(s.uid)) {
+                        openIrRemote(s);
+                        return;
+                    }
+                }
+            }
         }
         String lastKey = LastDeviceStore.get(this);
         if (lastKey == null || lastKey.isEmpty()) {
@@ -336,7 +386,29 @@ public final class MainActivity extends ListActivity {
         }
         adapter.setScanning(scanning);
         adapter.setCurrentKey(service == null ? null : service.currentUiKey());
+        adapter.setEmitterLabel(buildEmitterChipLabel());
         adapter.notifyDataSetChanged();
+    }
+
+    private String buildEmitterChipLabel() {
+        IrEmitterManager manager = IrEmitterManager.get();
+        manager.init(this);
+        List<IrTransport> transports = manager.transports();
+        if (transports.isEmpty()) {
+            return getString(R.string.ir_emitter_chip_add);
+        }
+        IrTransport active = manager.resolve();
+        return getString(R.string.ir_emitter_chip_label, manager.displayName(active));
+    }
+
+    private void openEmitterChip() {
+        IrEmitterManager manager = IrEmitterManager.get();
+        manager.init(this);
+        if (manager.transports().isEmpty()) {
+            startActivity(new Intent(this, IrEmittersActivity.class));
+            return;
+        }
+        EmitterPickerSheet.show(this, transport -> refresh());
     }
 
     private static List<Device> filterDevices(List<Device> source, String query) {
@@ -879,7 +951,17 @@ public final class MainActivity extends ListActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        scanQueue.setActive(true);
+        if (skipNextResume) {
+            skipNextResume = false;
+            return;
+        }
+        if (!initialized) {
+            initMain();
+        }
+        io.github.dimzon.atvremote.ui.FontMode.applyToDecor(this);
+        if (scanQueue != null) {
+            scanQueue.setActive(true);
+        }
         startDiscovery();
         probeRememberedAddresses();
         refresh();
@@ -887,7 +969,9 @@ public final class MainActivity extends ListActivity {
 
     @Override
     protected void onPause() {
-        scanQueue.setActive(false);
+        if (scanQueue != null) {
+            scanQueue.setActive(false);
+        }
         scanCancelled = true;
         stopDiscovery();
         super.onPause();
