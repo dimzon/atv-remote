@@ -6,7 +6,8 @@
   сопряжение — 6-значный код + SPAKE2, порт подключения и порт сопряжения из mDNS/экрана).
 
 Подключение выбирается автоматически (`AdbClient.connectAuto`): на CNXN сервер отвечает
-`AUTH`/`CNXN` — classic, `STLS` — TLS. Основной путь ввода — собственный инжектор ввода
+`AUTH`/`CNXN` — classic, `STLS` — TLS. Тот же транспорт используется для ИК-излучателя
+«телефон с ИК по ADB» (см. раздел ниже). Основной путь ввода — собственный инжектор ввода
 на устройстве (`app_process`, dex из приложения): клавиши, текст (включая кириллицу)
 и мышь уходят строками его loopback-сокету за миллисекунды. Инжектор обязателен:
 без него соединение не поднимается (переподключение с нуля), shell-ввода как
@@ -97,7 +98,8 @@ Shell_once командами ввода не ходит (только служ�
 `core-protocol/.../adbir/AdbIrPhoneSession.java` + helper `tools/irphone/` (dex
 `core-protocol/src/main/resources/irphone.bin`, ~9 КБ) + `app/.../ir/adbphone/`
 (драйвер `type="adb_phone"`, JSON `{"v":1,"ip":"…","port":5555}` плюс TLS-порт
-wireless debugging).
+wireless debugging). Пользовательская инструкция —
+[`user-guide-adb-ir-emitter.md`](user-guide-adb-ir-emitter.md).
 
 1. `AdbIrPhoneSession` подключается через `AdbClient.connectAuto`, сверяет размер
    `/data/local/tmp/atv-irphone-1.dex` (`wc -c`) и при отличии заливает dex через
@@ -108,21 +110,47 @@ wireless debugging).
    `/data/local/tmp/irphone.log`.
 3. Открывает `openStream("tcp:<port>")`; helper шлёт приветствие
    `R ir=1 api=36 model=…` (`ir=0`, если ИК-передатчика нет — проба отклоняется).
-4. Строковый протокол: `T<base64>` — передать (int32 BE `freq`, `count`, `count` длительностей
-   мкс), `P`/пустая строка — ping/keepalive (раз в 10 с), `Q` — закрыть соединение;
-   ответ — `A` или `E<текст>`. ACK ждётся по счётчику строк стрима (`awaitAck`), разбор — из
-   `capturedOutput()`. При обрыве — переподключение и повторный запуск helper.
+4. Строковый протокол (UTF-8, одна команда — одна строка):
+
+   | Строка | Смысл | Ответ |
+   |---|---|---|
+   | `R ir=0\|1 api=<N> model=<...>` | приветствие при коннекте (от helper) | — |
+   | `T<base64>` | передать ИК: `int32 BE freq`, `int32 BE count`, `count × int32 BE` длительностей (мкс) | `A` или `E<ошибка>` |
+   | `P` / пустая строка | ping/keepalive | `A` |
+   | `Q` | закрыть соединение | — (helper продолжает слушать) |
+   | другое | — | `Eunknown` |
+
+   Лимиты helper: `freq` 1…2 000 000 Гц, `count` 1…4096, длина payload ровно
+   `8 + count*4` байт. Сессия шлёт `P` каждые 10 с, ждёт ответ на команду до 4 с (таймаут
+   соединения 20 с), разбирая свежий вывод `capturedOutput()`; при обрыве — переподключение
+   и повторный запуск helper.
 5. Под shell-UID (`com.android.shell`) передача идёт через binder `consumer_ir`
    (`IConsumerIrService$Stub.asInterface(ServiceManager.getService("consumer_ir"))`):
    на Android 12+ сигнатура `transmit(String packageName, int freq, int[] pattern)` —
    передаётся `"com.android.shell"`, на старых — `transmit(int, int[])`. Права
    `android.permission.TRANSMIT_IR` у shell уже выданы (`granted=true`), root/установка
-   приложений на телефоне-излучателе не нужны.
+   приложений на телефоне-излучателе не нужны. Путь через `Context`/`ConsumerIrManager`
+   в `app_process` ненадёжен (нужен `Looper`, на Android 16 `ActivityThread.systemMain()`
+   падает без него), поэтому используется binder напрямую.
+
+**Сборка helper:** `pwsh tools/irphone/build.ps1` — `javac --release 8` против
+`android-36/android.jar` → `jar` → `d8` (build-tools 36.0.0) →
+`core-protocol/src/main/resources/irphone.bin`. **Диагностика на телефоне:**
+`adb shell cat /data/local/tmp/irphone.log` (`START`, `BINDER consumer_ir ok`,
+`IR has=… api=… model=…`, `PORT …`, `TX_ERR …`), файлы в `/data/local/tmp`
+(`atv-irphone-1.dex`, `irphone.port`, `irphone.log`) можно удалить.
+
+**Приложение:** `AdbPhoneIrConfig` (`@Keep` + `@SerializedName`, нормализация IP/порта),
+`AdbPhoneDriverFactory` / `ConfiguredAdbPhoneIrDriver` (дедупликация `sameDevice` по IP,
+`adoptEndpoint` обновляет порт сохранённой записи), `AdbPhoneIrTransport`
+(`probe`/`send`/`transmitBlocking`, `supportsLearning=false`), `AdbPhoneConfigUi` (поля IP/порт,
+поиск `_adb-tls-connect._tcp` через `AdbMdnsDiscovery`, pairing-порт/6-значный код через
+`AdbPairingExtras` + `AdbTlsPairing`, «Проверить связь» не излучает ИК).
 
 Живая проверка на Infinix X6855 (Android 16, `192.168.1.162:34555`, TLS-ADB): helper
 поднялся (`IR has=true api=36 model=Infinix X6855`), `probe` = OK, NEC 38 кГц
-(`38000`, `{9000,4500,560,560,560,1690}`) → ACK `A`. Обучение с ADB-телефона
-недоступно (`supportsLearning=false`) — только передача.
+(`38000`, `{9000,4500,560,560,560,1690}`) → ACK `A` (две передачи подряд — OK).
+Обучение с ADB-телефона недоступно (`supportsLearning=false`) — только передача.
 
 ## Ограничения
 
