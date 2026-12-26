@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical" android:layout_width="match_parent"
+    android:layout_height="match_parent" android:background="@drawable/bg_remote">
+
+    <include layout="@layout/view_top_bar" />
+
+    <HorizontalScrollView android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:scrollbars="none"
+        android:paddingStart="@dimen/screen_padding" android:paddingEnd="@dimen/screen_padding">
+        <LinearLayout android:id="@+id/ir_gallery_types"
+            android:orientation="horizontal" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" />
+    </HorizontalScrollView>
+
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:paddingStart="@dimen/screen_padding" android:paddingEnd="@dimen/screen_padding"
+        android:paddingTop="10dp" android:paddingBottom="4dp"
+        android:text="@string/ir_gallery_hint" android:textSize="13sp"
+        android:textColor="@color/color_text_secondary" />
+
+    <ScrollView android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:scrollbars="none">
+        <LinearLayout android:id="@+id/ir_gallery_list"
+            android:orientation="vertical" android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingStart="@dimen/screen_padding" android:paddingEnd="@dimen/screen_padding"
+            android:paddingBottom="@dimen/screen_padding" />
+    </ScrollView>
+</LinearLayout>

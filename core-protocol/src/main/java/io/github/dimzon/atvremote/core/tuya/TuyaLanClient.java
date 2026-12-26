@@ -88,6 +88,7 @@ public final class TuyaLanClient implements AutoCloseable {
     private byte[] sessionKey;
     private int seqno = 1;
     private volatile boolean closed;
+    private volatile boolean cancelLearn;
     /** Постоянный reader: ответы на запросы и асинхронные DP-пуши (DP 202). */
     private Thread readerThread;
     private final BlockingQueue<TuyaFrameCodec.Frame> incoming = new LinkedBlockingQueue<>(64);
@@ -297,6 +298,7 @@ public final class TuyaLanClient implements AutoCloseable {
      *  Возвращает base64 сырых длительностей u16 LE; fallback-выход из study не бросает ошибку.
      */
     public String learn(long timeoutMs, LearnerListener learnerListener) throws IOException {
+        cancelLearn = false;
         long waitMs = Math.max(1000, timeoutMs);
         // Сброс предыдущего сеанса, как в TinyTuya receive_button().
         try {
@@ -320,6 +322,9 @@ public final class TuyaLanClient implements AutoCloseable {
             while (true) {
                 if (closed) {
                     throw new IOException("client closed during IR learning");
+                }
+                if (cancelLearn) {
+                    throw new IOException("IR learning cancelled");
                 }
                 long now = System.nanoTime();
                 long remainMs = TimeUnit.NANOSECONDS.toMillis(deadline - now);
@@ -405,6 +410,11 @@ public final class TuyaLanClient implements AutoCloseable {
                 }
             }
         }
+    }
+
+    /** Прервать ожидание DP 202; соединение остаётся, study_exit отправит finally в learn(). */
+    public void cancelLearn() {
+        cancelLearn = true;
     }
 
     public void studyStart() throws IOException {

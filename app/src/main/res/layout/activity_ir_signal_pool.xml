@@ -20,6 +20,12 @@
             android:layout_width="match_parent" android:layout_height="wrap_content"
             android:text="@string/ir_pool_collect" />
 
+        <Button android:id="@+id/ir_pool_learn"
+            style="@style/Widget.Passatizhi.Button"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="@string/ir_pool_learn" />
+
         <TextView android:id="@+id/ir_pool_status"
             android:layout_width="match_parent" android:layout_height="wrap_content"
             android:textSize="14sp" android:textColor="@color/color_text_primary"

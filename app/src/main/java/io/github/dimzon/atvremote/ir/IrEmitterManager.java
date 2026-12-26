@@ -35,6 +35,7 @@ public final class IrEmitterManager {
         ProtocolLogStore.get().log(message);
     };
     private final Map<String, IrTransport> active = new LinkedHashMap<>();
+    private final Map<String, ConfiguredIrDriver> drivers = new LinkedHashMap<>();
     private PhoneIrTransport phone;
 
     private IrEmitterManager() {
@@ -150,11 +151,42 @@ public final class IrEmitterManager {
         }
     }
 
+    /** Обучатель выбранного излучателя или null, если драйвер не умеет учить. */
+    public synchronized IrLearner learnerFor(String emitterId) {
+        ensure();
+        if (emitterId == null || emitterId.isEmpty()
+                || "phone".equals(emitterId) || "0".equals(emitterId)) {
+            return null;
+        }
+        final long uid;
+        try {
+            uid = Long.parseLong(emitterId);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        IrEmitterRecord record = store.get(uid);
+        if (record == null) {
+            return null;
+        }
+        ConfiguredIrDriver driver = driver(record);
+        if (driver == null) {
+            return null;
+        }
+        try {
+            return driver.createLearner(log);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "ir learner init failed: uid=" + uid + " type=" + record.type, e);
+            return null;
+        }
+    }
+
     public synchronized void invalidate(long uid) {
         if (app == null) {
             return;
         }
-        IrTransport old = active.remove(Long.toString(uid));
+        String key = Long.toString(uid);
+        drivers.remove(key);
+        IrTransport old = active.remove(key);
         if (old != null) {
             old.close();
         }
@@ -178,9 +210,9 @@ public final class IrEmitterManager {
         return phone;
     }
 
-    private IrTransport open(IrEmitterRecord record) {
+    private ConfiguredIrDriver driver(IrEmitterRecord record) {
         String key = record.transportId();
-        IrTransport cached = active.get(key);
+        ConfiguredIrDriver cached = drivers.get(key);
         if (cached != null) {
             return cached;
         }
@@ -190,6 +222,25 @@ public final class IrEmitterManager {
         }
         try {
             ConfiguredIrDriver driver = factory.fromJson(record.json);
+            drivers.put(key, driver);
+            return driver;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "ir emitter init failed: uid=" + record.uid + " type=" + record.type, e);
+            return null;
+        }
+    }
+
+    private IrTransport open(IrEmitterRecord record) {
+        String key = record.transportId();
+        IrTransport cached = active.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        ConfiguredIrDriver driver = driver(record);
+        if (driver == null) {
+            return null;
+        }
+        try {
             IrTransport t = driver.openTransport(record, log);
             active.put(key, t);
             return t;

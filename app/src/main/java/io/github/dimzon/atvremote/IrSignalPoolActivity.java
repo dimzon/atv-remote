@@ -23,6 +23,7 @@ import io.github.dimzon.atvremote.ir.IrTransport;
 import io.github.dimzon.atvremote.ui.ButtonKeyPickerSheet;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -36,6 +37,7 @@ import java.util.concurrent.Executors;
  */
 public final class IrSignalPoolActivity extends Activity {
     public static final String EXTRA_PLACE_KEY = "place_key";
+    private static final int REQUEST_LEARN = 4010;
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -78,6 +80,7 @@ public final class IrSignalPoolActivity extends Activity {
         empty = findViewById(R.id.ir_pool_empty);
         collectButton = findViewById(R.id.ir_pool_collect);
         collectButton.setOnClickListener(v -> collect());
+        findViewById(R.id.ir_pool_learn).setOnClickListener(v -> requestLearn());
         adapter = new ArrayAdapter<IrPoolSignal>(this, R.layout.item_pool_signal, items) {
             @Override
             public View getView(int position, View convertView, ViewGroup parent) {
@@ -110,6 +113,38 @@ public final class IrSignalPoolActivity extends Activity {
         items.addAll(store.loadPool(target.uid));
         adapter.notifyDataSetChanged();
         updateListVisibility();
+    }
+
+    private void requestLearn() {
+        if (target == null) {
+            return;
+        }
+        IrEmitterManager manager = IrEmitterManager.get();
+        manager.init(this);
+        emitter = manager.resolve();
+        String emitterId = emitter != null ? emitter.id() : "";
+        startActivityForResult(IrLearnActivity.intent(this, emitterId, ""), REQUEST_LEARN);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_LEARN || resultCode != RESULT_OK || data == null
+                || target == null) {
+            return;
+        }
+        IrSignal signal = IrLearnActivity.signalFromResult(data);
+        if (signal == null) {
+            return;
+        }
+        int added = store.addPool(target.uid,
+                Collections.singletonList(new IrPoolSignal(signal, null)));
+        items.clear();
+        items.addAll(store.loadPool(target.uid));
+        adapter.notifyDataSetChanged();
+        updateListVisibility();
+        status.setText(added > 0
+                ? R.string.ir_pool_learned : R.string.ir_pool_learn_duplicate);
     }
 
     private String formatHint(String hint) {

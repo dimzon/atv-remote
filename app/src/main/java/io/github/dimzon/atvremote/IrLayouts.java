@@ -50,7 +50,7 @@ public final class IrLayouts {
     private static volatile IrLayouts cached;
     private final Map<String, List<Variant>> byType;
 
-    private IrLayouts(Map<String, List<Variant>> byType) {
+    IrLayouts(Map<String, List<Variant>> byType) {
         this.byType = byType;
     }
 
@@ -137,6 +137,10 @@ public final class IrLayouts {
         return out;
     }
 
+    public List<String> types() {
+        return new ArrayList<>(byType.keySet());
+    }
+
     public List<Variant> variants(String deviceType) {
         List<Variant> list = deviceType == null ? null : byType.get(deviceType);
         if (list == null) {
@@ -207,15 +211,58 @@ public final class IrLayouts {
         return null;
     }
 
-    public IrLayout baseline(IrRemote remote) {
+    public Variant variantFor(IrRemote remote) {
         if (remote == null) {
-            return new IrLayout();
+            return null;
         }
         Variant variant = byId(remote.deviceType, remote.templateId);
         if (variant == null) {
             variant = selectOptimal(remote.buttons.keySet());
         }
-        return baseline(variant, remote.buttons.keySet());
+        return variant;
+    }
+
+    public Set<String> templateKeys(IrRemote remote) {
+        Variant variant = variantFor(remote);
+        return variant == null ? Collections.<String>emptySet()
+                : new HashSet<>(variant.keys);
+    }
+
+    public IrLayout baseline(IrRemote remote) {
+        if (remote == null) {
+            return new IrLayout();
+        }
+        return baselineTemplate(variantFor(remote));
+    }
+
+    /** Шаблон целиком: ключи без выученных сигналов остаются placeholder'ами редактора. */
+    public IrLayout baselineTemplate(Variant variant) {
+        IrLayout layout = new IrLayout();
+        if (variant == null) {
+            return layout;
+        }
+        Set<String> seen = new HashSet<>();
+        for (List<Slot> rowSlots : variant.rows) {
+            IrLayout.Row row = new IrLayout.Row();
+            int remaining = IrLayout.COLUMNS;
+            for (Slot slot : rowSlots) {
+                if (remaining <= 0) {
+                    break;
+                }
+                int span = Math.max(1, Math.min(slot.span, remaining));
+                String key = slot.key;
+                if (slot.spacer || key == null || key.isEmpty() || !seen.add(key)) {
+                    key = null;
+                }
+                row.cells.add(new IrLayout.Cell(key, span));
+                remaining -= span;
+            }
+            if (row.cells.isEmpty()) {
+                row.cells.addAll(IrLayout.Row.empty().cells);
+            }
+            layout.rows().add(row);
+        }
+        return layout;
     }
 
     public IrLayout baseline(Variant variant, Set<String> availableKeys) {

@@ -50,6 +50,20 @@ public class IrLayoutsTest {
     }
 
     @Test
+    public void baselineTemplateKeepsMissingKeysForEditorPlaceholders() {
+        IrLayouts.Variant tv = variant("TV-02", Arrays.asList("power", "ok", "back"));
+        IrLayouts layouts = new IrLayouts(java.util.Collections.singletonMap(
+                "TV", java.util.Collections.singletonList(tv)));
+        IrRemote empty = new IrRemote("uid", "name", "", "", "TV",
+                new java.util.LinkedHashMap<String, IrSignal>(), "TV-02", 0);
+        assertEquals(3, layouts.templateKeys(empty).size());
+        IrLayout layout = layouts.baseline(empty);
+        assertEquals("power", layout.rows().get(0).cells.get(0).key);
+        assertEquals("ok", layout.rows().get(0).cells.get(1).key);
+        assertEquals("back", layout.rows().get(0).cells.get(2).key);
+    }
+
+    @Test
     public void parsesExactNumericIdOnly() {
         assertEquals(Integer.valueOf(31507), IrCatalog.parseIdQuery(" 31507 "));
         assertNull(IrCatalog.parseIdQuery(""));

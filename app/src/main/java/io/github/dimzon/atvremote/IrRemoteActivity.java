@@ -44,9 +44,12 @@ public final class IrRemoteActivity extends Activity {
     public static final String EXTRA_CANDIDATE_IDS = "candidate_ids";
     public static final String EXTRA_CANDIDATE_QUERY = "candidate_query";
     public static final String EXTRA_CANDIDATE_INDEX = "candidate_index";
+    public static final String EXTRA_CUSTOM_DRAFT = "custom_draft";
 
     private static final long VOLUME_REPEAT_MS = 150;
     private static final int REQUEST_POOL = 4001;
+    private static final int REQUEST_LEARN = 4002;
+    private static final int REQUEST_TEMPLATE = 4003;
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -78,6 +81,8 @@ public final class IrRemoteActivity extends Activity {
     private String candidateQuery = "";
     private int candidateIndex;
     private boolean candidateMode;
+    private boolean customDraft;
+    private String pendingLearnKey;
     private boolean cyclic;
     private int pageSlotCount;
     private int startSlot;
@@ -120,6 +125,7 @@ public final class IrRemoteActivity extends Activity {
             candidateIndex = 0;
         }
         candidateMode = candidateIds != null;
+        customDraft = getIntent().getBooleanExtra(EXTRA_CUSTOM_DRAFT, false);
         if (candidateMode) {
             int n = candidateIds.length;
             cyclic = n > 1;
@@ -166,6 +172,9 @@ public final class IrRemoteActivity extends Activity {
             setupSingle();
         }
         setupEmitterChip();
+        if (customDraft) {
+            enterEditMode();
+        }
     }
 
     @Override
@@ -285,6 +294,7 @@ public final class IrRemoteActivity extends Activity {
         }
         updateTitle();
         updateEditButton();
+        saveButton.setVisibility(preview ? View.VISIBLE : View.GONE);
     }
 
     private void setupGallery() {
@@ -333,8 +343,8 @@ public final class IrRemoteActivity extends Activity {
         if (editButton == null) {
             return;
         }
-        boolean visible = remote != null && !editing && !candidateMode && !preview
-                && showFull && scrollView != null;
+        boolean visible = remote != null && !editing && !candidateMode
+                && showFull && scrollView != null && (!preview || customDraft);
         editButton.setVisibility(visible ? View.VISIBLE : View.GONE);
         if (similarButton != null) {
             boolean similarVisible = remote != null && !editing && !candidateMode && !preview;
@@ -364,15 +374,18 @@ public final class IrRemoteActivity extends Activity {
     }
 
     private void enterEditMode() {
-        if (editing || remote == null || candidateMode || preview || !showFull
-                || container == null || scrollView == null) {
+        if (editing || remote == null || candidateMode || !showFull
+                || container == null || scrollView == null
+                || (preview && !customDraft)) {
             return;
         }
         IrLayout layout = store.loadLayout(remote.uid);
+        Set<String> allowed = new HashSet<>(remote.buttons.keySet());
+        allowed.addAll(layouts.templateKeys(remote));
         if (layout == null) {
             layout = layouts.baseline(remote);
         } else {
-            layout.sanitize(remote.buttons.keySet());
+            layout.sanitize(allowed);
         }
         editing = true;
         poolCount = store.countPool(remote.uid);
@@ -409,6 +422,11 @@ public final class IrRemoteActivity extends Activity {
                         if (remote != null) {
                             store.replaceButtons(remote.uid, buttons);
                         }
+                    }
+
+                    @Override
+                    public void onLearnRequested(String key) {
+                        requestLearn(key);
                     }
                 });
         editor.render();
@@ -486,11 +504,13 @@ public final class IrRemoteActivity extends Activity {
             context.setOrientation(LinearLayout.HORIZONTAL);
             if (editor.hasCellSelection()) {
                 context.addView(editPanelButton(R.string.ir_editor_width_minus, true,
-                        () -> editor.resizeSelected(-1)), weighted(1, 0));
+                        () -> editor.resizeSelected(-1)), weighted(0.9f, 0));
                 context.addView(editPanelButton(R.string.ir_editor_width_plus, true,
-                        () -> editor.resizeSelected(1)), weighted(1, dp(4)));
+                        () -> editor.resizeSelected(1)), weighted(0.9f, dp(4)));
+                context.addView(editPanelButton(R.string.ir_editor_learn, true,
+                        () -> requestLearn(editor.selectedKey())), weighted(1.1f, dp(4)));
                 context.addView(editPanelButton(R.string.ir_editor_to_extra, true,
-                        () -> editor.removeSelectedToExtra()), weighted(1.4f, dp(4)));
+                        () -> editor.removeSelectedToExtra()), weighted(1.3f, dp(4)));
             } else if (editor.hasRowSelection()) {
                 int row = editor.selectedRow();
                 int rows = editor.layout().rows().size();
@@ -550,34 +570,71 @@ public final class IrRemoteActivity extends Activity {
         if (remote == null || editor == null) {
             return;
         }
-        final IrLayouts.Variant best = layouts.selectOptimal(remote.buttons.keySet());
-        if (best == null) {
+        Intent intent = new Intent(this, IrLayoutGalleryActivity.class);
+        if (remote.templateId != null && !remote.templateId.isEmpty()) {
+            intent.putExtra(IrLayoutGalleryActivity.EXTRA_CURRENT_TEMPLATE, remote.templateId);
+        }
+        startActivityForResult(intent, REQUEST_TEMPLATE);
+    }
+
+    private void requestLearn(String key) {
+        if (remote == null || editor == null || key == null || key.isEmpty()) {
             return;
         }
-        boolean hasOverride = store.loadLayout(remote.uid) != null;
-        if (best.id.equals(remote.templateId) && !hasOverride) {
-            Toast.makeText(this, R.string.ir_template_optimal, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.ir_template_repick_title)
-                .setMessage(getString(R.string.ir_template_repick_message, best.id))
-                .setPositiveButton(R.string.ir_template_repick_action, (dialog, which) -> {
-                    if (remote == null || editor == null) {
-                        return;
-                    }
-                    remote.templateId = best.id;
-                    store.setTemplateId(remote.uid, best.id);
-                    store.removeLayout(remote.uid);
-                    editor.resetLayout(layouts.baseline(best, remote.buttons.keySet()));
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
+        pendingLearnKey = key;
+        IrEmitterManager manager = IrEmitterManager.get();
+        manager.init(this);
+        emitter = manager.resolve();
+        String emitterId = emitter != null ? emitter.id() : "";
+        startActivityForResult(IrLearnActivity.intent(this, emitterId, labelFor(key)),
+                REQUEST_LEARN);
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_LEARN) {
+            String key = pendingLearnKey;
+            pendingLearnKey = null;
+            if (resultCode == RESULT_OK && data != null && key != null && editor != null) {
+                IrSignal signal = IrLearnActivity.signalFromResult(data);
+                if (signal != null) {
+                    editor.applyLearnedSignal(key, signal);
+                }
+            }
+            return;
+        }
+        if (requestCode == REQUEST_TEMPLATE) {
+            if (resultCode != RESULT_OK || data == null || remote == null || editor == null) {
+                return;
+            }
+            String id = data.getStringExtra(IrLayoutGalleryActivity.EXTRA_TEMPLATE_ID);
+            if (id == null || id.isEmpty()) {
+                return;
+            }
+            final IrLayouts.Variant variant = layouts.byId(remote.deviceType, id);
+            if (variant == null) {
+                return;
+            }
+            if (id.equals(remote.templateId) && store.loadLayout(remote.uid) == null) {
+                return;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.ir_template_change_title)
+                    .setMessage(getString(R.string.ir_template_change_message, id))
+                    .setPositiveButton(R.string.ir_template_change_action, (dialog, which) -> {
+                        if (remote == null || editor == null) {
+                            return;
+                        }
+                        remote.templateId = id;
+                        store.setTemplateId(remote.uid, id);
+                        store.removeLayout(remote.uid);
+                        editor.resetLayout(layouts.baselineTemplate(variant));
+                    })
+                    .setNegativeButton(R.string.cancel, null)
+                    .show();
+            return;
+        }
         if (requestCode != REQUEST_POOL || remote == null) {
             return;
         }
@@ -831,7 +888,7 @@ public final class IrRemoteActivity extends Activity {
     }
 
     private void promptRename() {
-        if (remote == null || candidateMode || preview) {
+        if (remote == null || candidateMode || (preview && !customDraft)) {
             return;
         }
         final android.widget.EditText input = new android.widget.EditText(this);
@@ -1011,7 +1068,9 @@ public final class IrRemoteActivity extends Activity {
         }
         IrLayout override = store.loadLayout(target.uid);
         if (override != null) {
-            override.sanitize(target.buttons.keySet());
+            Set<String> allowed = new HashSet<>(target.buttons.keySet());
+            allowed.addAll(layouts.templateKeys(target));
+            override.sanitize(allowed);
             return override;
         }
         return layouts.baseline(target);

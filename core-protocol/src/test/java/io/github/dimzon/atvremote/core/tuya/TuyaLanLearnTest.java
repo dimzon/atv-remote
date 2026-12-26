@@ -6,11 +6,13 @@ package io.github.dimzon.atvremote.core.tuya;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.github.dimzon.atvremote.core.ProtocolLog;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.ServerSocket;
@@ -337,6 +339,71 @@ public class TuyaLanLearnTest {
             mock.join(3000);
             assertEquals("mock thread error: " + error.get(), null, error.get());
             assertEquals(LEARNED_B64, learned.get());
+        }
+    }
+
+    @Test
+    public void learnCanBeCancelledAndSendsStudyExit() throws Exception {
+        AtomicBoolean armed = new AtomicBoolean();
+        AtomicBoolean studyExitSeen = new AtomicBoolean();
+        AtomicReference<String> error = new AtomicReference<>();
+        AtomicReference<String> cancelFailure = new AtomicReference<>();
+        try (ServerSocket server = new ServerSocket(0)) {
+            Thread mock = new Thread(() -> {
+                try (Socket s = server.accept()) {
+                    s.setSoTimeout(3000);
+                    byte[] skey = serverHandshake35(s);
+                    InputStream in = s.getInputStream();
+                    OutputStream out = s.getOutputStream();
+                    for (int i = 0; i < 2; i++) {
+                        assertEquals(0x0D, TuyaFrameCodec.decodeFromClient(
+                                TuyaFrameCodec.readRawFrame(in), skey, true).cmd);
+                        out.write(TuyaFrameCodec.encode6699Reply(1300 + i, 0x0D, 0,
+                                new byte[0], skey, false));
+                    }
+                    TuyaFrameCodec.Frame exit = TuyaFrameCodec.decodeFromClient(
+                            TuyaFrameCodec.readRawFrame(in), skey, true);
+                    String dps201 = JsonParser.parseString(tailJson(exit.payload))
+                            .getAsJsonObject().getAsJsonObject("data")
+                            .getAsJsonObject("dps").get("201").getAsString();
+                    studyExitSeen.set(dps201.contains("\"control\":\"study_exit\""));
+                    out.write(TuyaFrameCodec.encode6699Reply(1302, 0x0D, 0,
+                            new byte[0], skey, false));
+                } catch (Throwable e) {
+                    error.set(e.toString());
+                }
+            });
+            mock.setDaemon(true);
+            mock.start();
+            try (TuyaLanClient client = new TuyaLanClient("127.0.0.1", server.getLocalPort(),
+                    DEV_ID, new String(LOCAL_KEY, StandardCharsets.US_ASCII),
+                    TuyaLanClient.Version.V3_5, ProtocolLog.NOOP)) {
+                client.setTimeouts(3000, 3000, 3000);
+                Thread learner = new Thread(() -> {
+                    try {
+                        client.learn(15000, () -> {
+                            armed.set(true);
+                            client.cancelLearn();
+                        });
+                        cancelFailure.set("learn returned without cancel");
+                    } catch (IOException expected) {
+                        if (expected.getMessage() == null
+                                || !expected.getMessage().contains("cancelled")) {
+                            cancelFailure.set(expected.toString());
+                        }
+                    }
+                });
+                long started = System.currentTimeMillis();
+                learner.start();
+                learner.join(2500);
+                assertFalse("learn should stop on cancel", learner.isAlive());
+                assertTrue("study should be armed before cancel", armed.get());
+                assertTrue("cancel should be fast", System.currentTimeMillis() - started < 2500);
+                assertEquals(null, cancelFailure.get());
+            }
+            mock.join(3000);
+            assertEquals("mock thread error: " + error.get(), null, error.get());
+            assertTrue("study_exit should be sent after cancel", studyExitSeen.get());
         }
     }
 

@@ -36,6 +36,7 @@ final class IrRemoteEditor {
         void onSelectionChanged();
         void onButtonRemoved(String key);
         void onButtonsRestored(Map<String, IrSignal> buttons);
+        void onLearnRequested(String key);
     }
 
     private static final class Snapshot {
@@ -310,6 +311,13 @@ final class IrRemoteEditor {
         return selectedCell;
     }
 
+    String selectedKey() {
+        if (!hasCellSelection()) {
+            return null;
+        }
+        return layout.rows().get(selectedRow).cells.get(selectedCell).key;
+    }
+
     boolean isSelectedRowEmpty() {
         return hasRowSelection() && layout.rows().get(selectedRow).isEmpty();
     }
@@ -416,9 +424,23 @@ final class IrRemoteEditor {
         normalizeSelection();
 
         TextView hint = new TextView(activity);
+        boolean hasMissing = false;
+        for (IrLayout.Row row : layout.rows()) {
+            for (IrLayout.Cell cell : row.cells) {
+                if (cell.hasKey() && !remote.has(cell.key)) {
+                    hasMissing = true;
+                    break;
+                }
+            }
+            if (hasMissing) {
+                break;
+            }
+        }
         if (placingKey != null) {
             hint.setText(activity.getString(R.string.ir_editor_place_hint,
                     IrRemoteActivity.labelFor(placingKey)));
+        } else if (hasMissing) {
+            hint.setText(R.string.ir_editor_hint_missing);
         } else {
             hint.setText(R.string.ir_editor_hint);
         }
@@ -482,9 +504,9 @@ final class IrRemoteEditor {
 
     private View createCellView(int row, int cell, IrLayout.Cell layoutCell) {
         FrameLayout wrapper = new FrameLayout(activity);
-        String key = layoutCell.hasKey() && remote.has(layoutCell.key) ? layoutCell.key : null;
+        String key = layoutCell.hasKey() ? layoutCell.key : null;
         if (key != null) {
-            Button b = editButton(key);
+            Button b = remote.has(key) ? editButton(key) : missingButton(key);
             wrapper.addView(b, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             wrapper.setOnTouchListener(new CellTouch(row, cell, key, wrapper));
@@ -524,6 +546,19 @@ final class IrRemoteEditor {
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         b.setTextColor(IrRemoteActivity.textColorFor(key));
         b.setBackgroundResource(R.drawable.glass_outline_chip);
+        b.setPadding(dp(2), 0, dp(2), 0);
+        b.setClickable(false);
+        b.setFocusable(false);
+        return b;
+    }
+
+    private Button missingButton(String key) {
+        Button b = new Button(activity);
+        b.setText(IrRemoteActivity.labelFor(key));
+        b.setAllCaps(false);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        b.setTextColor(activity.getColor(R.color.color_danger));
+        b.setBackgroundResource(R.drawable.ir_learn_missing_chip);
         b.setPadding(dp(2), 0, dp(2), 0);
         b.setClickable(false);
         b.setFocusable(false);
@@ -633,11 +668,40 @@ final class IrRemoteEditor {
         }
         Snapshot before = capture();
         remote.buttons.remove(key);
-        layout.sanitize(remote.buttons.keySet());
+        layout.rows().get(selectedRow).cells.get(selectedCell).key = null;
         selectedCell = -1;
         pushUndo(before);
         listener.onButtonRemoved(key);
         listener.onLayoutChanged(layout);
+        render();
+        listener.onSelectionChanged();
+    }
+
+    /** Записывает выученный сигнал в кнопку; placeholder остаётся на своём месте. */
+    void applyLearnedSignal(String key, IrSignal signal) {
+        if (key == null || key.isEmpty() || signal == null) {
+            return;
+        }
+        Snapshot before = capture();
+        remote.buttons.put(key, signal);
+        pushUndo(before);
+        selectedRow = -1;
+        selectedCell = -1;
+        for (int r = 0; r < layout.rows().size(); r++) {
+            List<IrLayout.Cell> cells = layout.rows().get(r).cells;
+            for (int c = 0; c < cells.size(); c++) {
+                if (key.equals(cells.get(c).key)) {
+                    selectedRow = r;
+                    selectedCell = c;
+                    break;
+                }
+            }
+            if (selectedCell >= 0) {
+                break;
+            }
+        }
+        listener.onLayoutChanged(layout);
+        listener.onButtonsRestored(remote.buttons);
         render();
         listener.onSelectionChanged();
     }
@@ -834,12 +898,14 @@ final class IrRemoteEditor {
                             if (row >= 0 && cell >= 0) {
                                 placeAt(row, cell);
                             }
-                        } else if (row >= 0) {
-                            if (key != null && remote.has(key)) {
+                        } else if (key != null && remote.has(key)) {
+                            if (row >= 0) {
                                 selectCell(row, cell);
-                            } else {
-                                selectRow(row);
                             }
+                        } else if (key != null) {
+                            listener.onLearnRequested(key);
+                        } else if (row >= 0) {
+                            selectRow(row);
                         }
                     }
                     return true;

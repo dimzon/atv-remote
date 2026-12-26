@@ -10,14 +10,23 @@ import io.github.dimzon.atvremote.ir.ConfiguredIrDriver;
 import io.github.dimzon.atvremote.ir.IrConfigHost;
 import io.github.dimzon.atvremote.ir.IrConfigUi;
 import io.github.dimzon.atvremote.ir.IrEmitterRecord;
+import io.github.dimzon.atvremote.ir.IrLearner;
 import io.github.dimzon.atvremote.ir.IrTransport;
 
 /** Настроенный экземпляр драйвера Tuya (продукт fromJson()). */
 public final class ConfiguredTuyaDriver implements ConfiguredIrDriver {
     private final TuyaIrConfig config;
+    private TuyaLanSession session;
 
     public ConfiguredTuyaDriver(TuyaIrConfig config) {
         this.config = config;
+    }
+
+    private synchronized TuyaLanSession session(ProtocolLog log) {
+        if (session == null) {
+            session = new TuyaLanSession(config, log);
+        }
+        return session;
     }
 
     @Override
@@ -32,6 +41,16 @@ public final class ConfiguredTuyaDriver implements ConfiguredIrDriver {
 
     @Override
     public IrTransport openTransport(IrEmitterRecord record, ProtocolLog log) {
-        return new TuyaIrTransport(record, config, log);
+        return new TuyaIrTransport(record, config, log, session(log));
+    }
+
+    @Override
+    public IrLearner createLearner() {
+        return createLearner(ProtocolLog.NOOP);
+    }
+
+    @Override
+    public IrLearner createLearner(ProtocolLog log) {
+        return new TuyaIrLearner(session(log));
     }
 }

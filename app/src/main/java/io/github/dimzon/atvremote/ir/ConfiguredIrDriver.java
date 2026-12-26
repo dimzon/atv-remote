@@ -22,4 +22,8 @@ public interface ConfiguredIrDriver {
     default IrLearner createLearner() {
         return null;
     }
+
+    default IrLearner createLearner(ProtocolLog log) {
+        return createLearner();
+    }
 }

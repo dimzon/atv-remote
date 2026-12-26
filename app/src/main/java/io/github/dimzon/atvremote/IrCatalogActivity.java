@@ -24,7 +24,9 @@ import android.widget.TextView;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -33,6 +35,7 @@ public final class IrCatalogActivity extends Activity {
     private static final String PREFS = "atv-ui";
     private static final String RECENT_KEY = "ir_recent_queries";
     private static final int MAX_RECENT = 8;
+    private static final int REQUEST_CUSTOM_TEMPLATE = 5001;
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -73,6 +76,10 @@ public final class IrCatalogActivity extends Activity {
         chipsScroll = findViewById(R.id.ir_chips_scroll);
         chips = findViewById(R.id.ir_chips);
         findViewById(R.id.ir_retry).setOnClickListener(v -> loadCatalog());
+        findViewById(R.id.ir_catalog_custom).setOnClickListener(v -> {
+            Intent intent = new Intent(this, IrLayoutGalleryActivity.class);
+            startActivityForResult(intent, REQUEST_CUSTOM_TEMPLATE);
+        });
 
         adapter = new ArrayAdapter<IrCatalog.Item>(this, R.layout.item_ir_remote, items) {
             @Override
@@ -349,6 +356,26 @@ public final class IrCatalogActivity extends Activity {
                 });
             }
         });
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_CUSTOM_TEMPLATE || resultCode != RESULT_OK || data == null) {
+            return;
+        }
+        String templateId = data.getStringExtra(IrLayoutGalleryActivity.EXTRA_TEMPLATE_ID);
+        if (templateId == null || templateId.isEmpty()) {
+            return;
+        }
+        String uid = "custom-" + UUID.randomUUID();
+        IrRemote draft = new IrRemote(uid, getString(R.string.ir_custom_default_name),
+                "", "", "TV", new LinkedHashMap<String, IrSignal>(), templateId, 0);
+        store.savePreview(draft);
+        Intent intent = new Intent(this, IrRemoteActivity.class);
+        intent.putExtra("uid", uid);
+        intent.putExtra(IrRemoteActivity.EXTRA_CUSTOM_DRAFT, true);
+        startActivity(intent);
     }
 
     @Override

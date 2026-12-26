@@ -107,6 +107,14 @@
             android:screenOrientation="portrait"
             android:exported="false" />
         <activity
+            android:name=".IrLearnActivity"
+            android:screenOrientation="portrait"
+            android:exported="false" />
+        <activity
+            android:name=".IrLayoutGalleryActivity"
+            android:screenOrientation="portrait"
+            android:exported="false" />
+        <activity
             android:name=".IrEmittersActivity"
             android:screenOrientation="portrait"
             android:exported="false" />

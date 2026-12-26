@@ -16,6 +16,10 @@ public interface IrLearner {
     void cancel();
 
     interface LearnCallback {
+        /** Излучатель вооружён (study/ACK) и готов принимать кнопку. */
+        default void onArmed() {
+        }
+
         void onLearned(IrSignal signal);
 
         void onError(String detail);
