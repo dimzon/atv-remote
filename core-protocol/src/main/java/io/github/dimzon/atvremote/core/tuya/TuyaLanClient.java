@@ -313,21 +313,47 @@ public final class TuyaLanClient implements AutoCloseable {
             if (learnerListener != null) {
                 learnerListener.onStarted();
             }
-            String b64 = null;
             long retryAfter = started;
             boolean disconnectLogged = false;
-            while (b64 == null) {
-                b64 = learnedCodes.poll();
-                if (b64 != null) {
-                    break;
-                }
+            boolean sawRepeat = false;
+            boolean rearm = false;
+            while (true) {
                 if (closed) {
                     throw new IOException("client closed during IR learning");
                 }
                 long now = System.nanoTime();
                 long remainMs = TimeUnit.NANOSECONDS.toMillis(deadline - now);
                 if (remainMs <= 0) {
-                    break;
+                    throw new IOException(sawRepeat ? "IR learning timeout (only NEC repeats)"
+                            : "IR learning timeout (no DP 202 from hub)");
+                }
+                String b64;
+                try {
+                    b64 = learnedCodes.poll(Math.min(remainMs, 100), TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("IR learning interrupted", e);
+                }
+                if (b64 != null) {
+                    int[] pulses;
+                    try {
+                        pulses = TuyaIrCodec.rawBase64ToPulses(b64);
+                    } catch (IllegalArgumentException e) {
+                        throw new IOException("invalid IR learning report (DP 202)", e);
+                    }
+                    if (!TuyaIrCodec.isNecRepeatOnly(pulses)) {
+                        log.log("tuya " + host + " learned " + pulses.length + " durations");
+                        return b64;
+                    }
+                    // Allow an already arriving full report to win before restarting study.
+                    sawRepeat = true;
+                    rearm = true;
+                    continue;
+                }
+                now = System.nanoTime();
+                remainMs = TimeUnit.NANOSECONDS.toMillis(deadline - now);
+                if (closed || remainMs <= 0) {
+                    continue;
                 }
                 boolean connected = isConnected();
                 if (!connected && now - retryAfter >= 0) {
@@ -346,7 +372,16 @@ public final class TuyaLanClient implements AutoCloseable {
                     }
                     continue;
                 }
-                if (connected && now - nextHeartbeat >= 0) {
+                if (connected && rearm) {
+                    log.log("tuya " + host + " NEC repeat only, restarting study");
+                    studyExit();
+                    if (deadline - System.nanoTime() <= 0) {
+                        continue;
+                    }
+                    studyStart();
+                    rearm = false;
+                    nextHeartbeat = System.nanoTime() + LEARN_HEARTBEAT_NS;
+                } else if (connected && now - nextHeartbeat >= 0) {
                     try {
                         heartbeat((int) Math.min(socketTimeoutMs, remainMs));
                         log.log("tuya " + host + " learning heartbeat ack");
@@ -357,26 +392,8 @@ public final class TuyaLanClient implements AutoCloseable {
                         log.log("tuya " + host + " learning heartbeat failed: " + e.getMessage());
                     }
                     nextHeartbeat = System.nanoTime() + LEARN_HEARTBEAT_NS;
-                    continue;
-                }
-                try {
-                    // Короткие срезы: обрыв сокета замечаем сразу, не дожидаясь конца окна.
-                    b64 = learnedCodes.poll(Math.min(remainMs, 100), TimeUnit.MILLISECONDS);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new IOException("IR learning interrupted", e);
                 }
             }
-            if (b64 == null || b64.isEmpty()) {
-                throw new IOException("IR learning timeout (no DP 202 from hub)");
-            }
-            try {
-                log.log("tuya " + host + " learned " + TuyaIrCodec.rawBase64ToPulses(b64).length
-                        + " durations");
-            } catch (RuntimeException ignored) {
-                log.log("tuya " + host + " learned IR code");
-            }
-            return b64;
         } finally {
             synchronized (this) {
                 if (isConnected()) {

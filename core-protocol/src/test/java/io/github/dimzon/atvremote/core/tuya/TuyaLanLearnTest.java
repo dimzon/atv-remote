@@ -18,7 +18,10 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Arrays;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
@@ -191,9 +194,55 @@ public class TuyaLanLearnTest {
     }
 
     @Test
+    public void learnRearmsAfterIsolatedNecRepeatAndReturnsNextButton() throws Exception {
+        try (ServerSocket server = new ServerSocket(0)) {
+            FutureTask<Void> hub = new FutureTask<>(() -> {
+                try (Socket s = server.accept()) {
+                    s.setSoTimeout(3000);
+                    byte[] key = serverHandshake35(s);
+                    InputStream in = s.getInputStream();
+                    OutputStream out = s.getOutputStream();
+                    int seq = 1200;
+                    boolean firstReport = true;
+                    for (String expected : new String[]{"study_exit", "study", "study_exit",
+                            "study", "study_exit"}) {
+                        TuyaFrameCodec.Frame command = TuyaFrameCodec.decodeFromClient(
+                                TuyaFrameCodec.readRawFrame(in), key, true);
+                        assertEquals(0x0D, command.cmd);
+                        String inner = JsonParser.parseString(tailJson(command.payload)).getAsJsonObject()
+                                .getAsJsonObject("data").getAsJsonObject("dps").get("201").getAsString();
+                        assertEquals(expected, JsonParser.parseString(inner).getAsJsonObject()
+                                .get("control").getAsString());
+                        out.write(TuyaFrameCodec.encode6699Reply(seq++, 0x0D, 0, new byte[0], key, false));
+                        if ("study".equals(expected)) {
+                            String code = firstReport ? "ySKrCFEC0Ps=" : LEARNED_B64;
+                            firstReport = false;
+                            String report = "{\"data\":{\"dps\":{\"202\":\"" + code + "\"}}}";
+                            out.write(TuyaFrameCodec.encode6699Reply(seq++, 0x08, 0,
+                                    report.getBytes(StandardCharsets.UTF_8), key, true));
+                        }
+                    }
+                }
+                return null;
+            });
+            Thread mock = new Thread(hub, "tuya-repeat-test");
+            mock.setDaemon(true);
+            mock.start();
+            AtomicInteger starts = new AtomicInteger();
+            try (TuyaLanClient client = new TuyaLanClient("127.0.0.1", server.getLocalPort(),
+                    DEV_ID, new String(LOCAL_KEY, StandardCharsets.US_ASCII),
+                    TuyaLanClient.Version.V3_5, ProtocolLog.NOOP)) {
+                assertEquals(LEARNED_B64, client.learn(5000, starts::incrementAndGet));
+                assertEquals(1, starts.get());
+            }
+            hub.get(3, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
     public void learnKeepsSessionAliveAndAcceptsPushBeforeHeartbeatAck() throws Exception {
         try (ServerSocket server = new ServerSocket(0)) {
-            java.util.concurrent.FutureTask<Void> hub = new java.util.concurrent.FutureTask<>(() -> {
+            FutureTask<Void> hub = new FutureTask<>(() -> {
                 try (Socket s = server.accept()) {
                     s.setSoTimeout(14000);
                     byte[] key = serverHandshake35(s);
@@ -230,7 +279,7 @@ public class TuyaLanLearnTest {
                     TuyaLanClient.Version.V3_5, ProtocolLog.NOOP)) {
                 assertEquals(LEARNED_B64, client.learn(16000, null));
             }
-            hub.get(3, java.util.concurrent.TimeUnit.SECONDS);
+            hub.get(3, TimeUnit.SECONDS);
         }
     }
 

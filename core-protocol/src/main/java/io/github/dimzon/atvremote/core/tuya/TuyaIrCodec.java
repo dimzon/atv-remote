@@ -74,12 +74,31 @@ public final class TuyaIrCodec {
 
     public static int[] rawBase64ToPulses(String b64) {
         byte[] bytes = Base64.getDecoder().decode(b64);
+        if (bytes.length == 0 || (bytes.length & 1) != 0) {
+            throw new IllegalArgumentException("invalid IR duration data");
+        }
         ByteBuffer buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
         int[] out = new int[bytes.length / 2];
         for (int i = 0; i < out.length; i++) {
             out[i] = buf.getShort() & 0xFFFF;
         }
         return out;
+    }
+
+    /** NEC: 9 ms mark, 2.25 ms space, 560 us mark. A repeat carries no button bits. */
+    static boolean isNecRepeatOnly(int[] us) {
+        if (us.length < 3) {
+            return false;
+        }
+        for (int i = 0; i < us.length; i += 4) {
+            if (i + 2 >= us.length || us[i] < 8000 || us[i] > 10000
+                    || us[i + 1] < 1900 || us[i + 1] > 2600
+                    || us[i + 2] < 400 || us[i + 2] > 750
+                    || (i + 3 < us.length && us[i + 3] < 20000)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Удобная сборка байтов u16 LE (для тестов без буферов). */

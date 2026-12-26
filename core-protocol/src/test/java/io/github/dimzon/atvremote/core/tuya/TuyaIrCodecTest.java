@@ -6,6 +6,8 @@ package io.github.dimzon.atvremote.core.tuya;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import com.google.gson.JsonObject;
@@ -15,6 +17,16 @@ import java.nio.ByteOrder;
 import org.junit.Test;
 
 public class TuyaIrCodecTest {
+    @Test
+    public void identifiesOnlyNecRepeatsWithoutButtonData() {
+        assertTrue(TuyaIrCodec.isNecRepeatOnly(TuyaIrCodec.rawBase64ToPulses("ySKrCFEC0Ps=")));
+        assertTrue(TuyaIrCodec.isNecRepeatOnly(new int[]{9000, 2250, 560, 64000, 9000, 2250, 560}));
+        assertFalse(TuyaIrCodec.isNecRepeatOnly(new int[]{9000, 4500, 560, 64000}));
+        assertFalse(TuyaIrCodec.isNecRepeatOnly(new int[]{9000, 2250, 560, 560, 560, 1690, 560, 64000}));
+        assertFalse(TuyaIrCodec.isNecRepeatOnly(new int[]{4500, 4500, 560, 40000}));
+        assertThrows(IllegalArgumentException.class, () -> TuyaIrCodec.rawBase64ToPulses("AA=="));
+    }
+
     @Test
     public void rawSendGolden() {
         int[] pulses = {9137, 4568, 555, 555, 555, 1690};
