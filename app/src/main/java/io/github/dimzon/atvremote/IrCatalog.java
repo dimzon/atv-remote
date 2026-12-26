@@ -469,7 +469,7 @@ public final class IrCatalog {
         Set<Integer> matchedSet = new HashSet<>();
         Set<Long> matchedHashes = new HashSet<>();
         for (IrSignal s : unique) {
-            long hash = IrSignalHashIndex.shapeHash(s.pattern());
+            long hash = IrSignalHashIndex.shapeHash(s.freq, s.pattern());
             if (hash == 0L || !matchedHashes.add(hash)) {
                 continue;
             }
@@ -565,6 +565,9 @@ public final class IrCatalog {
                 && Arrays.equals(a.rawPattern(), b.rawPattern())) {
             return true;
         }
+        if (IrSignalHashIndex.freqBucket(a.freq) != IrSignalHashIndex.freqBucket(b.freq)) {
+            return false;
+        }
         int[] na = IrSignalHashIndex.normalizeShape(a.pattern());
         int[] nb = IrSignalHashIndex.normalizeShape(b.pattern());
         return na != null && Arrays.equals(na, nb);
@@ -650,7 +653,7 @@ public final class IrCatalog {
         Set<Long> localShapes = new HashSet<>();
         for (IrSignal s : localSignals) {
             if (s != null) {
-                long h = IrSignalHashIndex.shapeHash(s.pattern());
+                long h = IrSignalHashIndex.shapeHash(s.freq, s.pattern());
                 if (h != 0L) {
                     localShapes.add(h);
                 }
@@ -719,7 +722,7 @@ public final class IrCatalog {
                     int wide = c.getInt(2);
                     byte[] pattern = c.getBlob(3);
                     IrSignal sig = new IrSignal(freq, wide, pattern);
-                    long sh = IrSignalHashIndex.shapeHash(sig.pattern());
+                    long sh = IrSignalHashIndex.shapeHash(sig.freq, sig.pattern());
                     if (sh != 0L && localShapes.contains(sh)) {
                         continue;
                     }
@@ -743,7 +746,7 @@ public final class IrCatalog {
         // Удаляем дубликаты внутри самого пула по форме сигнала, оставляя первый (с лучшей подсказкой)
         Map<Long, IrPoolSignal> dedup = new LinkedHashMap<>();
         for (IrPoolSignal ps : out) {
-            long h = IrSignalHashIndex.shapeHash(ps.signal.pattern());
+            long h = IrSignalHashIndex.shapeHash(ps.signal.freq, ps.signal.pattern());
             if (h == 0L) {
                 dedup.put((long) dedup.size() + 1, ps);
             } else if (!dedup.containsKey(h)) {
@@ -784,6 +787,10 @@ public final class IrCatalog {
                 new String[]{String.valueOf(sigId)})) {
             if (c.moveToFirst()) {
                 IrSignal cand = new IrSignal(c.getInt(0), c.getInt(1), c.getBlob(2));
+                if (IrSignalHashIndex.freqBucket(cand.freq)
+                        != IrSignalHashIndex.freqBucket(local.freq)) {
+                    return false;
+                }
                 int[] candShape = IrSignalHashIndex.normalizeShape(cand.pattern());
                 return candShape != null && Arrays.equals(localShape, candShape);
             }
@@ -812,7 +819,7 @@ public final class IrCatalog {
                 while (c.moveToNext() && n < count) {
                     ids[n] = c.getInt(0);
                     IrSignal sig = new IrSignal(c.getInt(1), c.getInt(2), c.getBlob(3));
-                    hashes[n] = IrSignalHashIndex.shapeHash(sig.pattern());
+                    hashes[n] = IrSignalHashIndex.shapeHash(sig.freq, sig.pattern());
                     n++;
                 }
             }

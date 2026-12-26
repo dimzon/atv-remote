@@ -47,13 +47,18 @@ public class IrSignalHashIndexTest {
         noRepeat = Arrays.copyOf(noRepeat, 68);
         noRepeat[67] = 45000;
 
-        long hTuya = IrSignalHashIndex.shapeHash(tuya);
-        long hCat = IrSignalHashIndex.shapeHash(catalog);
-        long hNoRep = IrSignalHashIndex.shapeHash(noRepeat);
+        long hTuya = IrSignalHashIndex.shapeHash(38000, tuya);
+        long hCat = IrSignalHashIndex.shapeHash(37940, catalog);
+        long hNoRep = IrSignalHashIndex.shapeHash(37700, noRepeat);
 
         assertNotEquals(0L, hTuya);
         assertEquals(hTuya, hCat);
         assertEquals(hTuya, hNoRep);
+        // Та же форма, но другой диапазон несущей — не совпадение.
+        assertNotEquals(hTuya, IrSignalHashIndex.shapeHash(36000, tuya));
+        assertNotEquals(hTuya, IrSignalHashIndex.shapeHash(40000, tuya));
+        assertNotEquals(hTuya, IrSignalHashIndex.shapeHash(56000, tuya));
+        assertNotEquals(hTuya, IrSignalHashIndex.shapeHash(460000, tuya));
     }
 
     @Test
@@ -71,7 +76,34 @@ public class IrSignalHashIndexTest {
         btn0[67] = btn1[67] = 40000;
 
         assertNotNull(IrSignalHashIndex.normalizeShape(btn0));
-        assertNotEquals(IrSignalHashIndex.shapeHash(btn0), IrSignalHashIndex.shapeHash(btn1));
-        assertTrue(IrSignalHashIndex.shapeHash(btn0) != 0L);
+        assertNotEquals(IrSignalHashIndex.shapeHash(38000, btn0),
+                IrSignalHashIndex.shapeHash(38000, btn1));
+        assertTrue(IrSignalHashIndex.shapeHash(38000, btn0) != 0L);
+    }
+
+    @Test
+    public void lowerQuartileKeepsMultiLevelBodyDistinct() {
+        // Реальные коды из каталога MIT (Cisco/Arris, 36 кГц): отличаются одним
+        // импульсом 610 vs 776 мкс. При unit=медиана (610) оба схлопывались в 1,1,1…
+        int[] codeA = {693, 443, 776, 610, 443, 776, 443, 443, 443, 443, 776, 610,
+                776, 443, 443, 443, 610, 92412};
+        int[] codeB = {693, 443, 776, 610, 443, 776, 443, 443, 443, 443, 776, 610,
+                776, 443, 443, 443, 776, 92412};
+        long ha = IrSignalHashIndex.shapeHash(36045, codeA);
+        long hb = IrSignalHashIndex.shapeHash(36045, codeB);
+        assertNotEquals(0L, ha);
+        assertNotEquals(0L, hb);
+        assertNotEquals(ha, hb);
+    }
+
+    @Test
+    public void shortWeirdPulsesDoNotCollapseToZeroShape() {
+        int[] a = {26, 289, 26, 105, 26, 105, 26, 210, 26, 105, 26, 105, 26, 210, 26, 105};
+        int[] b = {26, 105, 26, 289, 26, 105, 26, 210, 26, 105, 26, 105, 26, 210, 26, 105};
+        long ha = IrSignalHashIndex.shapeHash(38000, a);
+        long hb = IrSignalHashIndex.shapeHash(38000, b);
+        assertNotEquals(0L, ha);
+        assertNotEquals(0L, hb);
+        assertNotEquals(ha, hb);
     }
 }

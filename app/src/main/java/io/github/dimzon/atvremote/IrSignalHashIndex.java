@@ -19,7 +19,7 @@ import java.io.IOException;
  */
 final class IrSignalHashIndex {
     private static final int MAGIC = 0x49524958; // "IRIX"
-    private static final int FORMAT = 2;
+    private static final int FORMAT = 3;
     private static final int MAX_ENTRIES = 5_000_000;
 
     private final long[] hashes;
@@ -30,19 +30,27 @@ final class IrSignalHashIndex {
         this.ids = ids;
     }
 
+    /** Carrier bucket: 2 kHz bins and ±1 kHz tolerance for small frequency drift. */
+    static int freqBucket(int freq) {
+        return (int) Math.round(freq / 2000.0);
+    }
+
     /**
      * Канонический хеш формы сигнала для «Похожих пультов» и суперсета пула:
-     * - игнорирует несущую частоту (напр. 37.7 vs 38 кГц);
+     * - несущая частота квантуется в 2-кГц корзины (±1 кГц дрейф), а не игнорируется;
      * - отрезает хвостовые NEC-повторы (~9000/2250/560/gap) и финальную межкадровую паузу;
-     * - нормирует длительности относительно медианного короткого импульса (mark),
-     *   чтобы сигналы с живого пульта / Tuya и из каталога с разбросом ±5% совпадали.
+     * - нормирует длительности относительно нижнего квартиля коротких импульсов (mark)
+     *   с точностью в полу-единицы, чтобы сигналы с живого пульта / Tuya и из каталога
+     *   с разбросом ±5% совпадали, но разные битовые посылки не склеивались;
+     *   сглаживание шагом 2 применяется только к заголовку (первые две длительности).
      */
-    static long shapeHash(int[] pulses) {
+    static long shapeHash(int freq, int[] pulses) {
         int[] norm = normalizeShape(pulses);
         if (norm == null) {
             return 0L;
         }
         long h = 0xcbf29ce484222325L;
+        h = mixInt(h, freqBucket(freq));
         h = mixInt(h, norm.length);
         for (int v : norm) {
             h = mixInt(h, v);
@@ -81,12 +89,34 @@ final class IrSignalHashIndex {
         int unit = 560;
         if (smCount > 0) {
             java.util.Arrays.sort(shortMarks, 0, smCount);
-            unit = Math.max(250, shortMarks[smCount / 2]);
+            // Lower quartile instead of median: median can sit between two symbol
+            // durations and collapse the whole code (e.g. 443/610/776 -> all ones).
+            unit = Math.max(250, shortMarks[smCount / 4]);
+        } else {
+            // Нет привычных коротких mark (шумные/нестандартные посылки):
+            // берём минимальную положительную длительность, иначе fallback 560
+            // превращает весь сигнал в нули и склеивает разные коды.
+            int minPos = Integer.MAX_VALUE;
+            for (int i = 0; i < end; i++) {
+                int p = pulses[i];
+                if (p >= 20 && p < minPos) {
+                    minPos = p;
+                }
+            }
+            if (minPos != Integer.MAX_VALUE) {
+                unit = minPos;
+            }
         }
         int[] out = new int[end];
         for (int i = 0; i < end; i++) {
             float r = pulses[i] / (float) unit;
-            out[i] = r >= 5.5f ? Math.round(r / 2.0f) * 2 : Math.round(r);
+            if (i < 2 && r >= 5.5f) {
+                // Header: half-unit scale, even-unit smoothing (bins of 2 units = 4 half-units).
+                out[i] = Math.round(r / 2.0f) * 4;
+            } else {
+                // Other durations: half-unit precision (x2) keeps 1/2/3/4+ steps distinct.
+                out[i] = Math.round(r * 2.0f);
+            }
         }
         return out;
     }
