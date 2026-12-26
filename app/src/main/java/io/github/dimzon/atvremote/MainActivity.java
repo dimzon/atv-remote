@@ -79,6 +79,7 @@ public final class MainActivity extends ListActivity {
     private Button addButton;
 
     private NsdManager nsdManager;
+    private io.github.dimzon.atvremote.adb.AdbMdnsDiscovery adbMdns;
     private final List<NsdManager.DiscoveryListener> discoveries = new ArrayList<>();
     private final ArrayDeque<NsdServiceInfo> resolveQueue = new ArrayDeque<>();
     private boolean resolving;
@@ -643,7 +644,16 @@ public final class MainActivity extends ListActivity {
         if (svc != null && svc.isPairing()) {
             return;
         }
-        List<TvProber.Result> results = TvProber.probeAll(host, port, identity, name, log);
+        List<TvProber.Result> results;
+        if (source != null && source.startsWith("mdns-adb")) {
+            results = new java.util.ArrayList<>();
+            TvProber.Result adb = TvProber.probeAdb(host, port, name, log);
+            if (adb != null) {
+                results.add(adb);
+            }
+        } else {
+            results = TvProber.probeAll(host, port, identity, name, log);
+        }
         for (TvProber.Result result : results) {
             log.log("probe " + host + ":" + port + " tv=" + result.tv
                     + " paired=" + result.paired + " proto=" + result.protocol);
@@ -838,6 +848,9 @@ public final class MainActivity extends ListActivity {
     }
 
     private void stopDiscovery() {
+        if (adbMdns != null) {
+            adbMdns.stop();
+        }
         for (NsdManager.DiscoveryListener listener : discoveries) {
             try {
                 if (nsdManager != null) {
@@ -963,6 +976,17 @@ public final class MainActivity extends ListActivity {
             scanQueue.setActive(true);
         }
         startDiscovery();
+        if (adbMdns == null) {
+            adbMdns = new io.github.dimzon.atvremote.adb.AdbMdnsDiscovery(this,
+                    new io.github.dimzon.atvremote.adb.AdbMdnsDiscovery.Listener() {
+                        @Override
+                        public void onConnectService(
+                                io.github.dimzon.atvremote.adb.AdbMdnsDiscovery.Endpoint ep) {
+                            scanQueue.enqueue(ep.host, ep.port, ep.name, "mdns-adb-tls");
+                        }
+                    });
+        }
+        adbMdns.start();
         probeRememberedAddresses();
         refresh();
     }

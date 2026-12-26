@@ -413,4 +413,8 @@
     <string name="ir_more_group_other">Іншае</string>
     <string name="ir_wizard_pick_manual">Выбраць уручную</string>
     <string name="ir_wizard_scan_eta">Аўтаскан: %1$d з %2$d (~%3$d с)</string>
+    <string name="pin_hint_adb_tls">6 лічбаў</string>
+    <string name="adb_tls_pair_hint">На прыладзе: «Бесправодная адладка» → «Супраўджванне па кодзе». Увядзіце порт і 6‑значны код з акна на экране.</string>
+    <string name="adb_tls_pair_port_hint">Порт супраўджвання (з акна кода)</string>
+    <string name="adb_tls_pair_port_missing">Увядзіце порт супраўджвання або адкрыйце акно кода на прыладзе — порт знойдзецца праз mDNS</string>
 </resources>

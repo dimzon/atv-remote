@@ -24,11 +24,14 @@ public final class RemoteTvAdb extends RemoteTV {
     private final int port;
     private final IdentityStore identity;
     private final ProtocolLog log;
-    private AdbClient client;
+    private final String clientName;
+    private AdbLink client;
+    /** true, если последнее открытое соединение ушло по STLS (нужен код pairing, а не диалог). */
+    private volatile boolean lastLinkTls;
     /** Живой инжектор на боксе; null — работаем через shell_once (`input ...`). */
-    private volatile AdbClient.ShellSession injector;
+    private volatile AdbStream injector;
     /** Shell-сессия, удерживающая процесс инжектора (фон через & при CLSE сразу умирает). */
-    private volatile AdbClient.ShellSession injectorShell;
+    private volatile AdbStream injectorShell;
     /** Кэш dex инжектора из classpath-ресурса; пустой массив = ресурса нет (фолбэк). */
     private byte[] injectorDex;
 
@@ -49,6 +52,7 @@ public final class RemoteTvAdb extends RemoteTV {
         this.host = host;
         this.port = port <= 0 ? DEFAULT_PORT : port;
         this.identity = identity;
+        this.clientName = clientName == null ? "atv-remote" : clientName;
     }
 
     /** Dex инжектора — classpath-ресурс ядра (/injector.bin: dex-контент, имя не .dex — иначе R8 ест его как программу) */
@@ -77,12 +81,13 @@ public final class RemoteTvAdb extends RemoteTV {
 
     @Override
     protected void openLink() {
-        AdbClient connection = null;
+        AdbLink connection = null;
         try {
-            connection = AdbClient.connect(host, port, identity.keyPair(), log);
+            connection = AdbClient.connectAuto(host, port, identity, log);
             synchronized (this) {
                 client = connection;
             }
+            lastLinkTls = connection instanceof AdbClient && ((AdbClient) connection).isTls();
             if (!startInjector(connection)) {
                 // Инжектор обязателен (shell-фолбэк убран): переподключение с нуля надёжнее полуживой сессии.
                 connection.close();
@@ -93,14 +98,27 @@ public final class RemoteTvAdb extends RemoteTV {
                 return;
             }
             ready();
+        } catch (AdbPairingRequiredException e) {
+            lastLinkTls = e.isTls();
+            if (connection != null) {
+                connection.close();
+            }
+            synchronized (this) {
+                client = null;
+            }
+            if (e.isTls()) {
+                log.log("ADB: TLS pairing required (" + e.getMessage() + ")");
+                pairingNeeded();
+            } else {
+                // Classic ADB: ждём подтверждение RSA-диалога на ТВ (таймаут/отказ — переподключение с паузой).
+                linkLost(e.getMessage() == null ? "ADB: confirm debugging on the TV screen"
+                        : e.getMessage());
+            }
         } catch (Exception e) {
             if (connection != null) {
                 connection.close();
             }
             String reason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-            if (e instanceof java.net.SocketTimeoutException) {
-                reason = "ADB: confirm debugging on the TV screen";
-            }
             linkLost(reason);
         }
     }
@@ -109,7 +127,7 @@ public final class RemoteTvAdb extends RemoteTV {
     protected void closeLink() {
         stopKeepAlive();
         closeInjectorSessions();
-        AdbClient old;
+        AdbLink old;
         synchronized (this) {
             old = client;
             client = null;
@@ -126,7 +144,7 @@ public final class RemoteTvAdb extends RemoteTV {
      * {@code linkLost} и переподключение с нуля (shell-фолбэк убран сознательно:
      * полуживая сессия хуже честного переподключения и клинит очередь команд).
      */
-    private boolean startInjector(AdbClient connection) {
+    private boolean startInjector(AdbLink connection) {
         byte[] dex = injectorDex();
         if (dex.length == 0) {
             return false;
@@ -155,7 +173,7 @@ public final class RemoteTvAdb extends RemoteTV {
             if (port <= 0) {
                 throw new Exception("ADB injector: no port in inj.port output");
             }
-            AdbClient.ShellSession session = connection.openStream("tcp:" + port);
+            AdbStream session = connection.openStream("tcp:" + port);
             if (!session.awaitAck(0, 2000)) {
                 log.log("ADB injector: no greeting from injector socket");
                 session.close();
@@ -174,7 +192,7 @@ public final class RemoteTvAdb extends RemoteTV {
     }
 
     private void closeInjectorSessions() {
-        AdbClient.ShellSession inj = injector;
+        AdbStream inj = injector;
         injector = null;
         if (inj != null) {
             try {
@@ -183,7 +201,7 @@ public final class RemoteTvAdb extends RemoteTV {
             }
             inj.close();
         }
-        AdbClient.ShellSession holder = injectorShell;
+        AdbStream holder = injectorShell;
         injectorShell = null;
         if (holder != null) {
             holder.close();
@@ -209,7 +227,7 @@ public final class RemoteTvAdb extends RemoteTV {
         return port;
     }
 
-    private void writeInjectorDex(AdbClient connection, byte[] dex) throws Exception {
+    private void writeInjectorDex(AdbLink connection, byte[] dex) throws Exception {
         // Одной shell_once-командой: heredoc в долгой сессии при закрытии стрима
         // убивается раньше, чем shell дочитает ввод (SIGHUP на PTY) — файл не пишется.
         String encoded = base64(dex);
@@ -238,16 +256,50 @@ public final class RemoteTvAdb extends RemoteTV {
         return out.toString();
     }
 
-    /** Отдельного сопряжения нет: авторизация происходит при подключении (диалог на ТВ). */
+    /**
+     * Classic ADB авторизуется диалогом на экране; с pairingPort>0 — wireless debugging:
+     * 6-значный код из окна «Pair device with pairing code» на pairing-порту (SPAKE2 + TLS).
+     */
     @Override
-    protected void runPairing(PinSupplier code) {
+    protected void runPairing(PinSupplier code) throws Exception {
+        runPairing(code, 0);
+    }
+
+    @Override
+    protected void runPairing(PinSupplier code, int pairingPort) throws Exception {
+        boolean explicitPort = pairingPort > 0;
+        if (!explicitPort && !lastLinkTls) {
+            return; // classic ADB: авторизация диалогом «Разрешить отладку?» на экране ТВ
+        }
+        String pin = code.get();
+        if (pin == null || pin.trim().isEmpty()) {
+            throw new Exception("ADB pairing code not entered");
+        }
+        // Порт сопряжения берём в момент старта SPAKE2: пока пользователь вводил код,
+        // mDNS мог успеть найти открывшееся на устройстве окно «Сопряжение по коду».
+        if (pairingPort <= 0) {
+            pairingPort = currentPairingPort(0);
+        }
+        if (pairingPort <= 0) {
+            throw new Exception("ADB pairing port not found (open pairing-code dialog or enter port)");
+        }
+        io.github.dimzon.atvremote.core.tlsadb.AdbTlsIdentity tlsIdentity =
+                io.github.dimzon.atvremote.core.tlsadb.AdbTlsIdentity.from(identity);
+        io.github.dimzon.atvremote.core.tlsadb.AdbTlsPairing.Result r =
+                io.github.dimzon.atvremote.core.tlsadb.AdbTlsPairing.pair(
+                        host, pairingPort, pin, tlsIdentity, clientName);
+        if (!r.ok) {
+            throw new Exception("ADB pairing failed: " + r.detail);
+        }
+        log.log("ADB TLS pairing ok (guid=" + r.deviceGuid + ")");
+        identity.rememberAuthKey("adb-tls:" + host, r.deviceGuid);
     }
 
     /** Строка инжектору. Живой ack — миллисекунды; таймаут короткий, дальше ОДИН рестарт
      *  инжектора в этой же сессии, не вышло — {@code linkLost} (переподключение с нуля
      *  надёжнее полуживой сессии и не клинит очередь команд на минуты). */
     private boolean injectLine(String line) {
-        AdbClient.ShellSession inj = injector;
+        AdbStream inj = injector;
         if (inj == null) {
             return false;
         }
@@ -262,11 +314,11 @@ public final class RemoteTvAdb extends RemoteTV {
             log.log("ADB injector died (" + e.getMessage() + "), restarting");
         }
         closeInjectorSessions();
-        AdbClient conn = client;
+        AdbLink conn = client;
         if (conn != null) {
             startInjector(conn);
         }
-        AdbClient.ShellSession restarted = injector;
+        AdbStream restarted = injector;
         if (restarted == null) {
             linkLost("ADB injector died");
             return false;
@@ -289,7 +341,7 @@ public final class RemoteTvAdb extends RemoteTV {
     private void startKeepAlive() {
         stopKeepAlive();
         keepAliveTimer = KEEP_ALIVE.scheduleAtFixedRate(() -> {
-            AdbClient.ShellSession inj = injector;
+            AdbStream inj = injector;
             if (inj != null && !inj.isClosed()) {
                 try {
                     inj.writeLine("");

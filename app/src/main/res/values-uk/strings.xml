@@ -413,4 +413,8 @@
     <string name="ir_more_group_other">Інше</string>
     <string name="ir_wizard_pick_manual">Вибрати вручну</string>
     <string name="ir_wizard_scan_eta">Автоскан: %1$d з %2$d (~%3$d с)</string>
+    <string name="pin_hint_adb_tls">6 цифр</string>
+    <string name="adb_tls_pair_hint">На пристрої: «Бездротова налагодження» → «Спарювання за кодом». Введіть порт і 6‑значний код з вікна на екрані.</string>
+    <string name="adb_tls_pair_port_hint">Порт спарювання (з вікна коду)</string>
+    <string name="adb_tls_pair_port_missing">Введіть порт спарювання або відкрийте вікно коду на пристрої — порт знайдеться через mDNS</string>
 </resources>

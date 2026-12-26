@@ -69,6 +69,7 @@ public final class RemoteActivity extends Activity {
     private View panelMedia;
     private LinearLayout pairingPanel;
     private EditText pinField;
+    private EditText pairingPortField;
     private TextView pairProtocol;
     private TextView pairHintText;
     private TextView pairFormat;
@@ -285,6 +286,9 @@ public final class RemoteActivity extends Activity {
 
         pairingPanel = findViewById(R.id.panel_pairing);
         pinField = findViewById(R.id.pin);
+        pairingPortField = io.github.dimzon.atvremote.ui.AdbPairingExtras.attachPortField(
+                pairingPanel, pinField, 10);
+        pairingPortField.setVisibility(View.GONE);
         pairProtocol = findViewById(R.id.pair_protocol);
         pairHintText = findViewById(R.id.pair_hint_text);
         pairFormat = findViewById(R.id.pair_format);
@@ -779,6 +783,18 @@ public final class RemoteActivity extends Activity {
         } else {
             pairFormat.setVisibility(View.GONE);
         }
+        boolean tls = RemoteTV.ADB.equals(protocol) && current != null
+                && current.port != io.github.dimzon.atvremote.core.RemoteTvAdb.DEFAULT_PORT;
+        if (tls) {
+            pairHintText.setText(R.string.adb_tls_pair_hint);
+            pairFormat.setText(R.string.pin_hint_adb_tls);
+            pairFormat.setVisibility(View.VISIBLE);
+            pairingPortField.setVisibility(View.VISIBLE);
+            io.github.dimzon.atvremote.ui.AdbPairingExtras.fillPairingPortIfEmpty(
+                    pairingPortField, current.host);
+        } else {
+            pairingPortField.setVisibility(View.GONE);
+        }
         configurePinInput(protocol);
         pairStatus.setVisibility(View.GONE);
         pinField.setText("");
@@ -801,6 +817,12 @@ public final class RemoteActivity extends Activity {
     }
 
     private void configurePinInput(String protocol) {
+        if (RemoteTV.ADB.equals(protocol)) {
+            boolean tls = current != null
+                    && current.port != io.github.dimzon.atvremote.core.RemoteTvAdb.DEFAULT_PORT;
+            io.github.dimzon.atvremote.ui.AdbPairingExtras.configurePinField(pinField, tls);
+            return;
+        }
         if (RemoteTV.V2.equals(protocol) || RemoteTV.UGOOS.equals(protocol)) {
             pinField.setInputType(InputType.TYPE_CLASS_NUMBER);
             pinField.setFilters(new InputFilter[]{
@@ -821,6 +843,12 @@ public final class RemoteActivity extends Activity {
             String pin = pinField.getText().toString().trim();
             if (pin.isEmpty()) {
                 return;
+            }
+            if (current != null && RemoteTV.ADB.equals(current.protocol)) {
+                io.github.dimzon.atvremote.ui.AdbPairingExtras.fillPairingPortIfEmpty(
+                        pairingPortField, current.host);
+                service.setPairingPort(io.github.dimzon.atvremote.ui.AdbPairingExtras
+                        .readPort(pairingPortField));
             }
             service.submitPin(pin);
             pairStatus.setVisibility(View.VISIBLE);

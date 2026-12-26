@@ -110,6 +110,9 @@ public final class ConnectionService extends Service {
         }
     });
     private IdentityStore identity;
+    private io.github.dimzon.atvremote.adb.AdbMdnsDiscovery adbMdns;
+    /** Порт сопряжения, введённый пользователем явно (0 — брать из mDNS). */
+    private volatile int preferredPairingPort;
     /** Меняется на главном потоке, а читается и потоком записи. */
     private volatile RemoteTV remote;
     /** Активное устройство («текущее», галочка в списке). Становится активным только после
@@ -163,6 +166,9 @@ public final class ConnectionService extends Service {
         createChannel();
         startForeground(1, notification());
         loadIdentity();
+        adbMdns = new io.github.dimzon.atvremote.adb.AdbMdnsDiscovery(this,
+                new io.github.dimzon.atvremote.adb.AdbMdnsDiscovery.Listener() { });
+        adbMdns.start();
     }
 
     @Override
@@ -480,11 +486,31 @@ public final class ConnectionService extends Service {
         if (tv == null) {
             return;
         }
+        Device target = candidate != null ? candidate : current;
+        boolean adb = target != null && RemoteTV.ADB.equals(target.protocol);
+        RemoteTV.PinSupplier pinSupplier = (initialPin != null && !initialPin.isEmpty())
+                ? () -> initialPin : () -> tv.awaitPairingPin(PIN_TIMEOUT_SECONDS * 1000);
+        if (adb) {
+            String host = target.host;
+            tv.startPairing(pinSupplier, () -> {
+                int explicit = preferredPairingPort;
+                if (explicit > 0) {
+                    return explicit;
+                }
+                return io.github.dimzon.atvremote.adb.AdbMdnsDiscovery.findPairingPort(host);
+            });
+            return;
+        }
         if (initialPin != null && !initialPin.isEmpty()) {
             tv.startPairing(() -> initialPin);
         } else {
             tv.startPairing(() -> tv.awaitPairingPin(PIN_TIMEOUT_SECONDS * 1000));
         }
+    }
+
+    /** Задать явный pairing-порт (0 — сбросить и искать по mDNS). */
+    public void setPairingPort(int port) {
+        preferredPairingPort = Math.max(0, port);
     }
 
     /** Доставить код с экрана ТВ в уже запущенную сессию сопряжения. */
@@ -581,6 +607,9 @@ public final class ConnectionService extends Service {
 
     @Override
     public void onDestroy() {
+        if (adbMdns != null) {
+            adbMdns.stop();
+        }
         recorder.stop();
         RemoteTV tv = remote;
         remote = null;

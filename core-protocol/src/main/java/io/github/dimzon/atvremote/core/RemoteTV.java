@@ -92,6 +92,11 @@ public abstract class RemoteTV implements AutoCloseable {
         String get();
     }
 
+    /** Поставщик целого значения (например актуального порта сопряжения ADB wireless). */
+    public interface IntSupplier {
+        int getAsInt();
+    }
+
     /** Формат звука для {@link #sendVoice}: несжатые целые сэмплы (little-endian). */
     public static final class VoiceFormat {
         public static final VoiceFormat PCM_8000_MONO_16 = new VoiceFormat(8000, 1, 16);
@@ -519,6 +524,14 @@ public abstract class RemoteTV implements AutoCloseable {
      * в IdentityStore ({@link Listener#onIdentityChanged}) и начинается подключение.
      */
     public final void startPairing(PinSupplier code) {
+        startPairing(code, 0);
+    }
+
+    /**
+     * То же, с явным портом сопряжения (для ADB wireless debugging: pairing-порт из mDNS
+     * или с экрана ТВ, отличный от порта подключения). 0 — поведение по умолчанию подкласса.
+     */
+    public final void startPairing(PinSupplier code, int pairingPort) {
         onThread(() -> {
             if (state == State.PAIRING) {
                 return;
@@ -532,7 +545,7 @@ public abstract class RemoteTV implements AutoCloseable {
             Thread thread = new Thread(() -> {
                 String failure = null;
                 try {
-                    runPairing(code);
+                    runPairing(code, pairingPort);
                 } catch (Exception e) {
                     failure = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
                 }
@@ -553,6 +566,27 @@ public abstract class RemoteTV implements AutoCloseable {
             thread.setDaemon(true);
             thread.start();
         });
+    }
+
+    private volatile IntSupplier pairingPortSupplier;
+
+    /** То же, но порт сопряжения вычисляется в момент сопряжения (после ввода кода пользователем). */
+    public final void startPairing(PinSupplier code, IntSupplier pairingPortSupplier) {
+        this.pairingPortSupplier = pairingPortSupplier;
+        startPairing(code, 0);
+    }
+
+    protected void runPairing(PinSupplier code, int pairingPort) throws Exception {
+        runPairing(code);
+    }
+
+    /** Текущий порт сопряжения для протоколов с отдельным портом (ADB wireless); 0 — не задан. */
+    protected final int currentPairingPort(int explicitPort) {
+        if (explicitPort > 0) {
+            return explicitPort;
+        }
+        IntSupplier supplier = pairingPortSupplier;
+        return supplier == null ? 0 : supplier.getAsInt();
     }
 
     /**

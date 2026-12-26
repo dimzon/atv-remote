@@ -217,7 +217,20 @@ public final class TvProber {
         }
     }
 
-    /** ADB: CNXN-проба ядра ({@link AdbClient#probe}) — AUTH/CNXN-ответ значит adbd. */
+    /** ADB с явным портом (например STLS-порт из mDNS {@code _adb-tls-connect._tcp}). */
+    public static Result probeAdb(String host, int port, String fallbackName, ProtocolLog log) {
+        if (host == null || port <= 0) {
+            return null;
+        }
+        Result r = new Result();
+        if (!tryAdb(host, port, fallbackName, log, r)) {
+            return null;
+        }
+        r.port = port;
+        return r;
+    }
+
+    /** ADB: CNXN-проба ядра ({@link AdbClient#probe}) — AUTH/CNXN/STLS-ответ значит adbd. */
     private static boolean tryAdb(String host, int port, String name, ProtocolLog log,
                                   Result result) {
         if (!AdbClient.probe(host, port, 900, log)) {

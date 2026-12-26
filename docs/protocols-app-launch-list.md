@@ -363,8 +363,9 @@ ADB — не «пульт-протокол», а shell-транспорт: во�
   (отдельный `OPEN shell:...` и проверка demux; либо выполнять команды до/вместо инжектора
   как отдельный режим). В `AdbClient` есть предупреждение: `shell(String)` и
   `openShell`-читатель входа не должны одновременно владеть одним connection.
-- Android 11+ с TLS-adb (`STLS`) наш клиент не поддерживает — вернёт честную ошибку
-  (`AdbClient.java` case `A_STLS`). На Android 9 (`.21/.24`) работает.
+- Android 11+ с TLS-adb (`STLS`) поддерживается: `AdbClient.connectAuto` выбирает classic/TLS,
+  сопряжение — `AdbTlsPairing` (SPAKE2 + TLS 1.3, 6-значный код). На Android 9 (`.21/.24`)
+  работает classic-путь. Живой прогон TLS-ADB — Infinix X6855 (Android 16).
 - Инжектор уже проверен живьём на `.24` (мышь/кириллица/удержание); shell-команды
   `pm list`/`am start` на `.21/.24` доступны обычному adb (`adb shell`), но в нашем
   клиенте отдельным тестом не закреплены.
@@ -508,7 +509,8 @@ GET /intent?type=0&uri=intent%3A%23Intent%3Bcomponent%3Ddev.atvremote.inputlog%2
    - `listLaunchableApps()` — `pm list packages` + `cmd package resolve-activity`/`query-activities`;
    - `launchApp(pkg)` — `monkey -p pkg -c android.intent.category.LEANBACK_LAUNCHER 1`;
    - `openUrl(url)` — `am start -a android.intent.action.VIEW -d ...`;
-   - нужна аккуратная работа с concurrent shell при живом инжекторе и лимит Android 11+ STLS.
+   - нужна аккуратная работа с concurrent shell при живом инжекторе; лимит Android 11+ STLS
+  снят (TLS-ADB поддержан в `AdbClient.connectAuto` + `tlsadb/`).
 3. **tvQA** (уже есть `TvqaClient`):
    - `/intent?type=0&uri=<encoded Intent URI>` — работает и в 3.7, и в 3.10;
    - в 3.10 — `GET /api/activities` для списка (JSON), плюс `/api/test-action` для

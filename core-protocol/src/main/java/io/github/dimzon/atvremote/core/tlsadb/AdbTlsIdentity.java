@@ -110,7 +110,7 @@ public final class AdbTlsIdentity {
         return new AdbTlsIdentity(new KeyPair(cert.getPublicKey(), key), cert);
     }
 
-    KeyManager[] keyManagers() {
+    public KeyManager[] keyManagers() {
         return new KeyManager[]{new X509KeyManager() {
             @Override
             public String[] getClientAliases(String keyType, java.security.Principal[] issuers) {
@@ -147,7 +147,7 @@ public final class AdbTlsIdentity {
     }
 
     /** Верификация сертификата устройства отключена: доверие устанавливается pairing-ом. */
-    TrustManager[] trustAllManagers() {
+    public TrustManager[] trustAllManagers() {
         return new TrustManager[]{new X509TrustManager() {
             @Override
             public void checkClientTrusted(X509Certificate[] chain, String authType) {

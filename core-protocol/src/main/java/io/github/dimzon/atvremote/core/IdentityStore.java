@@ -59,6 +59,14 @@ public final class IdentityStore {
         return store;
     }
 
+    /** Собрать IdentityStore из готовой ключевой пары и сертификата (без trusted/keys). */
+    public static IdentityStore of(KeyPair pair, X509Certificate certificate) {
+        IdentityStore store = new IdentityStore();
+        store.privateKey = pair.getPrivate();
+        store.certificate = certificate;
+        return store;
+    }
+
     public X509Certificate certificate() {
         return certificate;
     }

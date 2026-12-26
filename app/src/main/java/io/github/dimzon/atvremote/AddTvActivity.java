@@ -54,6 +54,7 @@ public final class AddTvActivity extends Activity {
     private EditText hostField;
     private EditText portField;
     private EditText pinField;
+    private EditText pairingPortField;
     private TextView stepLabel;
     private TextView statusView;
     private TextView pairSummary;
@@ -195,6 +196,9 @@ public final class AddTvActivity extends Activity {
         stepProbe = findViewById(R.id.step_probe);
         stepChoose = findViewById(R.id.step_choose);
         stepPair = findViewById(R.id.step_pair);
+        pairingPortField = io.github.dimzon.atvremote.ui.AdbPairingExtras.attachPortField(
+                (android.widget.LinearLayout) stepPair, pinField, 10);
+        pairingPortField.setVisibility(View.GONE);
         candidatesContainer = findViewById(R.id.candidates_container);
         pairProgress = findViewById(R.id.pair_progress);
         advancedToggle = findViewById(R.id.advanced_toggle);
@@ -326,6 +330,21 @@ public final class AddTvActivity extends Activity {
                     TvProber.Result tvqa = TvProber.probeTvqa(h, 0, name, log);
                     if (tvqa != null) {
                         results.add(tvqa);
+                    }
+                }
+            } else if (p != io.github.dimzon.atvremote.core.RemoteTvAdb.DEFAULT_PORT) {
+                // Явный нестандартный порт (STLS wireless debugging и т.п.) — проверяем ADB и его.
+                boolean hasAdb = false;
+                for (TvProber.Result r : results) {
+                    if (RemoteTV.ADB.equals(r.protocol)) {
+                        hasAdb = true;
+                        break;
+                    }
+                }
+                if (!hasAdb) {
+                    TvProber.Result adb = TvProber.probeAdb(h, p, name, log);
+                    if (adb != null) {
+                        results.add(adb);
                     }
                 }
             }
@@ -460,6 +479,7 @@ public final class AddTvActivity extends Activity {
         pairSummary.setText(device.name + " · " + ProtocolNames.label(device.protocol)
                 + "\n" + device.host + ":" + device.port);
         pairHint.setText(device.paired ? R.string.tv_already_paired : pairHintFor(device.protocol));
+        pairingPortField.setVisibility(View.GONE);
         pairStatus.setVisibility(View.GONE);
         pinField.setText("");
         pinField.setVisibility(View.GONE);
@@ -474,6 +494,13 @@ public final class AddTvActivity extends Activity {
         }
     }
 
+    /** ADB на порту != 5555 (например порт STLS из mDNS) — вероятно wireless debugging по TLS. */
+    private boolean looksLikeAdbTls() {
+        return RemoteTV.ADB.equals(candidateProtocol)
+                && candidate != null
+                && candidate.port != io.github.dimzon.atvremote.core.RemoteTvAdb.DEFAULT_PORT;
+    }
+
     private int pairHintFor(String protocol) {
         if (RemoteTV.V2.equals(protocol)) {
             return R.string.pin_hint_v2;
@@ -485,13 +512,19 @@ public final class AddTvActivity extends Activity {
             return R.string.pin_hint_v1;
         }
         if (RemoteTV.ADB.equals(protocol)) {
-            return R.string.pair_wait_adb;
+            return looksLikeAdbTls() ? R.string.adb_tls_pair_hint : R.string.pair_wait_adb;
         }
         return R.string.state_connecting;
     }
 
     private void applyPinInput(String protocol) {
         String hint = getString(pairHintFor(protocol));
+        if (RemoteTV.ADB.equals(protocol)) {
+            io.github.dimzon.atvremote.ui.AdbPairingExtras.configurePinField(
+                    pinField, looksLikeAdbTls());
+            pinField.setHint(hint);
+            return;
+        }
         // Визуальная подсказка уже в pair_hint; поле получает подходящий inputType/длину.
         if (RemoteTV.V2.equals(protocol) || RemoteTV.UGOOS.equals(protocol)) {
             pinField.setInputType(InputType.TYPE_CLASS_NUMBER);
@@ -512,6 +545,14 @@ public final class AddTvActivity extends Activity {
             applyPinInput(candidateProtocol);
         }
         pairProgress.setVisibility(View.VISIBLE);
+        if (looksLikeAdbTls()) {
+            pairingPortField.setVisibility(View.VISIBLE);
+            io.github.dimzon.atvremote.ui.AdbPairingExtras.fillPairingPortIfEmpty(
+                    pairingPortField, candidate.host);
+            pairHint.setText(R.string.adb_tls_pair_hint);
+        } else {
+            pairingPortField.setVisibility(View.GONE);
+        }
         pinField.setVisibility(View.VISIBLE);
         btnPairPrimary.setVisibility(View.VISIBLE);
         btnPairPrimary.setText(R.string.pair);
@@ -550,6 +591,7 @@ public final class AddTvActivity extends Activity {
         pairStatus.setVisibility(View.GONE);
         pinField.setVisibility(View.GONE);
         pinField.setText("");
+        pairingPortField.setVisibility(View.GONE);
         btnPairPrimary.setVisibility(View.GONE);
         pairProgress.setVisibility(View.VISIBLE);
         service.connect(candidate);
@@ -568,6 +610,12 @@ public final class AddTvActivity extends Activity {
             String pin = pinField.getText().toString().trim();
             if (pin.isEmpty()) {
                 return;
+            }
+            if (RemoteTV.ADB.equals(candidateProtocol)) {
+                io.github.dimzon.atvremote.ui.AdbPairingExtras.fillPairingPortIfEmpty(
+                        pairingPortField, candidate.host);
+                service.setPairingPort(io.github.dimzon.atvremote.ui.AdbPairingExtras
+                        .readPort(pairingPortField));
             }
             service.submitPin(pin);
             pairStatus.setVisibility(View.VISIBLE);

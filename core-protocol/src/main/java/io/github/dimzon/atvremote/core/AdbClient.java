@@ -30,10 +30,10 @@ import java.util.Base64;
  * текст — {@code input text ...}. Короткоживущие сессии: каждое нажатие = OPEN/OKAY/
  * WRTE…/CLSE. Это просто и предсказуемо; при желании ускоряется постоянным shell-потоком.
  *
- * <p>STLS (TLS-adb на Android 11+) не поддерживаем — честно сообщаем ошибку: такие боксы
- * либо принимают classic auth (зависит от прошивки), либо им нужен отдельный TLS-слой.
+ * <p>Подключение на TLS-портах (STLS, wireless debugging) — {@link #connectTls}: тот же
+ * сокет и пакетный слой после TLS 1.3.
  */
-public final class AdbClient implements Closeable {
+public final class AdbClient implements AdbLink {
     private static final int A_CNXN = 0x4e584e43;
     private static final int A_AUTH = 0x48545541;
     private static final int A_OPEN = 0x4e45504f;
@@ -52,20 +52,186 @@ public final class AdbClient implements Closeable {
     private static final int AUTH_TIMEOUT_MS = 60000;
     private static final int SHELL_TIMEOUT_MS = 30000;
 
-    private final Socket socket;
-    private final DataInputStream in;
-    private final DataOutputStream out;
+    private Socket socket;
+    private DataInputStream in;
+    private DataOutputStream out;
     private int nextLocalId = 1;
     /** Живые стримы по localId; единственный поток чтения маршрутизирует пакеты сюда. */
     private final java.util.Map<Integer, ShellSession> streams = new java.util.HashMap<>();
     private Thread dispatchThread;
     private final ProtocolLog log;
+    private volatile boolean tls;
 
     private AdbClient(Socket socket, ProtocolLog log) throws IOException {
+        this.log = log;
+        rebind(socket);
+    }
+
+    private void rebind(Socket socket) throws IOException {
         this.socket = socket;
         this.in = new DataInputStream(socket.getInputStream());
         this.out = new DataOutputStream(socket.getOutputStream());
-        this.log = log;
+    }
+
+    /**
+     * Подключение к wireless debugging (STLS, TLS 1.3): CNXN → STLS → TLS с клиентским
+     * сертификатом → CNXN (ключ должен быть уже сопряжён через {@code AdbTlsPairing}).
+     * На выходе — тот же {@link AdbClient}, поэтому инжектор и shell работают без изменений.
+     */
+    public static AdbClient connectTls(String host, int port,
+                                       io.github.dimzon.atvremote.core.tlsadb.AdbTlsIdentity identity,
+                                       ProtocolLog log) throws IOException {
+        Socket raw = new Socket();
+        raw.connect(new InetSocketAddress(host, port), 8000);
+        raw.setSoTimeout(20000);
+        AdbClient client = new AdbClient(raw, log);
+        try {
+            log.log("ADB-STLS: CNXN");
+            client.send(A_CNXN, VERSION, MAX_DATA, "host::\0".getBytes(StandardCharsets.UTF_8));
+            Packet first = client.read();
+            if (first.command != A_STLS) {
+                throw new IOException("ADB-STLS: expected STLS, got 0x"
+                        + Integer.toHexString(first.command));
+            }
+            client.send(A_STLS, 1, 0, new byte[0]);
+            javax.net.ssl.SSLContext sc = javax.net.ssl.SSLContext.getInstance("TLS");
+            sc.init(identity.keyManagers(), identity.trustAllManagers(),
+                    new java.security.SecureRandom());
+            javax.net.ssl.SSLSocket tls = (javax.net.ssl.SSLSocket) sc.getSocketFactory()
+                    .createSocket(raw, host, port, true);
+            tls.setUseClientMode(true);
+            tls.setEnabledProtocols(new String[]{"TLSv1.3"});
+            tls.setSoTimeout(SHELL_TIMEOUT_MS);
+            tls.startHandshake();
+            client.rebind(tls);
+            client.tls = true;
+            Packet cnxn = client.read();
+            if (cnxn.command != A_CNXN) {
+                throw new IOException("ADB-STLS: expected CNXN after TLS, got 0x"
+                        + Integer.toHexString(cnxn.command));
+            }
+            log.log("ADB-STLS: connected");
+            return client;
+        } catch (Exception e) {
+            client.close();
+            String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            // Похоже на отказ в TLS-сертификате (ключ не сопряжён) — пробросим понятную причину.
+            throw new IOException("ADB-STLS: " + msg, e);
+        }
+    }
+
+    /** Открыть TLS 1.3 сокет поверх уже открытого raw (используется автодетектом). */
+    private static Socket upgradeToTls(Socket raw, String host, int port,
+                                       io.github.dimzon.atvremote.core.tlsadb.AdbTlsIdentity identity)
+            throws Exception {
+        javax.net.ssl.SSLContext sc = javax.net.ssl.SSLContext.getInstance("TLS");
+        sc.init(identity.keyManagers(), identity.trustAllManagers(),
+                new java.security.SecureRandom());
+        javax.net.ssl.SSLSocket tls = (javax.net.ssl.SSLSocket) sc.getSocketFactory()
+                .createSocket(raw, host, port, true);
+        tls.setUseClientMode(true);
+        tls.setEnabledProtocols(new String[]{"TLSv1.3"});
+        tls.setSoTimeout(SHELL_TIMEOUT_MS);
+        tls.startHandshake();
+        return tls;
+    }
+
+    /**
+     * Автодетект ADB на указанном адресе/порту:
+     * - ответ STLS → TLS 1.3 с ключом из {@code identity} (сертификат должен быть сопряжён);
+     * - AUTH/CNXN → classic RSA-AUTH (при необходимости — диалог на ТВ).
+     * При таймауте classic AUTH выбрасываем {@link AdbPairingRequiredException}.
+     */
+    public static AdbLink connectAuto(String host, int port, IdentityStore identity,
+                                      ProtocolLog log) throws IOException {
+        Socket socket = new Socket();
+        socket.connect(new InetSocketAddress(host, port), 8000);
+        socket.setSoTimeout(AUTH_TIMEOUT_MS);
+        AdbClient client = new AdbClient(socket, log);
+        boolean stlsSent = false;
+        try {
+            log.log("ADB: CNXN (auto)");
+            client.send(A_CNXN, VERSION, MAX_DATA, "host::\0".getBytes(StandardCharsets.UTF_8));
+            Packet packet = client.read();
+            if (packet.command == A_STLS) {
+                log.log("ADB: STLS negotiated -> TLS 1.3");
+                client.send(A_STLS, 1, 0, new byte[0]);
+                stlsSent = true;
+                Socket tls = upgradeToTls(socket, host, port,
+                        io.github.dimzon.atvremote.core.tlsadb.AdbTlsIdentity.from(identity));
+                client.rebind(tls);
+                client.tls = true;
+                Packet cnxn = client.read();
+                if (cnxn.command != A_CNXN) {
+                    throw new IOException("ADB: expected CNXN after STLS, got 0x"
+                            + Integer.toHexString(cnxn.command));
+                }
+                socket.setSoTimeout(SHELL_TIMEOUT_MS);
+                return client;
+            }
+            // Классический путь: продолжаем handshake с уже прочитанным первым пакетом.
+            client.handshakeFrom(keyPairOf(identity), packet, socket);
+            socket.setSoTimeout(SHELL_TIMEOUT_MS);
+            return client;
+        } catch (AdbPairingRequiredException e) {
+            client.close();
+            throw e;
+        } catch (Exception e) {
+            client.close();
+            String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            if (stlsSent || e instanceof java.net.SocketTimeoutException
+                    || e instanceof javax.net.ssl.SSLException) {
+                boolean wasTls = stlsSent || e instanceof javax.net.ssl.SSLException;
+                throw new AdbPairingRequiredException(msg, e, wasTls);
+            }
+            throw new IOException(msg, e);
+        }
+    }
+
+    private static KeyPair keyPairOf(IdentityStore identity) {
+        return identity.keyPair();
+    }
+
+    /** true, если этот экземпляр установлен по STLS (TLS 1.3), иначе — classic. */
+    public boolean isTls() {
+        return tls;
+    }
+
+    private void handshakeFrom(KeyPair keyPair, Packet first, Socket socket) throws IOException {
+        Packet packet = first;
+        boolean signatureSent = false;
+        boolean keySent = false;
+        while (true) {
+            switch (packet.command) {
+                case A_CNXN:
+                    log.log("ADB: connected, banner "
+                            + new String(packet.payload, StandardCharsets.ISO_8859_1)
+                                    .replace('\0', ' ').trim());
+                    return;
+                case A_AUTH:
+                    if (packet.arg0 == AUTH_TOKEN && !signatureSent) {
+                        signatureSent = true;
+                        send(A_AUTH, AUTH_SIGNATURE, 0, sign(keyPair, packet.payload));
+                    } else if (packet.arg0 == AUTH_TOKEN && !keySent) {
+                        keySent = true;
+                        send(A_AUTH, AUTH_RSAPUBLICKEY, 0, publicKeyPayload(keyPair));
+                    } else {
+                        throw new AdbPairingRequiredException("ADB: key rejected on the device", null);
+                    }
+                    break;
+                case A_STLS:
+                    throw new AdbPairingRequiredException("ADB: unexpected STLS after classic CNXN", null);
+                default:
+                    throw new IOException("ADB: unexpected packet 0x"
+                            + Integer.toHexString(packet.command));
+            }
+            try {
+                packet = read();
+            } catch (java.net.SocketTimeoutException timeout) {
+                throw new AdbPairingRequiredException(
+                        "ADB: confirm debugging on the device screen", timeout);
+            }
+        }
     }
 
     /**
@@ -102,7 +268,8 @@ public final class AdbClient implements Closeable {
             try {
                 client.send(A_CNXN, VERSION, MAX_DATA, "host::\0".getBytes(StandardCharsets.UTF_8));
                 Packet packet = client.read();
-                boolean adb = packet.command == A_AUTH || packet.command == A_CNXN;
+                boolean adb = packet.command == A_AUTH || packet.command == A_CNXN
+                        || packet.command == A_STLS;
                 if (log != null) {
                     log.log("adb probe " + host + ":" + port + " -> "
                             + (adb ? "adbd" : "packet 0x" + Integer.toHexString(packet.command)));
@@ -155,9 +322,10 @@ public final class AdbClient implements Closeable {
     }
 
     /** Выполнить shell-команду и вернуть её stdout (через стрим в demux-очереди). */
+    @Override
     public String shell(String command) throws IOException {
         log.log("ADB shell: " + command);
-        ShellSession session = openStream("shell:" + command);
+        ShellSession session = (ShellSession) openStream("shell:" + command);
         try {
             StringBuilder output = new StringBuilder();
             while (true) {
@@ -191,7 +359,7 @@ public final class AdbClient implements Closeable {
      * Одновременно с {@link #shell(String)} на одном подключении не использовать —
      * читатель сессии владеет входом.
      */
-    public static final class ShellSession implements Closeable {
+    public static final class ShellSession implements AdbStream {
         private final AdbClient client;
         private final int localId;
         private volatile int remoteId;
@@ -246,6 +414,7 @@ public final class AdbClient implements Closeable {
         }
 
         /** Сколько строк-подтверждений пришло от сервиса за всё время сессии. */
+        @Override
         public long ackCount() {
             return ackCount;
         }
@@ -278,6 +447,7 @@ public final class AdbClient implements Closeable {
         }
 
         /** Дождаться роста счётчика подтверждений (таймаут — сессия молчит/мёртва). */
+        @Override
         public boolean awaitAck(long since, long timeoutMs) {
             long deadline = System.currentTimeMillis() + timeoutMs;
             while (System.currentTimeMillis() < deadline) {
@@ -305,6 +475,7 @@ public final class AdbClient implements Closeable {
                     (line + "\n").getBytes(StandardCharsets.UTF_8));
         }
 
+        @Override
         public boolean isClosed() {
             return closed;
         }
@@ -340,12 +511,13 @@ public final class AdbClient implements Closeable {
      * Ряд прошивок (Ugoos X3) отказывает OPEN-ом второй shell-сессии сразу после предыдущей,
      * пока та не остыла, — повторяем с паузой, прежде чем сдаться.
      */
-    public ShellSession openShell(String service) throws IOException {
-        return openStream(service);
+    public ShellSession openShellSession(String service) throws IOException {
+        return (ShellSession) openStream(service);
     }
 
     /** Открыть любой долгоживущий стрим-сервис (shell|tcp|...): retry как у shell. */
-    public ShellSession openStream(String service) throws IOException {
+    @Override
+    public AdbStream openStream(String service) throws IOException {
         ensureDispatch();
         for (int attempt = 0; attempt < 6; attempt++) {
             int localId = nextLocalId++;

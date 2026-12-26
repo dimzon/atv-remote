@@ -1,12 +1,19 @@
-# Протокол ADB (сетевой, TCP 5555) — шестой протокол
+# Протокол ADB (сетевой: classic 5555 и TLS-ADB / wireless debugging) — шестой протокол
 
-Управление боксом по сетевому ADB. Основной путь — собственный инжектор ввода
-на боксе (`app_process`, dex из приложения): клавиши, текст (включая кириллицу)
+Управление боксом/ТВ/телефоном по сетевому ADB. Два транспорта:
+- **classic** (TCP 5555, RSA-AUTH с подтверждением «Разрешить отладку?» на экране ТВ);
+- **TLS-ADB** (Android 11+ «Беспроводная отладка»: STLS → TLS 1.3 с клиентским сертификатом;
+  сопряжение — 6-значный код + SPAKE2, порт подключения и порт сопряжения из mDNS/экрана).
+
+Подключение выбирается автоматически (`AdbClient.connectAuto`): на CNXN сервер отвечает
+`AUTH`/`CNXN` — classic, `STLS` — TLS. Основной путь ввода — собственный инжектор ввода
+на устройстве (`app_process`, dex из приложения): клавиши, текст (включая кириллицу)
 и мышь уходят строками его loopback-сокету за миллисекунды. Инжектор обязателен:
 без него соединение не поднимается (переподключение с нуля), shell-ввода как
 фолбэка нет. Не требует сервисов Android TV
-Remote — работает везде, где включена «Отладка по сети». Реализация:
+Remote — работает везде, где включена «Отладка по сети» / «Беспроводная отладка». Реализация:
 `core-protocol/.../AdbClient.java` (транспорт, авторизация, demux стримов) +
+`core-protocol/.../tlsadb/` (`AdbTlsConnection`, `AdbTlsPairing`, `Spake2`, `AesGcmCipher`) +
 `RemoteTvAdb.java` (протокол для `RemoteTV`) + `tools/injector/` (инжектор).
 
 ## Пакет
@@ -22,7 +29,7 @@ checksum:u32, magic:u32`, где `magic = command ^ 0xFFFFFFFF`, затем payl
 | OKAY | 0x59414b4f | подтверждение потока (`arg0` свой id, `arg1` чужой) |
 | WRTE | 0x45545257 | данные потока |
 | CLSE | 0x45534c43 | закрыть поток |
-| STLS | 0x534c5453 | переход на TLS-adb (Android 11+) — не поддерживаем |
+| STLS | 0x534c5453 | переход на TLS-ADB (Android 11+ wireless debugging), поддерживается |
 
 **Skip checksum**: с версии `0x01000001` поле `checksum` может быть 0 — тогда CRC32
 не проверяется (так делает adbd на Android 8+; мы такой пакет принимаем).
@@ -41,6 +48,33 @@ checksum:u32, magic:u32`, где `magic = command ^ 0xFFFFFFFF`, затем payl
 
 Наш ключ — тот же RSA из `IdentityStore` (сертификат v1/v2), отдельного хранилища нет:
 живёт в той же identity, что и TLS-сопряжения.
+
+## TLS-ADB (Android 11+, «Беспроводная отладка»)
+
+1. На ТВ/телефоне включить **«Беспроводная отладка»**; на экране показаны IP и
+   порт подключения (`_adb-tls-connect._tcp` в mDNS, TXT `name` = модель).
+2. Для сопряжения открыть **«Использовать код сопряжения»** (Pair device with pairing code):
+   на экране IP, **порт сопряжения** (`_adb-tls-pairing._tcp`) и **6-значный код**.
+3. `AdbTlsPairing.pair(host, pairPort, code, AdbTlsIdentity.from(identity), clientName)`:
+   - TLS 1.3 (клиентский сертификат = self-signed RSA из `IdentityStore`);
+   - экспорт keying material `adb-label\0` (64 байта, RFC 5708/8446);
+   - SPAKE2 (Edwards25519, роли `adb pair client` / `adb pair server`, BoringSSL-совместимо);
+   - AES-128-GCM (HKDF-SHA256 info `adb pairing_auth aes-128-gcm key`, nonce = LE64 seq):
+     `PeerInfo` 8192 байта, `type=0` ADB public key (blob 524 байта), ответ `type=1` GUID.
+   - Устройство записывает наш ключ в доверенные (`adb_keys`).
+4. Подключение по порту `_adb-tls-connect._tcp`: CNXN → STLS (arg0=1) → TLS 1.3 с тем же
+   сертификатом → adbd присылает CNXN (AUTH уже не нужен) → shell/инжектор как в classic.
+   Если сертификат не сопряжён, handshake падает (`certificate_unknown`) → UI показывает
+   сопряжение по коду.
+5. Клиент должен поддерживать TLS 1.3: **Android 10+** (реальный прогон — Infinix X6855,
+   Android 16: pairing `guid=adb-13809705AB002114-…`, STLS → `getprop` = `16`, `id` =
+   `uid=2000(shell)`). Classic `adb tcpip 5555` на Android 11+ тоже продолжает работать.
+
+Общие детали реализации: единый контракт `AdbLink`/`AdbStream` (`AdbClient` и TLS-ветка
+дают одинаковые `shell`/`openShell`/`openStream`), поэтому `RemoteTvAdb` и будущий
+ADB-драйвер ИК-излучателя работают поверх любого транспорта. mDNS-поиск портов вынесен в
+`app/.../adb/AdbMdnsDiscovery.java`, UI-поля pairing-порта/кода — в
+`app/.../ui/AdbPairingExtras.java`.
 
 ## Команды
 
@@ -64,7 +98,9 @@ Shell_once командами ввода не ходит (только служ�
 - Жестов/motion нет — трекпад на телефоне превращается в клавиши
   (`supportsTouchpad=false`); мышь (курсор) при живом инжекторе есть.
 - Инжектор обязателен: без него нет ни клавиш, ни текста, ни мыши.
-- Android 11+ с включённым TLS-adb ответит `STLS` — мы честно сообщаем ошибку.
+- TLS-ADB требует TLS 1.3 на клиентском телефоне (Android 10+); на старых пультах
+  доступен только classic ADB. Порт wireless debugging меняется при каждом переключении
+  «Беспроводной отладки»; актуальный порт находится по mDNS или вводится вручную.
 - Скорость: событие инжектора — миллисекунды (про спавн `input` ~0.8 с см. методику).
 
 ## Живая проверка
