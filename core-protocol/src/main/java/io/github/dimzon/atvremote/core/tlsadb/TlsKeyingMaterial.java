@@ -47,20 +47,19 @@ final class TlsKeyingMaterial {
             // не Android: пробуем JSSE
         } catch (ReflectiveOperationException | LinkageError ignored) {
         }
-        // Десктопная JVM (Java 25+): SSLSession.exportKeyingMaterial(label, context, out)
+        // Десктопная JVM (Java 25+): ExtendedSSLSession.exportKeyingMaterialData(label, context, length)
         try {
-            Method getSession = socket.getClass().getMethod("getSession");
-            Object session = getSession.invoke(socket);
-            Method exporter = session.getClass().getMethod(
-                    "exportKeyingMaterial", String.class, byte[].class, byte[].class, int.class);
-            byte[] out = new byte[length];
-            Object result = exporter.invoke(session, label, null, out, 0);
-            if (result instanceof Number && ((Number) result).intValue() >= 0) {
-                return out;
+            Object session = socket.getSession();
+            if (session instanceof javax.net.ssl.ExtendedSSLSession) {
+                Method exporter = javax.net.ssl.ExtendedSSLSession.class.getMethod(
+                        "exportKeyingMaterialData", String.class, byte[].class, int.class);
+                byte[] out = (byte[]) exporter.invoke(session, label, null, length);
+                if (out != null) {
+                    return out;
+                }
             }
-            return out;
-        } catch (ReflectiveOperationException | LinkageError e) {
-            throw new IOException("TLS keying material export not available: " + e.getMessage(), e);
+        } catch (ReflectiveOperationException | LinkageError ignored) {
         }
+        throw new IOException("TLS keying material export not available");
     }
 }

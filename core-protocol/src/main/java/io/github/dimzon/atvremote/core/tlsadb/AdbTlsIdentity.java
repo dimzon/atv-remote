@@ -77,13 +77,13 @@ public final class AdbTlsIdentity {
 
             @Override
             public String[] getServerAliases(String keyType, java.security.Principal[] issuers) {
-                return null;
+                return new String[]{ALIAS};
             }
 
             @Override
             public String chooseServerAlias(String keyType, java.security.Principal[] issuers,
                                             Socket socket) {
-                return null;
+                return ALIAS;
             }
 
             @Override
