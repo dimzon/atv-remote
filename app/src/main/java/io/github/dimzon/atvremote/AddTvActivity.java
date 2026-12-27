@@ -526,10 +526,17 @@ public final class AddTvActivity extends Activity {
             return;
         }
         // Визуальная подсказка уже в pair_hint; поле получает подходящий inputType/длину.
-        if (RemoteTV.V2.equals(protocol) || RemoteTV.UGOOS.equals(protocol)) {
+        if (RemoteTV.V2.equals(protocol)) {
+            // Код v2 — 6 hex-символов: буквы A–F легитимны, числовая клавиатура их не даст ввести.
+            pinField.setInputType(InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                    | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+            pinField.setFilters(new android.text.InputFilter[]{
+                    new android.text.InputFilter.LengthFilter(6)});
+        } else if (RemoteTV.UGOOS.equals(protocol)) {
             pinField.setInputType(InputType.TYPE_CLASS_NUMBER);
             pinField.setFilters(new android.text.InputFilter[]{
-                    new android.text.InputFilter.LengthFilter(RemoteTV.V2.equals(protocol) ? 6 : 5)});
+                    new android.text.InputFilter.LengthFilter(5)});
         } else {
             pinField.setInputType(InputType.TYPE_CLASS_TEXT
                     | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS

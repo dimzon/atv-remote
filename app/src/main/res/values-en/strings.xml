@@ -233,7 +233,7 @@
     <string name="choose_protocol_hint">Several control methods found</string>
     <string name="tv_already_paired">This TV already knows the remote</string>
     <string name="pin_hint_v1">4 characters: 0–9, A–F</string>
-    <string name="pin_hint_v2">6 digits</string>
+    <string name="pin_hint_v2">6 characters: 0–9, A–F</string>
     <string name="pin_hint_ugoos">5 digits</string>
     <string name="pair_wait_adb">Confirm debugging on the TV screen</string>
     <string name="protocol_help_generic">Make sure the TV is on and on the same network. For ADB, confirm debugging on the TV screen; for tvQA, enable the HTTP server; for CetusPlay, Zank and DroidMote, run the matching server on the TV.</string>

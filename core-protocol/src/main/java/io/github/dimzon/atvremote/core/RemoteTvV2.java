@@ -155,8 +155,39 @@ public final class RemoteTvV2 extends RemoteTV {
         } catch (EOFException e) {
             whenCurrent(me, () -> linkLost("connection lost"));
         } catch (Exception e) {
-            whenCurrent(me, () -> linkLost(e.getMessage()));
+            if (isCertificateRejection(e)) {
+                // TLS 1.3: ТВ отклоняет незнакомый клиентский сертификат уже после handshake —
+                // алертом certificate_unknown на первом чтении. Это требование сопряжения.
+                whenCurrent(me, this::pairingNeeded);
+            } else {
+                whenCurrent(me, () -> linkLost(e.getMessage()));
+            }
         }
+    }
+
+    /**
+     * ТВ не знает наш клиентский сертификат (TLS-алерт certificate_unknown). В TLS 1.2 это
+     * исключение приходит из handshake, в TLS 1.3 — позже, при первом чтении/записи.
+     * Android/BoringSSL пишет «SSLV3_ALERT_CERTIFICATE_UNKNOWN», JSSE — «certificate_unknown».
+     */
+    static boolean isCertificateRejection(Throwable error) {
+        for (Throwable t = error; t != null; t = t.getCause()) {
+            String message = t.getMessage();
+            if (message == null) {
+                continue;
+            }
+            String lower = message.toLowerCase(java.util.Locale.ROOT);
+            if (lower.contains("certificate_unknown")
+                    || lower.contains("certificate unknown")
+                    || lower.contains("certificateunknown")
+                    || lower.contains("bad_certificate")
+                    || lower.contains("bad certificate")
+                    || lower.contains("unknown_ca")
+                    || lower.contains("unknown ca")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Оба порта (6466/6467) используют protobuf-delimited кадр: длина — varint. */
@@ -454,7 +485,8 @@ public final class RemoteTvV2 extends RemoteTV {
 
     private void send(int field, byte[] payload) {
         DataOutputStream stream = out;
-        if (stream == null || socket == null) {
+        SSLSocket current = socket;
+        if (stream == null || current == null) {
             return;
         }
         synchronized (stream) {
@@ -471,7 +503,21 @@ public final class RemoteTvV2 extends RemoteTV {
                 log.log("TX v2 field=" + field + " bytes=" + payload.length);
             } catch (Exception e) {
                 log.log("v2 send failed: " + e);
-                closeLink();
+                // Ошибка записи тоже может нести алерт certificate_unknown (TLS 1.3):
+                // переводим канал в то же событие, что и обрыв, а не молча закрываем сокет.
+                if (isCertificateRejection(e)) {
+                    onThread(() -> {
+                        if (socket == current) {
+                            pairingNeeded();
+                        }
+                    });
+                } else {
+                    onThread(() -> {
+                        if (socket == current) {
+                            linkLost(e.getMessage());
+                        }
+                    });
+                }
             }
         }
     }

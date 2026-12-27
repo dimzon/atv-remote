@@ -233,7 +233,7 @@
     <string name="choose_protocol_hint">Знойдзена некалькі спосабаў кіравання</string>
     <string name="tv_already_paired">ТВ ужо ведае гэты пульт</string>
     <string name="pin_hint_v1">4 сімвалы: 0–9, A–F</string>
-    <string name="pin_hint_v2">6 лічбаў</string>
+    <string name="pin_hint_v2">6 сімвалаў: 0–9, A–F</string>
     <string name="pin_hint_ugoos">5 лічбаў</string>
     <string name="pair_wait_adb">Пацвердзіце адладку на экране ТВ</string>
     <string name="protocol_help_generic">Праверце, што ТВ уключаны і знаходзіцца ў той жа сетцы. Для ADB пацвердзіце адладку на экране ТВ; для tvQA уключыце HTTP-сервер; для CetusPlay, Zank і DroidMote — адпаведны сервер на ТВ.</string>

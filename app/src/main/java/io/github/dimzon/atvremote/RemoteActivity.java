@@ -852,10 +852,15 @@ public final class RemoteActivity extends Activity {
             io.github.dimzon.atvremote.ui.AdbPairingExtras.configurePinField(pinField, tls);
             return;
         }
-        if (RemoteTV.V2.equals(protocol) || RemoteTV.UGOOS.equals(protocol)) {
+        if (RemoteTV.V2.equals(protocol)) {
+            // Код v2 — 6 hex-символов: буквы A–F легитимны, числовая клавиатура их не даст ввести.
+            pinField.setInputType(InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                    | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+            pinField.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});
+        } else if (RemoteTV.UGOOS.equals(protocol)) {
             pinField.setInputType(InputType.TYPE_CLASS_NUMBER);
-            pinField.setFilters(new InputFilter[]{
-                    new InputFilter.LengthFilter(RemoteTV.V2.equals(protocol) ? 6 : 5)});
+            pinField.setFilters(new InputFilter[]{new InputFilter.LengthFilter(5)});
         } else {
             pinField.setInputType(InputType.TYPE_CLASS_TEXT
                     | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
