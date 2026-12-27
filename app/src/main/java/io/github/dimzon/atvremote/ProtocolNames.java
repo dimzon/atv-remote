@@ -27,6 +27,9 @@ public final class ProtocolNames {
         if ("tvqa".equals(protocol)) {
             return "tvQA";
         }
+        if ("bt".equals(protocol)) {
+            return "Bluetooth";
+        }
         return protocol == null ? "" : protocol;
     }
 }

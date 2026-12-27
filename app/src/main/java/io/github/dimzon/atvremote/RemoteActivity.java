@@ -255,6 +255,10 @@ public final class RemoteActivity extends Activity {
             if (fingerprint != null) {
                 current.fingerprint = fingerprint;
             }
+            String btProfile = getIntent().getStringExtra("btProfile");
+            if (btProfile != null && !btProfile.isEmpty()) {
+                current.btProfile = btProfile;
+            }
         } else if (!repository.forNetwork(NetworkKey.current(this)).isEmpty()) {
             current = repository.forNetwork(NetworkKey.current(this)).get(0);
         }
@@ -542,8 +546,8 @@ public final class RemoteActivity extends Activity {
 
             @Override
             public void onAdd() {
-                startActivityForResult(new Intent(RemoteActivity.this, AddTvActivity.class),
-                        REQ_ADD_TV);
+                Intent add = new Intent(RemoteActivity.this, AddTvActivity.class);
+                startActivityForResult(add, REQ_ADD_TV);
             }
 
             @Override

@@ -433,4 +433,30 @@
     <string name="ir_adb_pair_fail">Не вдалося спарувати: %1$s</string>
     <string name="ir_adb_pair_code_bad">Введіть порт спарювання та 6-значний код</string>
     <string name="ir_adb_pair_port_found">Порт спарювання знайдено: %1$d</string>
+    <!-- Bluetooth HID remote -->
+    <string name="add_bt_remote">Bluetooth-пульт</string>
+    <string name="add_device_bt_hint">Клавіатура, миша й медіа-пульт для ТВ, ПК і телефона</string>
+    <string name="bt_intro">Телефон стане Bluetooth-клавіатурою, мишею й медіа-пультом. Працює з Android TV, Windows, macOS, Linux, iOS та іншими пристроями з Bluetooth HID без застосунку на цілі.</string>
+    <string name="btn_bt_enable">Увімкнути Bluetooth</string>
+    <string name="btn_bt_discoverable">Зробити телефон видимим</string>
+    <string name="btn_bt_refresh">Оновити список</string>
+    <string name="bt_discoverable_hint">Зробіть телефон видимим і спаруйте його в налаштуваннях Bluetooth на ТВ/ПК. Телефон буде видимий 5 хвилин.</string>
+    <string name="bt_profile_title">Тип пристрою</string>
+    <string name="bt_profile_tv">Android TV / Google TV</string>
+    <string name="bt_profile_universal">Універсальний (ПК, macOS, Linux, iOS)</string>
+    <string name="bt_devices_title">Спарені пристрої</string>
+    <string name="bt_no_bonded">Немає спарених пристроїв. Спаруйте телефон із ціллю в її налаштуваннях Bluetooth та оновіть список.</string>
+    <string name="bt_unsupported">Bluetooth-пульт потребує Android 9 або новіший.</string>
+    <string name="bt_disabled">Bluetooth вимкнено. Увімкніть його, щоб продовжити.</string>
+    <string name="bt_permission_needed">Потрібен дозвіл на доступ до Bluetooth.</string>
+    <string name="bt_ready">Виберіть спарений пристрій.</string>
+    <string name="bt_discoverable_started">Телефон видимий для спарювання 5 хвилин.</string>
+    <string name="bt_err_unavailable">Bluetooth недоступний на цьому пристрої.</string>
+    <string name="bt_err_bluetooth_off">Bluetooth вимкнено.</string>
+    <string name="bt_err_permission">Немає дозволу на доступ до Bluetooth.</string>
+    <string name="bt_err_not_bonded">Пристрій не спарено. Спаруйте телефон у налаштуваннях Bluetooth.</string>
+    <string name="bt_err_connect_failed">Не вдалося підключитися до Bluetooth-пристрою.</string>
+    <string name="bt_err_service_lost">Bluetooth-сервіс недоступний.</string>
+    <string name="bt_reason_disconnected">зв\'язок втрачено</string>
+    <string name="protocol_help_bt">Bluetooth HID працює без застосунку на цілі. Спаруйте телефон із ТВ або ПК у системних налаштуваннях Bluetooth, потім виберіть пристрій у списку. Голосовий пошук і кнопки без HID-еквівалента недоступні; текст друкується як із клавіатури (ASCII/US).</string>
 </resources>

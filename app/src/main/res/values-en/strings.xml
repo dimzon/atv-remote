@@ -433,4 +433,30 @@
     <string name="ir_adb_pair_fail">Pairing failed: %1$s</string>
     <string name="ir_adb_pair_code_bad">Enter the pairing port and 6-digit code</string>
     <string name="ir_adb_pair_port_found">Pairing port found: %1$d</string>
+    <!-- Bluetooth HID remote -->
+    <string name="add_bt_remote">Bluetooth remote</string>
+    <string name="add_device_bt_hint">Keyboard, mouse and media remote for TV, PC and phone</string>
+    <string name="bt_intro">Your phone becomes a Bluetooth keyboard, mouse and media remote. Works with Android TV, Windows, macOS, Linux, iOS and other Bluetooth HID devices without an app on the target.</string>
+    <string name="btn_bt_enable">Turn on Bluetooth</string>
+    <string name="btn_bt_discoverable">Make phone visible</string>
+    <string name="btn_bt_refresh">Refresh list</string>
+    <string name="bt_discoverable_hint">Make the phone visible and pair it in Bluetooth settings on your TV/PC. It stays visible for 5 minutes.</string>
+    <string name="bt_profile_title">Device type</string>
+    <string name="bt_profile_tv">Android TV / Google TV</string>
+    <string name="bt_profile_universal">Universal (PC, macOS, Linux, iOS)</string>
+    <string name="bt_devices_title">Paired devices</string>
+    <string name="bt_no_bonded">No paired devices. Pair the phone with the target in its Bluetooth settings and refresh the list.</string>
+    <string name="bt_unsupported">Bluetooth remote requires Android 9 or newer.</string>
+    <string name="bt_disabled">Bluetooth is off. Turn it on to continue.</string>
+    <string name="bt_permission_needed">Bluetooth permission is required.</string>
+    <string name="bt_ready">Choose a paired device.</string>
+    <string name="bt_discoverable_started">Phone is visible for pairing for 5 minutes.</string>
+    <string name="bt_err_unavailable">Bluetooth is unavailable on this device.</string>
+    <string name="bt_err_bluetooth_off">Bluetooth is turned off.</string>
+    <string name="bt_err_permission">Bluetooth permission is missing.</string>
+    <string name="bt_err_not_bonded">Device is not paired. Pair it in Bluetooth settings.</string>
+    <string name="bt_err_connect_failed">Could not connect to the Bluetooth device.</string>
+    <string name="bt_err_service_lost">Bluetooth service is unavailable.</string>
+    <string name="bt_reason_disconnected">connection lost</string>
+    <string name="protocol_help_bt">Bluetooth HID needs no app on the target. Pair the phone with the TV or PC in system Bluetooth settings, then choose the device from the list. Voice search and buttons without HID equivalents are unavailable; text is typed as on a keyboard (ASCII/US).</string>
 </resources>

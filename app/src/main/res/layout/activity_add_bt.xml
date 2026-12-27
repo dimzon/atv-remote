@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical" android:layout_width="match_parent"
+    android:layout_height="match_parent" android:background="@drawable/bg_remote">
+
+    <include layout="@layout/view_top_bar" />
+
+    <ScrollView android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1">
+
+        <LinearLayout android:orientation="vertical"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:padding="@dimen/screen_padding">
+
+            <TextView android:id="@+id/bt_intro"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/bt_intro" android:textSize="13sp"
+                android:lineSpacingExtra="2dp"
+                android:textColor="@color/color_text_secondary" />
+
+            <TextView android:id="@+id/bt_status"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:paddingTop="10dp" android:textSize="13sp"
+                android:lineSpacingExtra="2dp"
+                android:textColor="@color/color_danger" />
+
+            <Button android:id="@+id/btn_bt_enable"
+                style="@style/Widget.Passatizhi.Button"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="@string/btn_bt_enable" />
+
+            <Button android:id="@+id/btn_bt_discoverable"
+                style="@style/Widget.Passatizhi.Button"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/btn_bt_discoverable" />
+
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:paddingTop="12dp" android:textSize="13sp"
+                android:lineSpacingExtra="2dp"
+                android:textColor="@color/color_text_secondary"
+                android:text="@string/bt_discoverable_hint" />
+
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:paddingTop="18dp" android:textSize="12sp"
+                android:textColor="@color/color_text_secondary"
+                android:text="@string/bt_profile_title" />
+
+            <RadioGroup android:id="@+id/bt_profile_group"
+                android:orientation="vertical"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="4dp">
+
+                <RadioButton android:id="@+id/bt_profile_tv"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:minHeight="44dp"
+                    android:text="@string/bt_profile_tv" android:textSize="14sp"
+                    android:textColor="@color/color_text_primary" />
+
+                <RadioButton android:id="@+id/bt_profile_universal"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:minHeight="44dp"
+                    android:text="@string/bt_profile_universal" android:textSize="14sp"
+                    android:textColor="@color/color_text_primary" />
+            </RadioGroup>
+
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:paddingTop="18dp" android:textSize="12sp"
+                android:textColor="@color/color_text_secondary"
+                android:text="@string/bt_devices_title" />
+
+            <Button android:id="@+id/btn_bt_refresh"
+                style="@style/Widget.Passatizhi.Button"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/btn_bt_refresh" />
+
+            <TextView android:id="@+id/bt_empty"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:paddingTop="12dp" android:textSize="13sp"
+                android:lineSpacingExtra="2dp"
+                android:textColor="@color/color_text_secondary"
+                android:text="@string/bt_no_bonded"
+                android:visibility="gone" />
+
+            <LinearLayout android:id="@+id/bt_devices_container"
+                android:orientation="vertical" android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" />
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

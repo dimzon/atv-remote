@@ -40,6 +40,20 @@
             android:textColor="@color/color_text_secondary" />
     </LinearLayout>
 
+    <LinearLayout android:id="@+id/sheet_bt"
+        android:orientation="vertical" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:minHeight="64dp"
+        android:gravity="center_vertical" android:paddingTop="10dp" android:paddingBottom="10dp"
+        android:background="?android:attr/selectableItemBackground"
+        android:clickable="true" android:focusable="true">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="@string/add_bt_remote" android:textSize="16sp"
+            android:textColor="@color/color_text_primary" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="@string/add_device_bt_hint" android:textSize="12.5sp"
+            android:textColor="@color/color_text_secondary" />
+    </LinearLayout>
+
     <LinearLayout android:id="@+id/sheet_ir"
         android:orientation="vertical" android:layout_width="match_parent"
         android:layout_height="wrap_content" android:minHeight="64dp"

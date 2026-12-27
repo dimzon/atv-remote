@@ -38,6 +38,9 @@ public final class ProtocolIcon {
         if ("tvqa".equals(protocol)) {
             return R.drawable.ic_proto_tvqa;
         }
+        if ("bt".equals(protocol)) {
+            return R.drawable.ic_proto_bt;
+        }
         return R.drawable.ic_proto_v1;
     }
 }

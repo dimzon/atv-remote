@@ -18,9 +18,12 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.util.Base64;
 import android.util.Log;
+import io.github.dimzon.atvremote.bt.AndroidBtHidTransport;
 import io.github.dimzon.atvremote.core.IdentityStore;
 import io.github.dimzon.atvremote.core.ProtocolLog;
 import io.github.dimzon.atvremote.core.RemoteTV;
+import io.github.dimzon.atvremote.core.bt.BtHidTransport;
+import io.github.dimzon.atvremote.core.bt.BtProfile;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
 
@@ -110,6 +113,8 @@ public final class ConnectionService extends Service {
         }
     });
     private IdentityStore identity;
+    /** HID-транспорт (только API 28+); null на старых Android. */
+    private BtHidTransport btTransport;
     private io.github.dimzon.atvremote.adb.AdbMdnsDiscovery adbMdns;
     /** Порт сопряжения, введённый пользователем явно (0 — брать из mDNS). */
     private volatile int preferredPairingPort;
@@ -166,6 +171,9 @@ public final class ConnectionService extends Service {
         createChannel();
         startForeground(1, notification());
         loadIdentity();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            btTransport = new AndroidBtHidTransport(this);
+        }
         adbMdns = new io.github.dimzon.atvremote.adb.AdbMdnsDiscovery(this,
                 new io.github.dimzon.atvremote.adb.AdbMdnsDiscovery.Listener() { });
         adbMdns.start();
@@ -286,6 +294,11 @@ public final class ConnectionService extends Service {
         final RemoteTV[] me = new RemoteTV[1];
         String protocol = device.protocol == null || device.protocol.isEmpty()
                 ? RemoteTV.LEGACY : device.protocol;
+        if (RemoteTV.BT.equals(protocol) && btTransport == null) {
+            publish(RemoteTV.State.FAILED, getString(R.string.bt_unsupported), 0);
+            return;
+        }
+        BtProfile btProfile = BtProfile.fromId(device.btProfile);
         RemoteTV created = RemoteTV.create(protocol, device.host, device.port, clientName(),
                 identity, log, new RemoteTV.Listener() {
                     /** Колбэки ТВ идут с его потока; от заменённого телевизора — пропускаем. */
@@ -359,7 +372,7 @@ public final class ConnectionService extends Service {
                             }
                         });
                     }
-                });
+                }, btTransport, btProfile);
         me[0] = created;
         remote = created;
         if (active) {
@@ -371,7 +384,24 @@ public final class ConnectionService extends Service {
     /** Успешное подключение = сопряжение есть: обновляем адрес в базе текущей сети. */
     private void rememberDevice() {
         Device device = current;
-        if (device == null || identity == null) {
+        if (device == null) {
+            return;
+        }
+        if (RemoteTV.BT.equals(device.protocol)) {
+            // Bluetooth-устройство привязано к MAC, а не к Wi-Fi сети.
+            device.fingerprint = device.host == null ? "" : device.host;
+            device.networkHash = "";
+            if (device.btProfile == null || device.btProfile.isEmpty()) {
+                device.btProfile = "android_tv";
+            }
+            device.paired = true;
+            device.lastSeen = System.currentTimeMillis();
+            device.source = "bt";
+            new DeviceRepository(this).upsert(device);
+            LastDeviceStore.set(this, device.uiKey());
+            return;
+        }
+        if (identity == null) {
             return;
         }
         // У ugoos, Cetus, Zank, ADB, DroidMote и tvQA нет TLS-сертификата: fingerprint из пробы.
@@ -616,6 +646,17 @@ public final class ConnectionService extends Service {
         if (tv != null) {
             tv.close();
         }
+        releaseBtTransport();
         super.onDestroy();
+    }
+
+    private void releaseBtTransport() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            BtHidTransport transport = btTransport;
+            if (transport instanceof AndroidBtHidTransport) {
+                ((AndroidBtHidTransport) transport).release();
+            }
+        }
+        btTransport = null;
     }
 }

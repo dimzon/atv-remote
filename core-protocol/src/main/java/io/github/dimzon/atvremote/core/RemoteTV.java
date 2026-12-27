@@ -4,6 +4,9 @@
  */
 package io.github.dimzon.atvremote.core;
 
+import io.github.dimzon.atvremote.core.bt.BtHidTransport;
+import io.github.dimzon.atvremote.core.bt.BtProfile;
+
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -42,6 +45,9 @@ public abstract class RemoteTV implements AutoCloseable {
 
     /** tvQuickActions (HTTP к демону «ADB Speed Up», порт 15000; демон ставит сам tvQA). */
     public static final String TVQA = "tvqa";
+
+    /** Bluetooth HID Device: телефон — клавиатура/мышь/медиа-пульт для любой BT-цели. */
+    public static final String BT = "bt";
 
     public enum State {
         /** Не подключены и не пытаемся. */
@@ -169,6 +175,23 @@ public abstract class RemoteTV implements AutoCloseable {
     /** Телевизор на нужном протоколе. Пока один — старый ({@link #LEGACY}). */
     public static RemoteTV create(String protocol, String host, int port, String clientName,
                                   IdentityStore identity, ProtocolLog log, Listener listener) {
+        return create(protocol, host, port, clientName, identity, log, listener, null, null);
+    }
+
+    /**
+     * То же с транспортом для Bluetooth-протокола ({@link #BT}): чистый JVM-слой не знает
+     * Android API, поэтому HID-канал передаёт вызывающая сторона. Для остальных протоколов
+     * аргументы игнорируются.
+     */
+    public static RemoteTV create(String protocol, String host, int port, String clientName,
+                                  IdentityStore identity, ProtocolLog log, Listener listener,
+                                  BtHidTransport btTransport, BtProfile btProfile) {
+        if (BT.equals(protocol)) {
+            if (btTransport == null) {
+                throw new IllegalArgumentException("Bluetooth transport required");
+            }
+            return new RemoteTvBtHid(host, btProfile, btTransport, log, listener);
+        }
         if (LEGACY.equals(protocol)) {
             return new RemoteTvV1(host, port, clientName, identity, log, listener);
         }

@@ -251,7 +251,8 @@ public final class MainActivity extends ListActivity {
         emptyAddIp.setOnClickListener(v -> openAddTv());
         emptyAddIr.setOnClickListener(v -> openIrClick());
         addButton.setOnClickListener(v -> AddDeviceSheet.show(this,
-                this::toggleScan, this::openAddTv, this::openIrClick, this::openIrImport));
+                this::toggleScan, this::openAddTv, this::openAddBt, this::openIrClick,
+                this::openIrImport));
 
         scanQueue = new ScanQueue(new ScanQueue.Sink() {
             @Override
@@ -457,6 +458,10 @@ public final class MainActivity extends ListActivity {
         startActivityForResult(new Intent(this, AddTvActivity.class), REQ_ADD_TV);
     }
 
+    private void openAddBt() {
+        startActivity(new Intent(this, AddBtActivity.class));
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -619,6 +624,7 @@ public final class MainActivity extends ListActivity {
         intent.putExtra("name", device.name);
         intent.putExtra("protocol", device.protocol);
         intent.putExtra("fingerprint", device.fingerprint);
+        intent.putExtra("btProfile", device.btProfile);
         startActivity(intent);
         if (chooser) {
             finish();
@@ -631,6 +637,9 @@ public final class MainActivity extends ListActivity {
 
     private void probeRememberedAddresses() {
         for (Device device : repository.forNetwork(networkHash)) {
+            if (device.isBluetooth()) {
+                continue; // Bluetooth-устройства не прощупываются по сети
+            }
             scanQueue.enqueue(device.host, device.port, device.name, "probe");
         }
     }

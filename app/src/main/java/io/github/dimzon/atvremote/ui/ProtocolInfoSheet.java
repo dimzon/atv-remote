@@ -57,7 +57,8 @@ public final class ProtocolInfoSheet {
         }
 
         TextView body = new TextView(activity);
-        body.setText(R.string.protocol_help_generic);
+        body.setText(tv instanceof io.github.dimzon.atvremote.core.RemoteTvBtHid
+                ? R.string.protocol_help_bt : R.string.protocol_help_generic);
         body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         body.setLineSpacing(0, 1.15f);
         body.setTextColor(activity.getColor(R.color.color_text_secondary));

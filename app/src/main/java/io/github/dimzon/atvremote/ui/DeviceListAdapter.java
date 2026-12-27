@@ -194,7 +194,9 @@ public final class DeviceListAdapter extends BaseAdapter {
         boolean current = currentKey != null && currentKey.equals(device.uiKey());
         view.findViewById(R.id.device_badge)
                 .setVisibility(current ? View.VISIBLE : View.GONE);
-        String subtitle = device.host + ":" + device.port + " · "
+        String subtitle = (device.isBluetooth()
+                ? device.host
+                : device.host + ":" + device.port) + " · "
                 + ProtocolNames.label(device.protocol)
                 + (device.paired ? "" : context.getString(R.string.not_paired));
         ((TextView) view.findViewById(R.id.device_subtitle)).setText(subtitle);

@@ -17,7 +17,7 @@ import java.util.List;
  */
 public final class DeviceRepository {
     private static final String DB = "atv-devices.db";
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
     private static final String TABLE = "devices";
 
     private final SQLiteOpenHelper helper;
@@ -34,6 +34,7 @@ public final class DeviceRepository {
                         + "host TEXT NOT NULL,"
                         + "port INTEGER NOT NULL,"
                         + "protocol TEXT NOT NULL,"
+                        + "bt_profile TEXT NOT NULL DEFAULT 'android_tv',"
                         + "paired INTEGER NOT NULL,"
                         + "last_seen INTEGER NOT NULL,"
                         + "source TEXT NOT NULL,"
@@ -42,14 +43,21 @@ public final class DeviceRepository {
 
             @Override
             public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-                // Релиза не было — миграции не нужны.
+                if (oldVersion < 2) {
+                    db.execSQL("ALTER TABLE " + TABLE
+                            + " ADD COLUMN bt_profile TEXT NOT NULL DEFAULT 'android_tv'");
+                }
             }
         };
     }
 
-    /** Одна строка на ТВ (последний использованный адрес) в заданной сети. */
+    /**
+     * Одна строка на ТВ (последний использованный адрес) в заданной сети; Bluetooth-устройства
+     * не привязаны к сети и показываются всегда.
+     */
     public List<Device> forNetwork(String networkHash) {
-        String sql = "SELECT * FROM (SELECT * FROM " + TABLE + " WHERE network_hash=? "
+        String sql = "SELECT * FROM (SELECT * FROM " + TABLE
+                + " WHERE network_hash=? OR protocol='bt' "
                 + "ORDER BY last_seen DESC) GROUP BY fingerprint ORDER BY name";
         return query(sql, new String[]{networkHash == null ? "" : networkHash});
     }
@@ -97,6 +105,8 @@ public final class DeviceRepository {
         v.put("host", device.host);
         v.put("port", device.port);
         v.put("protocol", device.protocol);
+        v.put("bt_profile", device.btProfile == null || device.btProfile.isEmpty()
+                ? "android_tv" : device.btProfile);
         v.put("paired", device.paired ? 1 : 0);
         v.put("last_seen", device.lastSeen == 0 ? System.currentTimeMillis() : device.lastSeen);
         v.put("source", device.source);
@@ -187,6 +197,7 @@ public final class DeviceRepository {
                 d.host = c.getString(c.getColumnIndexOrThrow("host"));
                 d.port = c.getInt(c.getColumnIndexOrThrow("port"));
                 d.protocol = c.getString(c.getColumnIndexOrThrow("protocol"));
+                d.btProfile = c.getString(c.getColumnIndexOrThrow("bt_profile"));
                 d.paired = c.getInt(c.getColumnIndexOrThrow("paired")) != 0;
                 d.lastSeen = c.getLong(c.getColumnIndexOrThrow("last_seen"));
                 d.source = c.getString(c.getColumnIndexOrThrow("source"));

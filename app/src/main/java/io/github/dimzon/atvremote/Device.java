@@ -14,6 +14,8 @@ public final class Device {
     /** Ключ сети, в которой этот адрес актуален. */
     public String networkHash;
     public String protocol = "v1";
+    /** Профиль цели для Bluetooth HID: android_tv / universal. */
+    public String btProfile = "android_tv";
     public boolean paired;
     public long lastSeen;
     /** Откуда адрес найден: mdns / probe / scan / manual. */
@@ -39,5 +41,10 @@ public final class Device {
      */
     public String uiKey() {
         return host + ":" + port + ":" + (protocol == null ? "" : protocol);
+    }
+
+    /** Это Bluetooth HID-устройство (host — MAC, сеть не важна). */
+    public boolean isBluetooth() {
+        return "bt".equals(protocol);
     }
 }
