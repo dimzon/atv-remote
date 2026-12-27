@@ -11,6 +11,7 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import io.github.dimzon.atvremote.ProtocolNames;
 import io.github.dimzon.atvremote.R;
 import io.github.dimzon.atvremote.core.RemoteTV;
 
@@ -19,7 +20,7 @@ public final class ProtocolInfoSheet {
     private ProtocolInfoSheet() {
     }
 
-    public static void show(Activity activity, String protocolLabel, RemoteTV tv) {
+    public static void show(Activity activity, String protocol, RemoteTV tv) {
         int pad = BottomSheet.dp(activity, 16);
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -28,7 +29,7 @@ public final class ProtocolInfoSheet {
         root.addView(activity.getLayoutInflater().inflate(R.layout.view_sheet_handle, root, false));
 
         TextView title = new TextView(activity);
-        title.setText(protocolLabel);
+        title.setText(ProtocolNames.label(protocol));
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextColor(activity.getColor(R.color.color_text_primary));
@@ -57,8 +58,9 @@ public final class ProtocolInfoSheet {
         }
 
         TextView body = new TextView(activity);
-        if (tv instanceof io.github.dimzon.atvremote.core.RemoteTvBtHid) {
-            body.setText(tv.supportsVoice() ? R.string.ble_hint : R.string.protocol_help_bt);
+        if (RemoteTV.isBluetooth(protocol)) {
+            body.setText(RemoteTV.BT_ATVV.equals(protocol) ? R.string.bt_atvv_hint
+                    : RemoteTV.BLE.equals(protocol) ? R.string.ble_hint : R.string.protocol_help_bt);
         } else {
             body.setText(R.string.protocol_help_generic);
         }

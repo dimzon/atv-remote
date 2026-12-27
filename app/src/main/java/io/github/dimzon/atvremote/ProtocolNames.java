@@ -30,6 +30,9 @@ public final class ProtocolNames {
         if ("ble".equals(protocol)) {
             return "Bluetooth LE";
         }
+        if ("bt_atvv".equals(protocol)) {
+            return "Bluetooth Classic + Voice";
+        }
         if ("bt".equals(protocol)) {
             return "Bluetooth";
         }

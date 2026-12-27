@@ -115,7 +115,7 @@ public final class ConnectionService extends Service {
     });
     private IdentityStore identity;
     /** HID-транспорт (только API 28+); null на старых Android. */
-    private BtHidTransport btTransport;
+    private AndroidBtHidTransport btTransport;
     /** BLE HID (HOGP) + ATVV транспорт для Android TV. */
     private AndroidBleHidTransport bleTransport;
     private io.github.dimzon.atvremote.adb.AdbMdnsDiscovery adbMdns;
@@ -301,9 +301,16 @@ public final class ConnectionService extends Service {
         final RemoteTV[] me = new RemoteTV[1];
         String protocol = device.protocol == null || device.protocol.isEmpty()
                 ? RemoteTV.LEGACY : device.protocol;
-        boolean isBle = RemoteTV.BLE.equals(protocol);
-        BtHidTransport transport = isBle ? bleTransport.newLink() : btTransport;
-        if ((RemoteTV.BT.equals(protocol) || isBle) && transport == null) {
+        boolean classicVoice = RemoteTV.BT_ATVV.equals(protocol);
+        boolean atvv = RemoteTV.BLE.equals(protocol) || classicVoice;
+        BtHidTransport transport = null;
+        if (RemoteTV.BLE.equals(protocol)) {
+            transport = bleTransport.newLink(null);
+        } else if (device.isBluetooth() && btTransport != null) {
+            transport = btTransport.newLink(classicVoice);
+            if (classicVoice) transport = bleTransport.newLink(transport);
+        }
+        if (device.isBluetooth() && transport == null) {
             publish(RemoteTV.State.FAILED, getString(R.string.bt_unsupported), 0);
             return;
         }
@@ -359,7 +366,7 @@ public final class ConnectionService extends Service {
                     public void onVoiceFailed(String reason) {
                         ui(() -> {
                             for (Callback callback : callbacks) {
-                                callback.onVoiceFailed(isBle ? getString(R.string.ble_voice_unavailable) : reason);
+                                callback.onVoiceFailed(atvv ? getString(R.string.ble_voice_unavailable) : reason);
                             }
                         });
                     }
@@ -396,7 +403,7 @@ public final class ConnectionService extends Service {
         if (device == null) {
             return;
         }
-        if (RemoteTV.BT.equals(device.protocol) || RemoteTV.BLE.equals(device.protocol)) {
+        if (device.isBluetooth()) {
             // Bluetooth-устройство привязано к MAC, а не к Wi-Fi сети.
             device.networkHash = "";
             if (device.btProfile == null || device.btProfile.isEmpty()) {
@@ -656,20 +663,10 @@ public final class ConnectionService extends Service {
         if (tv != null) {
             tv.close();
         }
-        releaseBtTransport();
         if (bleTransport != null) {
             bleTransport.release();
         }
+        if (btTransport != null) btTransport.release();
         super.onDestroy();
-    }
-
-    private void releaseBtTransport() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            BtHidTransport transport = btTransport;
-            if (transport instanceof AndroidBtHidTransport) {
-                ((AndroidBtHidTransport) transport).release();
-            }
-        }
-        btTransport = null;
     }
 }

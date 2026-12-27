@@ -10,6 +10,7 @@ import android.bluetooth.BluetoothHidDevice;
 import android.bluetooth.BluetoothHidDeviceAppQosSettings;
 import android.bluetooth.BluetoothHidDeviceAppSdpSettings;
 import android.bluetooth.BluetoothProfile;
+import android.bluetooth.BluetoothSocket;
 import android.content.Context;
 import android.os.Build;
 import android.os.Handler;
@@ -17,6 +18,10 @@ import android.os.Looper;
 import io.github.dimzon.atvremote.R;
 import io.github.dimzon.atvremote.core.bt.BtHidTransport;
 import io.github.dimzon.atvremote.core.bt.HidReportMap;
+import io.github.dimzon.atvremote.core.bt.RfcommVoice;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.Locale;
 
 /**
@@ -25,7 +30,7 @@ import java.util.Locale;
  * профиль HID в системе регистрируется один раз и переиспользуется при переподключениях.
  */
 @TargetApi(Build.VERSION_CODES.P)
-public final class AndroidBtHidTransport implements BtHidTransport {
+public final class AndroidBtHidTransport {
     private final Context context;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final BluetoothAdapter adapter;
@@ -34,8 +39,10 @@ public final class AndroidBtHidTransport implements BtHidTransport {
     private boolean registered;
     private boolean attempting;
     private boolean connected;
-    private Callback callback;
-    private BluetoothDevice target;
+    private BtHidTransport.Callback callback;
+    private volatile Link owner;
+    private boolean waitForBond;
+    private volatile BluetoothDevice target;
 
     private final BluetoothProfile.ServiceListener serviceListener =
             new BluetoothProfile.ServiceListener() {
@@ -61,7 +68,7 @@ public final class AndroidBtHidTransport implements BtHidTransport {
                     attempting = false;
                     boolean hadLink = connected;
                     connected = false;
-                    Callback cb = callback;
+                    BtHidTransport.Callback cb = callback;
                     callback = null;
                     if (hadLink && cb != null) {
                         cb.onDisconnected(context.getString(R.string.bt_err_service_lost));
@@ -94,7 +101,7 @@ public final class AndroidBtHidTransport implements BtHidTransport {
                 attempting = false;
                 if (!connected) {
                     connected = true;
-                    Callback cb = callback;
+                    BtHidTransport.Callback cb = callback;
                     if (cb != null) {
                         cb.onConnected();
                     }
@@ -104,7 +111,7 @@ public final class AndroidBtHidTransport implements BtHidTransport {
                 attempting = false;
                 connected = false;
                 if (wasTrying) {
-                    Callback cb = callback;
+                    BtHidTransport.Callback cb = callback;
                     if (cb != null) {
                         cb.onDisconnected(context.getString(R.string.bt_reason_disconnected));
                     }
@@ -118,14 +125,52 @@ public final class AndroidBtHidTransport implements BtHidTransport {
         this.adapter = BluetoothSupport.adapter(this.context);
     }
 
-    @Override
-    public boolean connect(String address, final Callback callback) {
-        final String mac = address == null ? "" : address.trim().toUpperCase(Locale.ROOT);
-        main.post(() -> doConnect(mac, callback));
-        return true;
+    /** Старый RemoteTV закрывается асинхронно и не должен отключить нового владельца HID. */
+    public BtHidTransport newLink(boolean pairing) {
+        if (owner != null) detach();
+        waitForBond = pairing;
+        owner = new Link();
+        return owner;
     }
 
-    private void doConnect(String mac, Callback cb) {
+    private final class Link implements BtHidTransport {
+        @Override public boolean connect(String address, Callback cb) {
+            String mac = address == null ? "" : address.trim().toUpperCase(Locale.ROOT);
+            if (owner != this) return false;
+            return main.post(() -> {
+                if (owner == this) doConnect(mac, cb);
+            });
+        }
+
+        @Override public void disconnect() {
+            main.post(() -> {
+                if (owner == this) detach();
+            });
+        }
+
+        @Override public boolean sendReport(int reportId, byte[] data) {
+            return owner == this && AndroidBtHidTransport.this.sendReport(reportId, data);
+        }
+
+        @Override public RfcommVoice.Socket voiceSocket() {
+            BluetoothDevice peer = target;
+            if (owner != this || peer == null || !BluetoothSupport.hasConnectPermission(context)) return null;
+            try {
+                if (peer.getBondState() != BluetoothDevice.BOND_BONDED) return null;
+                BluetoothSocket socket = peer.createRfcommSocketToServiceRecord(RfcommVoice.SERVICE);
+                return new RfcommVoice.Socket() {
+                    @Override public void connect() throws IOException { socket.connect(); }
+                    @Override public InputStream input() throws IOException { return socket.getInputStream(); }
+                    @Override public OutputStream output() throws IOException { return socket.getOutputStream(); }
+                    @Override public void close() throws IOException { socket.close(); }
+                };
+            } catch (IOException | SecurityException e) {
+                return null;
+            }
+        }
+    }
+
+    private void doConnect(String mac, BtHidTransport.Callback cb) {
         callback = cb;
         attempting = false;
         connected = false;
@@ -150,7 +195,7 @@ public final class AndroidBtHidTransport implements BtHidTransport {
         BluetoothDevice device;
         try {
             device = adapter.getRemoteDevice(mac);
-            if (device.getBondState() != BluetoothDevice.BOND_BONDED) {
+            if (!waitForBond && device.getBondState() != BluetoothDevice.BOND_BONDED) {
                 fail(context.getString(R.string.bt_err_not_bonded));
                 return;
             }
@@ -227,6 +272,12 @@ public final class AndroidBtHidTransport implements BtHidTransport {
         }
         boolean ok;
         try {
+            // Для ATVV SDP должен быть опубликован до первого запроса служб со стороны ТВ.
+            if (waitForBond && dest.getBondState() != BluetoothDevice.BOND_BONDED) return;
+            if (device.getConnectionState(dest) == BluetoothProfile.STATE_CONNECTED) {
+                hidCallback.onConnectionStateChanged(dest, BluetoothProfile.STATE_CONNECTED);
+                return;
+            }
             ok = device.connect(dest);
         } catch (SecurityException e) {
             ok = false;
@@ -239,7 +290,7 @@ public final class AndroidBtHidTransport implements BtHidTransport {
     }
 
     private void fail(String reason) {
-        Callback cb = callback;
+        BtHidTransport.Callback cb = callback;
         callback = null;
         attempting = false;
         connected = false;
@@ -251,7 +302,7 @@ public final class AndroidBtHidTransport implements BtHidTransport {
 
     /** Оборвалось/временно недоступно: ядро запланирует переподключение с backoff. */
     private void retry(String reason) {
-        Callback cb = callback;
+        BtHidTransport.Callback cb = callback;
         attempting = false;
         connected = false;
         target = null;
@@ -260,29 +311,25 @@ public final class AndroidBtHidTransport implements BtHidTransport {
         }
     }
 
-    @Override
-    public void disconnect() {
-        main.post(() -> {
-            callback = null;
-            attempting = false;
-            connected = false;
-            BluetoothHidDevice device = hidDevice;
-            BluetoothDevice dest = target;
-            target = null;
-            if (device != null && dest != null && BluetoothSupport.hasConnectPermission(context)) {
-                try {
-                    // Как в оригинале BtRemote: на части устройств одного disconnect мало.
-                    device.disconnect(dest);
-                    device.disconnect(dest);
-                } catch (RuntimeException ignored) {
-                    // связь уже разорвана
-                }
+    private void detach() {
+        callback = null;
+        attempting = false;
+        connected = false;
+        BluetoothHidDevice device = hidDevice;
+        BluetoothDevice dest = target;
+        target = null;
+        if (device != null && dest != null && BluetoothSupport.hasConnectPermission(context)) {
+            try {
+                // Как в оригинале BtRemote: на части устройств одного disconnect мало.
+                device.disconnect(dest);
+                device.disconnect(dest);
+            } catch (RuntimeException ignored) {
+                // связь уже разорвана
             }
-        });
+        }
     }
 
-    @Override
-    public boolean sendReport(int reportId, byte[] data) {
+    private boolean sendReport(int reportId, byte[] data) {
         BluetoothHidDevice device = hidDevice;
         BluetoothDevice dest = target;
         if (device == null || dest == null || data == null) {
@@ -300,11 +347,9 @@ public final class AndroidBtHidTransport implements BtHidTransport {
 
     /** Освободить профиль при уничтожении сервиса. */
     public void release() {
+        owner = null;
+        detach();
         main.post(() -> {
-            callback = null;
-            target = null;
-            connected = false;
-            attempting = false;
             BluetoothHidDevice device = hidDevice;
             if (device != null) {
                 try {

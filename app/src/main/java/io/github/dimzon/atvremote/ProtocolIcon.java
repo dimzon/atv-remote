@@ -3,6 +3,8 @@
  */
 package io.github.dimzon.atvremote;
 
+import io.github.dimzon.atvremote.core.RemoteTV;
+
 /**
  * Иконка протокола — один источник правды для списка ТВ и шапки пульта.
  *
@@ -38,7 +40,7 @@ public final class ProtocolIcon {
         if ("tvqa".equals(protocol)) {
             return R.drawable.ic_proto_tvqa;
         }
-        if ("bt".equals(protocol) || "ble".equals(protocol)) {
+        if (RemoteTV.isBluetooth(protocol)) {
             return R.drawable.ic_proto_bt;
         }
         return R.drawable.ic_proto_v1;

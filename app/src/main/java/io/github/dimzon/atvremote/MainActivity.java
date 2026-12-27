@@ -33,6 +33,7 @@ import io.github.dimzon.atvremote.core.CetusClient;
 import io.github.dimzon.atvremote.core.DroidMoteClient;
 import io.github.dimzon.atvremote.core.IdentityStore;
 import io.github.dimzon.atvremote.core.ProtocolLog;
+import io.github.dimzon.atvremote.core.RemoteTV;
 import io.github.dimzon.atvremote.core.RemoteTvAdb;
 import io.github.dimzon.atvremote.core.RemoteTvUgoos;
 import io.github.dimzon.atvremote.core.TvqaClient;
@@ -126,7 +127,7 @@ public final class MainActivity extends ListActivity {
         if (!chooser && settings.openLastRemote()
                 && LastDeviceStore.KIND_TV.equals(LastDeviceStore.lastKind(this))) {
             String last = LastDeviceStore.get(this);
-            if (last != null && (last.endsWith(":bt") || last.endsWith(":ble"))) {
+            if (last != null && RemoteTV.isBluetooth(last.substring(last.lastIndexOf(':') + 1))) {
                 for (Device device : new DeviceRepository(this).forNetwork("")) {
                     if (device.isBluetooth() && last.equals(device.uiKey())) {
                         autoResumeDone = skipNextResume = true;

@@ -11,7 +11,6 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.SocketException;
 import java.security.cert.CertificateException;
-import java.util.Arrays;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -149,14 +148,9 @@ public final class RemoteClient implements AutoCloseable {
     private void readLoop(SSLSocket s) throws IOException {
         DataInputStream in = new DataInputStream(s.getInputStream());
         while (running.get()) {
-            byte[] header = new byte[PacketCodec.HEADER_SIZE];
-            in.readFully(header);
-            int length = PacketCodec.payloadLength(header);
-            byte[] full = Arrays.copyOf(header, header.length + length);
-            in.readFully(full, header.length, length);
+            PacketCodec.Packet packet = PacketCodec.read(in);
             lastRx.set(System.nanoTime());
-            PacketCodec.Packet packet = PacketCodec.decode(full);
-            log.log("RX type=" + packet.type + " len=" + length);
+            log.log("RX type=" + packet.type + " len=" + packet.payload.length);
             if (packet.type == PacketCodec.MT_PING) {
                 send(PacketCodec.pong());
             }

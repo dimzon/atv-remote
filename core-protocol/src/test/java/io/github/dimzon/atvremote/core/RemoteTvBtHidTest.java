@@ -14,10 +14,17 @@ import io.github.dimzon.atvremote.core.bt.BtHidTransport;
 import io.github.dimzon.atvremote.core.bt.BtProfile;
 import io.github.dimzon.atvremote.core.bt.HidReportMap;
 import io.github.dimzon.atvremote.core.bt.HidUsages;
+import io.github.dimzon.atvremote.core.bt.RfcommVoice;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.PipedInputStream;
+import java.io.PipedOutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import org.junit.Test;
 
@@ -43,6 +50,8 @@ public class RemoteTvBtHidTest {
         volatile int disconnects;
         volatile boolean sendResult = true;
         boolean voiceSupported;
+        RfcommVoice.Socket socket;
+        @Override public RfcommVoice.Socket voiceSocket() { return socket; }
         boolean requestVoiceResult = true;
         VoiceCallback voiceCallback;
         final List<byte[]> voicePcm = new ArrayList<>();
@@ -107,6 +116,32 @@ public class RemoteTvBtHidTest {
         }
     }
 
+    private static final class VoicePipe implements RfcommVoice.Socket {
+        final PipedInputStream input = new PipedInputStream();
+        final PipedOutputStream host;
+        final LinkedBlockingQueue<byte[]> sent = new LinkedBlockingQueue<>();
+        volatile boolean closed;
+
+        VoicePipe() throws IOException { host = new PipedOutputStream(input); }
+        @Override public void connect() { }
+        @Override public PipedInputStream input() { return input; }
+        @Override public OutputStream output() {
+            return new OutputStream() {
+                @Override public void write(int value) { throw new AssertionError(); }
+                @Override public void write(byte[] data) { sent.add(data); }
+            };
+        }
+        @Override public void close() throws IOException { closed = true; host.close(); }
+
+        byte[] expect(int type) throws Exception {
+            byte[] bytes = sent.poll(2, TimeUnit.SECONDS);
+            assertNotNull("packet " + type, bytes);
+            PacketCodec.Packet packet = PacketCodec.decode(bytes);
+            assertEquals(type, packet.type);
+            return packet.payload;
+        }
+    }
+
     private static final class States implements RemoteTV.Listener {
         final List<RemoteTV.State> states = new CopyOnWriteArrayList<>();
         final List<String> details = new CopyOnWriteArrayList<>();
@@ -167,6 +202,131 @@ public class RemoteTvBtHidTest {
         assertTrue(tv instanceof RemoteTvBtHid);
         assertEquals(BtProfile.UNIVERSAL, ((RemoteTvBtHid) tv).profile());
         tv.close();
+    }
+
+    @Test
+    public void classicVoiceAfterRestartNeedsNoGattSubscription() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.voiceSupported = true;
+        transport.requestVoiceResult = false;
+        VoicePipe socket = new VoicePipe();
+        transport.socket = socket;
+        States states = new States();
+        try (RemoteTV tv = connect(transport, BtProfile.ANDROID_TV, states)) {
+            tv.startVoiceSearch();
+            socket.expect(PacketCodec.MT_CONFIGURE);
+            socket.host.write(PacketCodec.ping());
+            socket.host.flush();
+            socket.expect(PacketCodec.MT_PONG);
+            socket.host.write(new byte[]{1, 7, 0, 1, 42});
+            socket.host.flush();
+            socket.expect(PacketCodec.MT_START_VOICE);
+            assertEquals(0, states.voiceStarted);
+            socket.host.write(PacketCodec.startVoice());
+            socket.host.flush();
+            assertArrayEquals(new byte[]{0, 0, 31, 64, 0, 0, 0, 16, 0, 0, 0, 2},
+                    socket.expect(PacketCodec.MT_VOICE_CONFIG));
+            await("microphone", () -> states.voiceStarted == 1);
+            byte[] pcm = new byte[1600];
+            pcm[1599] = 63;
+            tv.sendVoice(pcm);
+            assertArrayEquals(pcm, socket.expect(PacketCodec.MT_VOICE_PACKET));
+            tv.stopVoiceSearch();
+            socket.expect(PacketCodec.MT_STOP_VOICE);
+            assertFalse(socket.closed);
+            socket.host.write(PacketCodec.stopVoice());
+            socket.host.flush();
+            await("closed", () -> socket.closed && states.voiceStopped == 1);
+            assertEquals(0, transport.voiceRequests);
+            assertEquals(RemoteTV.State.CONNECTED, tv.state());
+        }
+    }
+
+    @Test
+    public void lateStopAfterReleaseDoesNotCancelSecondRfcommRequest() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.voiceSupported = true;
+        VoicePipe first = new VoicePipe();
+        transport.socket = first;
+        States states = new States();
+        try (RemoteTV tv = connect(transport, BtProfile.ANDROID_TV, states)) {
+            tv.startVoiceSearch();
+            first.expect(PacketCodec.MT_CONFIGURE);
+            first.host.write(new byte[]{1, 7, 0, 0});
+            first.host.flush();
+            first.expect(PacketCodec.MT_START_VOICE);
+            tv.stopVoiceSearch();
+            first.expect(PacketCodec.MT_STOP_VOICE);
+            VoicePipe next = new VoicePipe();
+            transport.socket = next;
+            tv.startVoiceSearch();
+            next.expect(PacketCodec.MT_CONFIGURE);
+            first.host.write(PacketCodec.stopVoice());
+            first.host.flush();
+            await("old channel closed", () -> first.closed);
+            next.host.write(new byte[]{1, 7, 0, 0});
+            next.host.flush();
+            next.expect(PacketCodec.MT_START_VOICE);
+            next.host.write(PacketCodec.startVoice());
+            next.host.flush();
+            await("new microphone", () -> states.voiceStarted == 1);
+            next.host.write(PacketCodec.stopVoice());
+            next.host.flush();
+            await("host stop", () -> states.voiceStopped == 2 && next.closed);
+            assertTrue(states.voiceFailures.isEmpty());
+            assertEquals(0, transport.voiceRequests);
+        }
+    }
+
+    @Test
+    public void cancelledRfcommCannotStartAtvvOrStopNextVoice() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.voiceSupported = true;
+        VoicePipe first = new VoicePipe();
+        transport.socket = first;
+        States states = new States();
+        try (RemoteTV tv = connect(transport, BtProfile.ANDROID_TV, states)) {
+            tv.startVoiceSearch();
+            first.expect(PacketCodec.MT_CONFIGURE);
+            tv.stopVoiceSearch();
+            await("cancel", () -> first.closed);
+            VoicePipe second = new VoicePipe();
+            transport.socket = second;
+            tv.startVoiceSearch();
+            second.expect(PacketCodec.MT_CONFIGURE);
+            second.host.write(new byte[]{1, 8, 0, 0});
+            second.host.flush();
+            await("ATVV fallback", () -> transport.voiceRequests == 1 && second.closed);
+            transport.voiceCallback.onVoiceOpened();
+            await("mic", () -> states.voiceStarted == 1);
+            assertTrue(states.voiceFailures.isEmpty());
+            assertEquals(1, states.voiceStopped);
+        }
+    }
+
+    @Test
+    public void classicAtvvUsesOneTransportForHidAndMicrophone() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.voiceSupported = true;
+        States states = new States();
+        RemoteTV tv = RemoteTV.create(RemoteTV.BT_ATVV, "AA:BB:CC:DD:EE:FF", 0, "test", null,
+                ProtocolLog.NOOP, states, transport, BtProfile.ANDROID_TV);
+        try {
+            tv.connect();
+            await("connect", () -> transport.callback != null);
+            transport.callback.onConnected();
+            await("connected", () -> tv.state() == RemoteTV.State.CONNECTED);
+            tv.pressKey(RemoteKey.DPAD_RIGHT);
+            tv.releaseKey(RemoteKey.DPAD_RIGHT);
+            tv.startVoiceSearch();
+            await("HID and ATVV", () -> transport.reports.size() == 2 && transport.voiceRequests == 1);
+            transport.voiceCallback.onVoiceOpened();
+            await("microphone", () -> states.voiceStarted == 1);
+            transport.callback.onDisconnected("link lost");
+            await("microphone stopped", () -> states.voiceStopped == 1 && !tv.isVoiceActive());
+        } finally {
+            tv.close();
+        }
     }
 
     @Test

@@ -52,6 +52,13 @@ public abstract class RemoteTV implements AutoCloseable {
     /** Bluetooth LE HID (HOGP) + Google ATVV (голос) для Android TV. */
     public static final String BLE = "ble";
 
+    /** Classic HID и голос по RFCOMM или ATVV на том же BR/EDR-соединении. */
+    public static final String BT_ATVV = "bt_atvv";
+
+    public static boolean isBluetooth(String protocol) {
+        return BT.equals(protocol) || BLE.equals(protocol) || BT_ATVV.equals(protocol);
+    }
+
     public enum State {
         /** Не подключены и не пытаемся. */
         DISCONNECTED,
@@ -189,7 +196,7 @@ public abstract class RemoteTV implements AutoCloseable {
     public static RemoteTV create(String protocol, String host, int port, String clientName,
                                   IdentityStore identity, ProtocolLog log, Listener listener,
                                   BtHidTransport btTransport, BtProfile btProfile) {
-        if (BT.equals(protocol) || BLE.equals(protocol)) {
+        if (isBluetooth(protocol)) {
             if (btTransport == null) {
                 throw new IllegalArgumentException("Bluetooth transport required");
             }
@@ -777,48 +784,51 @@ public abstract class RemoteTV implements AutoCloseable {
 
     /** Сессия голоса сорвалась до открытия микрофона. */
     protected final void voiceFailed(String reason) {
-        onThread(() -> {
-            cancel(voiceTimer);
-            voiceTimer = null;
-            boolean was = voiceRequested || listening;
-            voiceRequested = false;
-            listening = false;
-            if (was) {
-                listener.onVoiceFailed(reason);
-            }
-        });
+        onThread(() -> voiceFailedOnThread(reason));
+    }
+
+    protected final void voiceFailedOnThread(String reason) {
+        cancel(voiceTimer);
+        voiceTimer = null;
+        boolean was = voiceRequested || listening;
+        voiceRequested = false;
+        listening = false;
+        if (was) listener.onVoiceFailed(reason);
     }
 
     /** ТВ открыл наш микрофон. Если поиск уже отменён, микрофон тут же закрывается. */
     protected final void voiceOpened() {
-        onThread(() -> {
-            cancel(voiceTimer);
-            voiceTimer = null;
-            if (listening) {
-                return; // дубль-ответ ТВ на повторный START_VOICE — сессия уже открыта
-            }
-            if (!voiceRequested) {
-                endVoice(); // пользователь успел передумать
-                return;
-            }
-            voiceRequested = false;
-            listening = true;
-            listener.onVoiceStarted();
-        });
+        onThread(this::voiceOpenedOnThread);
+    }
+
+    /** Для каналов, которые уже на потоке ТВ проверили владельца конкретного запроса. */
+    protected final void voiceOpenedOnThread() {
+        cancel(voiceTimer);
+        voiceTimer = null;
+        if (listening) {
+            return; // дубль-ответ ТВ на повторный START_VOICE — сессия уже открыта
+        }
+        if (!voiceRequested) {
+            endVoice(); // пользователь успел передумать
+            return;
+        }
+        voiceRequested = false;
+        listening = true;
+        listener.onVoiceStarted();
     }
 
     /** ТВ закрыл наш микрофон сам: распознал конец фразы или не дождался звука. */
     protected final void voiceClosed() {
-        onThread(() -> {
-            cancel(voiceTimer);
-            voiceTimer = null;
-            boolean was = voiceRequested || listening;
-            voiceRequested = false;
-            listening = false;
-            if (was) {
-                listener.onVoiceStopped();
-            }
-        });
+        onThread(this::voiceClosedOnThread);
+    }
+
+    protected final void voiceClosedOnThread() {
+        cancel(voiceTimer);
+        voiceTimer = null;
+        boolean was = voiceRequested || listening;
+        voiceRequested = false;
+        listening = false;
+        if (was) listener.onVoiceStopped();
     }
 
     /** ТВ открыл поле ввода (payload SHOWIME; null — общий запрос без сведений о поле). */

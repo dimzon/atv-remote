@@ -146,8 +146,8 @@ public final class AddBtActivity extends Activity {
             }, REQ_PERMISSIONS);
             return;
         }
-        if (modeGroup.getCheckedRadioButtonId() == R.id.bt_mode_ble) {
-            // Для первого BLE-сопряжения ещё нет записи в getBondedDevices().
+        if (modeGroup.getCheckedRadioButtonId() != R.id.bt_mode_classic) {
+            // Для первого сопряжения ATVV сервер должен быть готов до поиска на ТВ.
             EditText input = new EditText(this);
             input.setHint("AA:BB:CC:DD:EE:FF");
             input.setSingleLine();
@@ -181,9 +181,11 @@ public final class AddBtActivity extends Activity {
             return;
         }
         devicesContainer.removeAllViews();
-        boolean ble = modeGroup.getCheckedRadioButtonId() == R.id.bt_mode_ble;
-        btnDiscoverable.setText(ble ? R.string.ble_address : R.string.btn_bt_discoverable);
-        ((TextView) findViewById(R.id.bt_hint)).setText(ble ? R.string.ble_hint : R.string.bt_discoverable_hint);
+        int mode = modeGroup.getCheckedRadioButtonId();
+        boolean voice = mode != R.id.bt_mode_classic;
+        btnDiscoverable.setText(voice ? R.string.ble_address : R.string.btn_bt_discoverable);
+        ((TextView) findViewById(R.id.bt_hint)).setText(mode == R.id.bt_mode_atvv ? R.string.bt_atvv_hint
+                : voice ? R.string.ble_hint : R.string.bt_discoverable_hint);
         if (!BluetoothSupport.isEnabled(this)) {
             statusView.setText(R.string.bt_disabled);
             statusView.setTextColor(getColor(R.color.color_danger));
@@ -213,8 +215,8 @@ public final class AddBtActivity extends Activity {
             statusView.setText(R.string.bt_ready);
             statusView.setTextColor(getColor(R.color.color_text_secondary));
             statusView.setVisibility(View.VISIBLE);
-            emptyView.setVisibility(ble ? View.GONE : View.VISIBLE);
-            if (ble) statusView.setVisibility(View.GONE);
+            emptyView.setVisibility(voice ? View.GONE : View.VISIBLE);
+            if (voice) statusView.setVisibility(View.GONE);
             return;
         }
         statusView.setText(R.string.bt_ready);
@@ -264,8 +266,9 @@ public final class AddBtActivity extends Activity {
     private void pick(String mac, String displayName, boolean bonded) {
         String profileId = profileGroup.getCheckedRadioButtonId() == R.id.bt_profile_universal
                 ? BtProfile.UNIVERSAL.id : BtProfile.ANDROID_TV.id;
-        String protocol = modeGroup.getCheckedRadioButtonId() == R.id.bt_mode_ble
-                ? RemoteTV.BLE : RemoteTV.BT;
+        int mode = modeGroup.getCheckedRadioButtonId();
+        String protocol = mode == R.id.bt_mode_atvv ? RemoteTV.BT_ATVV
+                : mode == R.id.bt_mode_ble ? RemoteTV.BLE : RemoteTV.BT;
         Device existing = repository.findBluetooth(protocol, mac);
         String name = existing != null && existing.name != null && !existing.name.isEmpty()
                 ? existing.name : displayName;

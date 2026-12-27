@@ -40,6 +40,7 @@ import io.github.dimzon.atvremote.core.bt.HidBinding;
 import io.github.dimzon.atvremote.core.bt.HidEncoder;
 import io.github.dimzon.atvremote.core.bt.HidReportMap;
 import io.github.dimzon.atvremote.core.bt.HidUsages;
+import io.github.dimzon.atvremote.core.bt.RfcommVoice;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Locale;
@@ -47,9 +48,8 @@ import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
 /**
- * BLE-периферия: HID over GATT (клавиатура/мышь/consumer) + Google ATVV (голос).
- * Телефон рекламируется, Android TV (или другой BLE-хост) подключается как central
- * и после бондинга получает HID-репорты и голосовой поток в IMA ADPCM.
+ * Google ATVV поверх GATT. В режиме BLE здесь же передаём HID-репорты (HOGP);
+ * в режиме BR/EDR ввод идёт отдельным профилем Classic HID.
  */
 public final class AndroidBleHidTransport {
     private static final String TAG = "AtvBle";
@@ -93,6 +93,8 @@ public final class AndroidBleHidTransport {
     private BluetoothGattServer gattServer;
     private BluetoothLeAdvertiser advertiser;
     private volatile BluetoothDevice connectedDevice;
+    // Только живой GATT этого сервера: при переключении HID служба Google держит BR/EDR.
+    private BluetoothDevice parkedClassic;
     private boolean ctlSubscribed;
     private boolean audioSubscribed;
     private boolean cccdWritten;
@@ -108,6 +110,15 @@ public final class AndroidBleHidTransport {
     private BluetoothGatt priorityProbe;
     private final BroadcastReceiver adapterState = new BroadcastReceiver() {
         @Override public void onReceive(Context ignored, Intent intent) {
+            if (BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(intent.getAction())) {
+                BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+                if (device != null && targetMatches(device.getAddress()) && isClassic()
+                        && intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, -1) == BluetoothDevice.BOND_BONDED
+                        && serverStarted && !ready) {
+                    owner.startHid();
+                }
+                return;
+            }
             int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1);
             if (state == BluetoothAdapter.STATE_TURNING_OFF || state == BluetoothAdapter.STATE_OFF) {
                 linkLost(R.string.bt_err_bluetooth_off);
@@ -134,16 +145,51 @@ public final class AndroidBleHidTransport {
     }
 
     /** Один сервер на сервис, отдельный владелец для каждого RemoteTV. Старый close() асинхронен. */
-    public BtHidTransport newLink() {
+    public BtHidTransport newLink(BtHidTransport classic) {
         if (owner != null) detach();
-        owner = new Link();
+        owner = new Link(classic);
         return owner;
     }
 
+    private boolean isClassic() {
+        return owner != null && owner.classic != null;
+    }
+
     private final class Link implements BtHidTransport {
+        private final BtHidTransport classic;
         private VoiceCallback voiceCallback;
 
+        Link(BtHidTransport classic) {
+            this.classic = classic;
+        }
+
+        private void startHid() {
+            Callback current = callback;
+            classic.connect(targetAddress, new Callback() {
+                @Override public void onConnected() {
+                    if (owner != Link.this || current != callback || ready) return;
+                    ready = true;
+                    current.onConnected();
+                }
+
+                @Override public void onDisconnected(String reason) {
+                    if (owner != Link.this || current != callback) return;
+                    ready = false;
+                    onMicClose(false);
+                    current.onDisconnected(reason);
+                }
+
+                @Override public void onFailed(String reason) {
+                    if (owner == Link.this && current == callback) fail(reason);
+                }
+            });
+        }
+
         @Override public boolean supportsVoice() { return true; }
+
+        @Override public RfcommVoice.Socket voiceSocket() {
+            return owner == this && classic != null ? classic.voiceSocket() : null;
+        }
 
         @Override public void setVoiceCallback(VoiceCallback cb) { voiceCallback = cb; }
 
@@ -172,6 +218,7 @@ public final class AndroidBleHidTransport {
 
         @Override public boolean sendReport(int reportId, byte[] data) {
             if (data == null) return false;
+            if (classic != null) return owner == this && classic.sendReport(reportId, data);
             byte[] copy = data.clone();
             return onLink(() -> AndroidBleHidTransport.this.sendReport(reportId, copy));
         }
@@ -199,8 +246,8 @@ public final class AndroidBleHidTransport {
     }
 
     public void release() {
-        owner = null;
         detach();
+        owner = null;
         closeServer();
         if (watchingAdapter) {
             context.unregisterReceiver(adapterState);
@@ -223,6 +270,19 @@ public final class AndroidBleHidTransport {
         if (!adapter.isEnabled()) {
             linkLost(R.string.bt_err_bluetooth_off);
             closeServer();
+            return;
+        }
+        if (isClassic() && serverStarted) {
+            if (parkedClassic != null && targetMatches(parkedClassic.getAddress())) {
+                attachClassic(parkedClassic);
+                parkedClassic = null;
+                if (isBonded()) {
+                    restoreSubscriptions();
+                    capsSent = true;
+                    updateVoiceReady();
+                }
+            }
+            owner.startHid();
             return;
         }
         if (connectedDevice != null && targetMatches(connectedDevice.getAddress())) {
@@ -264,6 +324,7 @@ public final class AndroidBleHidTransport {
         gattServer = server;
         if (!watchingAdapter) {
             IntentFilter filter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
+            filter.addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
             if (Build.VERSION.SDK_INT >= 33) {
                 context.registerReceiver(adapterState, filter, Context.RECEIVER_EXPORTED);
             } else {
@@ -290,10 +351,11 @@ public final class AndroidBleHidTransport {
         if (next == null) {
             serverStarted = true;
             Log.i(TAG, "GATT ready, ATVV TX handle=" + txChar.getInstanceId());
+            if (isClassic() && callback != null) owner.startHid();
             if (connectedDevice != null) {
                 markReady();
                 releasePendingCaps();
-            } else if (callback != null) {
+            } else if (callback != null && !isClassic()) {
                 startAdvertising();
             }
             return;
@@ -694,6 +756,7 @@ public final class AndroidBleHidTransport {
 
     private void handleConnectionState(BluetoothDevice device, int status, int newState) {
         if (device == null) return;
+        if (device.equals(parkedClassic)) parkedClassic = null;
         if (newState == BluetoothProfile.STATE_CONNECTED) {
             if (status != BluetoothGatt.GATT_SUCCESS || device.equals(connectedDevice)) return;
             Log.i(TAG, "GATT connected from " + device.getAddress() + " target=" + targetAddress);
@@ -709,6 +772,10 @@ public final class AndroidBleHidTransport {
                 return;
             }
             stopAdvertising();
+            if (isClassic()) {
+                attachClassic(device);
+                return;
+            }
             connectedDevice = device;
             // После перезапуска процесса Android может передать ещё живой ACL сразу
             // при openGattServer, до первого onServiceAdded. Удерживаем его, пока ТВ
@@ -725,12 +792,27 @@ public final class AndroidBleHidTransport {
         } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
             if (!device.equals(connectedDevice) && (connectedDevice != null
                     || !targetMatches(device.getAddress()))) return;
+            if (isClassic()) {
+                if (connectedDevice != null) {
+                    onMicClose(false);
+                    resetGatt();
+                }
+                return;
+            }
             linkLost(connectedDevice == null ? R.string.ble_link_failed : R.string.bt_reason_disconnected);
         }
     }
 
+    private void attachClassic(BluetoothDevice device) {
+        // ATT на BR/EDR получает MTU при настройке L2CAP, без LE Exchange MTU
+        // и onMtuChanged. На Android TV 9 это 517; достаточно одного кадра.
+        connectedDevice = device;
+        mtu = AtvvProtocol.FRAME_SIZE + 3;
+        reportMapComplete = true;
+    }
+
     private void markReady() {
-        if (serverStarted && !ready && callback != null && isBonded()) {
+        if (!isClassic() && serverStarted && !ready && callback != null && isBonded()) {
             ready = true;
             callback.onConnected();
         }
@@ -782,11 +864,7 @@ public final class AndroidBleHidTransport {
         pendingCaps = true;
         main.removeCallbacks(capsTimeout);
         // Старый кэш ТВ мог пропустить CCCD. Зашифрованный GET_CAPS приходит и в этом режиме.
-        if (!cccdWritten && isBonded()) {
-            ctlSubscribed = audioSubscribed = true;
-            ctlChar.getDescriptor(CCCD).setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-            audioChar.getDescriptor(CCCD).setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-        }
+        if (!cccdWritten && isBonded()) restoreSubscriptions();
         // При восстановлении живого ACL хост уже согласовал MTU и может не повторить
         // обмен. Не меняем MTU посреди long-read карты при первичном сопряжении.
         if (retainedLink && !reportMapComplete) {
@@ -812,8 +890,15 @@ public final class AndroidBleHidTransport {
         if (voiceReady) markReady();
     }
 
+    private void restoreSubscriptions() {
+        ctlSubscribed = audioSubscribed = true;
+        ctlChar.getDescriptor(CCCD).setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+        audioChar.getDescriptor(CCCD).setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+    }
+
     private void launchAssistant() {
         // START_SEARCH готовит аудиомост, HID Voice Command открывает ассистента.
+        if (isClassic()) pumpNotifications();
         sendReport(HidReportMap.REPORT_ID_CONSUMER,
                 HidBinding.consumer(HidUsages.CONSUMER_VOICE_COMMAND).down());
         main.postDelayed(releaseAssist, 60L);
@@ -834,8 +919,10 @@ public final class AndroidBleHidTransport {
         }
         boolean requested = stream.pending();
         if (stream.open(codec)) {
-            preferFastPhy(connectedDevice);
-            requestHighPriorityConnection();
+            if (!isClassic()) {
+                preferFastPhy(connectedDevice);
+                requestHighPriorityConnection();
+            }
             if (owner.voiceCallback != null) owner.voiceCallback.onVoiceOpened();
         } else if (requested && owner.voiceCallback != null) {
             owner.voiceCallback.onVoiceClosed();
@@ -972,10 +1059,9 @@ public final class AndroidBleHidTransport {
         }
     }
 
-    private void resetLink() {
+    private void resetGatt() {
         connectedDevice = null;
         retainedLink = false;
-        ready = false;
         voiceReady = false;
         ctlSubscribed = audioSubscribed = cccdWritten = false;
         capsSent = pendingCaps = reportMapComplete = false;
@@ -1004,9 +1090,15 @@ public final class AndroidBleHidTransport {
     /** Меняем центральное устройство, не инвалидируя таблицу GATT в кэше ТВ. */
     private void detach() {
         callback = null;
+        ready = false;
+        if (isClassic()) owner.classic.disconnect();
         stopAdvertising();
         BluetoothDevice dev = connectedDevice;
-        resetLink();
+        if (isClassic() && voiceReady) {
+            parkedClassic = dev;
+            dev = null;
+        }
+        resetGatt();
         if (gattServer != null && dev != null) {
             try {
                 gattServer.cancelConnection(dev);
@@ -1015,6 +1107,7 @@ public final class AndroidBleHidTransport {
     }
 
     private boolean sendReport(int reportId, byte[] data) {
+        if (isClassic()) return owner.classic.sendReport(reportId, data);
         if (data == null || connectedDevice == null) {
             return false;
         }
@@ -1144,6 +1237,7 @@ public final class AndroidBleHidTransport {
 
     private void closeServer() {
         main.removeCallbacks(registerDeviceInfo);
+        parkedClassic = null;
         BluetoothGattServer server = gattServer;
         gattServer = null;
         gattCallback = null;

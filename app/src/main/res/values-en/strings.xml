@@ -439,7 +439,11 @@
     <string name="bt_mode_ble">BLE HID + voice — Android TV (ATVV)</string>
     <string name="ble_address">Enter TV Bluetooth address</string>
     <string name="ble_link_failed">The TV could not establish a BLE connection. Select the phone again in the accessories list.</string>
-    <string name="ble_voice_unavailable">The TV did not open the ATVV voice channel. Check the BLE connection on the TV.</string>
+    <string name="ble_voice_unavailable">The TV did not open the Bluetooth microphone. Check Android TV Remote Service and the selected voice search app on the TV.</string>
+    <string name="bt_mode_atvv">Classic HID + voice — Android TV</string>
+    <string name="bt_atvv_hint">Select a paired TV or enter its Bluetooth address. For a new pairing, tap Visibility on the remote screen and add the phone with the handset icon in Bluetooth settings on the TV. Voice uses Android TV Remote v1 or ATVV.</string>
+    <string name="bt_atvv_waiting">Turn on visibility and select the phone in Bluetooth settings on the TV.</string>
+    <string name="bt_visibility">Visibility</string>
     <string name="ble_hint">Select the TV by address or enter its Bluetooth address manually. Search for accessories on the TV and select your phone. Confirm pairing on the phone. Voice search requires ATVV support on the TV.</string>
     <string name="ble_waiting">Waiting for you to connect the phone in the TV accessories menu…</string>
     <string name="add_bt_remote">Bluetooth remote</string>

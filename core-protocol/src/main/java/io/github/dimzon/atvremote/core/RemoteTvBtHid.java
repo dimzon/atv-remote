@@ -10,13 +10,14 @@ import io.github.dimzon.atvremote.core.bt.HidBinding;
 import io.github.dimzon.atvremote.core.bt.HidMouse;
 import io.github.dimzon.atvremote.core.bt.HidTextEncoder;
 import io.github.dimzon.atvremote.core.bt.HidUsages;
+import io.github.dimzon.atvremote.core.bt.RfcommVoice;
 
 /**
  * Bluetooth-пульт: телефон регистрируется как HID-устройство (клавиатура + мышь +
  * Consumer Control) и управляет любой целью, принимающей Bluetooth HID: Android TV,
  * Windows, macOS, Linux, iOS/iPadOS и т. п.
  *
- * <p>Формат на проводе — деталь {@link BtHidTransport}. Голос — через ATVV поверх BLE;
+ * <p>Голос — Android TV Remote v1 по RFCOMM или ATVV поверх GATT;
  * трекпад работает как свайпы-D-pad (локально в UI)
  * и режим мыши. Ввод текста — HID-клавиатурой (ASCII/US-раскладка).
  */
@@ -27,6 +28,8 @@ public final class RemoteTvBtHid extends RemoteTV {
     private final String address;
     private final BtProfile profile;
     private final BtHidTransport transport;
+    private final ProtocolLog log;
+    private RfcommVoice rfcomm;
     private final HidMouse mouse;
     private final long textDelayMs;
     private final float mouseGain;
@@ -67,18 +70,23 @@ public final class RemoteTvBtHid extends RemoteTV {
         this.address = address == null ? "" : address;
         this.profile = profile == null ? BtProfile.ANDROID_TV : profile;
         this.transport = transport;
+        this.log = log;
         this.textDelayMs = Math.max(0L, textDelayMs);
         this.mouseGain = mouseGain;
         this.mouse = new HidMouse(transport::sendReport);
         this.transport.setVoiceCallback(new BtHidTransport.VoiceCallback() {
             @Override
             public void onVoiceOpened() {
-                voiceOpened();
+                onThread(() -> {
+                    if (rfcomm == null) voiceOpenedOnThread();
+                });
             }
 
             @Override
             public void onVoiceClosed() {
-                voiceClosed();
+                onThread(() -> {
+                    if (rfcomm == null) voiceClosedOnThread();
+                });
             }
         });
     }
@@ -131,6 +139,7 @@ public final class RemoteTvBtHid extends RemoteTV {
 
     @Override
     protected void closeLink() {
+        closeRfcomm();
         try {
             transport.disconnect();
         } catch (RuntimeException ignored) {
@@ -237,28 +246,70 @@ public final class RemoteTvBtHid extends RemoteTV {
     protected void sendFinishComposingText() {
     }
 
-    // ------------------------------------------------------------------ голос ATVV
+    // ------------------------------------------------------------------ голос
 
     @Override
     protected void requestVoice() {
+        if (rfcomm != null) return;
+        RfcommVoice.Socket socket = transport.voiceSocket();
+        if (socket == null) {
+            requestAtvv();
+            return;
+        }
+        // В отличие от GATT, у RFCOMM после смены процесса нет старых подписок на ТВ.
+        class Request implements RfcommVoice.Listener {
+            final RfcommVoice channel = new RfcommVoice(socket, this, log);
+            boolean started;
+
+            @Override public void opened() {
+                onThread(() -> {
+                    if (rfcomm != channel) return;
+                    started = true;
+                    voiceOpenedOnThread();
+                });
+            }
+
+            @Override public void ended(boolean requested) {
+                onThread(() -> {
+                    if (rfcomm != channel) return;
+                    rfcomm = null;
+                    if (started) voiceClosedOnThread();
+                    else if (requested) voiceFailedOnThread("RFCOMM microphone unavailable");
+                    else requestAtvv(); // Старый сервер отсутствует: ещё не запускали ассистента.
+                });
+            }
+        }
+        rfcomm = new Request().channel;
+        rfcomm.start();
+    }
+
+    private void requestAtvv() {
         if (!transport.requestVoice()) {
-            voiceFailed("voice request failed");
+            voiceFailedOnThread("voice request failed");
         }
     }
 
     @Override
     protected void sendVoiceOnLink(byte[] pcm) {
-        transport.sendVoicePcm(pcm);
+        if (rfcomm != null) rfcomm.write(pcm);
+        else transport.sendVoicePcm(pcm);
     }
 
     @Override
     protected void cancelVoiceRequest() {
-        transport.finishVoice();
+        endVoice();
     }
 
     @Override
     protected void endVoice() {
-        transport.finishVoice();
+        if (rfcomm != null) closeRfcomm();
+        else transport.finishVoice();
+    }
+
+    private void closeRfcomm() {
+        RfcommVoice old = rfcomm;
+        rfcomm = null;
+        if (old != null) old.finish();
     }
 
     private static void sleep(long millis) {

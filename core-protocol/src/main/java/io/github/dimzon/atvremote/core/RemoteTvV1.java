@@ -14,10 +14,6 @@ import javax.net.ssl.SSLSocket;
 
 /** Старый протокол Android TV Remote: двоичные пакеты поверх mTLS (docs/protocol-v1.md). */
 public final class RemoteTvV1 extends RemoteTV {
-    /** android.media.AudioFormat.CHANNEL_IN_MONO и ENCODING_PCM_16BIT — их ждёт VOICE_CONFIG. */
-    private static final int CHANNEL_IN_MONO = 16;
-    private static final int ENCODING_PCM_16BIT = 2;
-
     private final String host;
     private final int port;
     private final String deviceKey;
@@ -112,7 +108,7 @@ public final class RemoteTvV1 extends RemoteTV {
             imeHidden();
         } else if (packet.type == PacketCodec.MT_START_VOICE) {
             // ТВ открыл наш микрофон: объявляем формат звука, как VoiceInput оригинала.
-            send(codec.voiceConfig(voiceFormat().sampleRate, CHANNEL_IN_MONO, ENCODING_PCM_16BIT));
+            send(codec.voiceConfigMono16(voiceFormat().sampleRate));
             voiceOpened();
         } else if (packet.type == PacketCodec.MT_STOP_VOICE) {
             voiceClosed();

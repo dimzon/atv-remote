@@ -5,6 +5,7 @@
 package io.github.dimzon.atvremote.core;
 
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -313,6 +314,11 @@ public final class PacketCodec {
         return packet(MT_STRING, text.getBytes(StandardCharsets.UTF_8));
     }
 
+    /** android.media.AudioFormat.CHANNEL_IN_MONO и ENCODING_PCM_16BIT для обоих каналов v1. */
+    public byte[] voiceConfigMono16(int sampleRate) {
+        return voiceConfig(sampleRate, 16, 2);
+    }
+
     public byte[] voiceConfig(int sampleRate, int channelConfig, int format) {
         return packet(MT_VOICE_CONFIG, ByteBuffer.allocate(12)
                 .putInt(sampleRate).putInt(channelConfig).putInt(format).array());
@@ -356,6 +362,16 @@ public final class PacketCodec {
         public String asString() {
             return new String(payload, StandardCharsets.UTF_8);
         }
+    }
+
+    /** Один пакет v1 из потока TLS или Bluetooth RFCOMM, включая короткие чтения. */
+    public static Packet read(DataInputStream in) throws IOException {
+        byte[] header = new byte[HEADER_SIZE];
+        in.readFully(header);
+        int length = payloadLength(header);
+        byte[] payload = new byte[length];
+        in.readFully(payload);
+        return new Packet(header[1] & 0xff, payload);
     }
 
     public static Packet decode(byte[] packet) {

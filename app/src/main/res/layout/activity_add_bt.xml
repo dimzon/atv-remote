@@ -64,6 +64,12 @@
                     android:minHeight="44dp"
                     android:text="@string/bt_mode_ble" android:textSize="14sp"
                     android:textColor="@color/color_text_primary" />
+
+                <RadioButton android:id="@+id/bt_mode_atvv"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:minHeight="44dp"
+                    android:text="@string/bt_mode_atvv" android:textSize="14sp"
+                    android:textColor="@color/color_text_primary" />
             </RadioGroup>
 
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content"

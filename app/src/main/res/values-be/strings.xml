@@ -439,7 +439,11 @@
     <string name="bt_mode_ble">BLE HID + голас — Android TV (ATVV)</string>
     <string name="ble_address">Увесці Bluetooth-адрас ТВ</string>
     <string name="ble_link_failed">ТВ не ўсталяваў злучэнне BLE. Выберыце тэлефон у спісе аксесуараў яшчэ раз.</string>
-    <string name="ble_voice_unavailable">ТВ не адкрыў галасавы канал ATVV. Праверце злучэнне BLE на ТВ.</string>
+    <string name="ble_voice_unavailable">ТВ не адкрыў мікрафон праз Bluetooth. Праверце службу Android TV Remote і выбар галасавога пошуку на ТВ.</string>
+    <string name="bt_mode_atvv">Classic HID + голас — Android TV</string>
+    <string name="bt_atvv_hint">Выберыце спараны ТВ або ўвядзіце яго Bluetooth-адрас. Для новай пары націсніце «Бачнасць» на экране пульта і дадайце тэлефон са значком слухаўкі ў наладах Bluetooth на ТВ. Голас працуе праз Android TV Remote v1 або ATVV.</string>
+    <string name="bt_atvv_waiting">Уключыце бачнасць і выберыце тэлефон у наладах Bluetooth на ТВ.</string>
+    <string name="bt_visibility">Бачнасць</string>
     <string name="ble_hint">Выберыце ТВ па адрасе або ўвядзіце яго Bluetooth-адрас уручную. На ТВ адкрыйце пошук аксесуараў і выберыце тэлефон. Пацвердзіце спалучэнне на тэлефоне. Для галасавога пошуку ТВ павінен падтрымліваць ATVV.</string>
     <string name="ble_waiting">Чакаем падключэння тэлефона ў меню аксесуараў ТВ…</string>
     <string name="add_bt_remote">Bluetooth-пульт</string>

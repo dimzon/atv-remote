@@ -3,6 +3,8 @@
  */
 package io.github.dimzon.atvremote;
 
+import io.github.dimzon.atvremote.core.RemoteTV;
+
 /** Одна строка — один известный адрес ТВ. Одна ТВ = {@link #fingerprint}. */
 public final class Device {
     public long id;
@@ -45,7 +47,7 @@ public final class Device {
 
     /** Это Bluetooth HID-устройство (host — MAC, сеть не важна). */
     public boolean isBluetooth() {
-        return "bt".equals(protocol) || "ble".equals(protocol);
+        return RemoteTV.isBluetooth(protocol);
     }
 
     static String bluetoothFingerprint(String protocol, String address) {

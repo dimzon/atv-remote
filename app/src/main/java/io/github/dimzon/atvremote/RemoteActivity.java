@@ -6,6 +6,7 @@ package io.github.dimzon.atvremote;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.bluetooth.BluetoothAdapter;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -558,7 +559,7 @@ public final class RemoteActivity extends Activity {
             @Override
             public void onInfo() {
                 ProtocolInfoSheet.show(RemoteActivity.this,
-                        current == null ? "" : ProtocolNames.label(current.protocol), tv());
+                        current == null ? "" : current.protocol, tv());
             }
         });
     }
@@ -595,7 +596,10 @@ public final class RemoteActivity extends Activity {
         statusBanner.setVisibility(View.VISIBLE);
         boolean waitingBle = lastState == RemoteTV.State.CONNECTING && current != null
                 && RemoteTV.BLE.equals(current.protocol);
-        bannerText.setText(waitingBle ? getString(R.string.ble_waiting) : lastStateText);
+        boolean waitingClassic = lastState == RemoteTV.State.CONNECTING && current != null
+                && RemoteTV.BT_ATVV.equals(current.protocol);
+        bannerText.setText(waitingClassic ? getString(R.string.bt_atvv_waiting)
+                : waitingBle ? getString(R.string.ble_waiting) : lastStateText);
         bannerProgress.setVisibility(lastState == RemoteTV.State.CONNECTING
                 || lastState == RemoteTV.State.RECONNECTING ? View.VISIBLE : View.GONE);
         bannerAction1.setVisibility(View.GONE);
@@ -603,11 +607,23 @@ public final class RemoteActivity extends Activity {
         bannerAction1.setOnClickListener(null);
         bannerAction2.setOnClickListener(null);
         int color = R.color.color_text_primary;
-        if (lastState == RemoteTV.State.RECONNECTING || waitingBle) {
+        if (lastState == RemoteTV.State.RECONNECTING || waitingBle || waitingClassic) {
             color = R.color.color_warning;
             bannerAction1.setVisibility(View.VISIBLE);
             bannerAction1.setText(R.string.action_switch_tv);
             bannerAction1.setOnClickListener(v -> showSwitcher());
+            if (waitingClassic) {
+                bannerAction2.setVisibility(View.VISIBLE);
+                bannerAction2.setText(R.string.bt_visibility);
+                bannerAction2.setOnClickListener(v -> {
+                    try {
+                        startActivity(new Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
+                                .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300));
+                    } catch (ActivityNotFoundException | SecurityException e) {
+                        Toast.makeText(this, R.string.bt_err_unavailable, Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
         } else if (lastState == RemoteTV.State.CONNECTION_LOST
                 || lastState == RemoteTV.State.FAILED) {
             color = R.color.color_danger;

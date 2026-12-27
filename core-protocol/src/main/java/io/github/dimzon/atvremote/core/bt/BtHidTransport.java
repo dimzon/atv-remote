@@ -33,7 +33,10 @@ public interface BtHidTransport {
     /** Отправить HID-репорт. Безопасно вызывать с любого потока. */
     boolean sendReport(int reportId, byte[] data);
 
-    // ---- Голос (ATVV поверх BLE); по умолчанию не поддерживается ----
+    // ---- Голос: ATVV, при наличии Classic также Android TV Remote v1 ----
+
+    /** Неподключённый RFCOMM-сокет только для текущей сопряжённой Classic-цели. */
+    default RfcommVoice.Socket voiceSocket() { return null; }
 
     interface VoiceCallback {
         /** Хост открыл микрофон (прислал MIC_OPEN) — можно слать PCM в sendVoicePcm. */

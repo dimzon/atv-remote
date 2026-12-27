@@ -437,7 +437,11 @@
     <string name="bt_mode_title">Режим Bluetooth</string>
     <string name="ble_address">Ввести Bluetooth-адрес ТВ</string>
     <string name="ble_link_failed">ТВ не установил соединение BLE. Выберите телефон в списке аксессуаров ещё раз.</string>
-    <string name="ble_voice_unavailable">ТВ не открыл голосовой канал ATVV. Проверьте подключение BLE на ТВ.</string>
+    <string name="ble_voice_unavailable">ТВ не открыл микрофон по Bluetooth. Проверьте службу Android TV Remote и выбор голосового поиска на ТВ.</string>
+    <string name="bt_mode_atvv">Classic HID + голос — Android TV</string>
+    <string name="bt_atvv_hint">Выберите сопряжённый ТВ или введите его Bluetooth-адрес. Для новой пары нажмите «Видимость» на экране пульта и добавьте телефон со значком трубки в настройках Bluetooth на ТВ. Голос работает через Android TV Remote v1 или ATVV.</string>
+    <string name="bt_atvv_waiting">Включите видимость и выберите телефон в настройках Bluetooth на ТВ.</string>
+    <string name="bt_visibility">Видимость</string>
     <string name="ble_hint">Выберите ТВ по адресу или введите его Bluetooth-адрес вручную. На ТВ откройте поиск аксессуаров и выберите телефон. Подтвердите сопряжение на телефоне. Для голосового поиска ТВ должен поддерживать ATVV.</string>
     <string name="ble_waiting">Ждём подключения телефона в меню аксессуаров ТВ…</string>
     <string name="bt_mode_classic">Classic HID — клавиатура и мышь (ТВ, ПК, телефон)</string>
