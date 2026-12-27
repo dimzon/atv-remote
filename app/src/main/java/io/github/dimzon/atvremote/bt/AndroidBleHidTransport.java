@@ -80,6 +80,7 @@ public final class AndroidBleHidTransport {
         releasePendingCaps();
     };
     private final Runnable pump = this::pumpNotifications;
+    private final Runnable registerDeviceInfo = this::addNextService;
     private final Runnable priorityRequest = this::requestHighPriorityConnection;
     private final Runnable notifyTimeout = () -> linkLost(R.string.bt_reason_disconnected);
     private final Runnable releaseAssist = () -> sendReport(HidReportMap.REPORT_ID_CONSUMER,
@@ -99,6 +100,7 @@ public final class AndroidBleHidTransport {
     private volatile boolean voiceReady;
     private int mtu = 23;
     private boolean serverStarted;
+    private boolean retainedLink;
     private boolean watchingAdapter;
     private boolean ready;
     private boolean pendingCaps;
@@ -288,7 +290,10 @@ public final class AndroidBleHidTransport {
         if (next == null) {
             serverStarted = true;
             Log.i(TAG, "GATT ready, ATVV TX handle=" + txChar.getInstanceId());
-            if (callback != null && connectedDevice == null) {
+            if (connectedDevice != null) {
+                markReady();
+                releasePendingCaps();
+            } else if (callback != null) {
                 startAdvertising();
             }
             return;
@@ -525,7 +530,15 @@ public final class AndroidBleHidTransport {
                     fail(context.getString(R.string.bt_err_connect_failed));
                     return;
                 }
-                addNextService();
+                // На оставшемся от старого процесса ACL Android TV 9 начинает discovery
+                // уже после HID и пропускает Service Changed, пока читает таблицу.
+                // Публикуем DIS отдельно после первого прохода (на стенде ~0,5 с),
+                // чтобы при следующем проходе и HID, и ATVV уже были доступны.
+                if (retainedLink && AtvvProtocol.SERVICE_UUID.equals(service.getUuid())) {
+                    main.postDelayed(registerDeviceInfo, 1200L);
+                } else {
+                    addNextService();
+                }
             });
         }
 
@@ -684,7 +697,7 @@ public final class AndroidBleHidTransport {
         if (newState == BluetoothProfile.STATE_CONNECTED) {
             if (status != BluetoothGatt.GATT_SUCCESS || device.equals(connectedDevice)) return;
             Log.i(TAG, "GATT connected from " + device.getAddress() + " target=" + targetAddress);
-            if (!serverStarted || !targetMatches(device.getAddress())) {
+            if (!targetMatches(device.getAddress())) {
                 // Не наша цель: не даём чужому central подключиться к пульту.
                 BluetoothGattServer server = gattServer;
                 if (server != null) {
@@ -697,10 +710,18 @@ public final class AndroidBleHidTransport {
             }
             stopAdvertising();
             connectedDevice = device;
-            // Хост с кэшированной картой HID может не читать/писать ни одного атрибута.
-            markReady();
+            // После перезапуска процесса Android может передать ещё живой ACL сразу
+            // при openGattServer, до первого onServiceAdded. Удерживаем его, пока ТВ
+            // перечитывает таблицу после Service Changed. Не открываем второй ACL.
+            if (!serverStarted) {
+                retainedLink = true;
+                Log.i(TAG, "Retaining existing BLE link during service registration");
+                requestHighPriorityConnection();
+            } else {
+                main.postDelayed(priorityRequest, 200L);
+            }
             preferFastPhy(device);
-            main.postDelayed(priorityRequest, 200L);
+            markReady();
         } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
             if (!device.equals(connectedDevice) && (connectedDevice != null
                     || !targetMatches(device.getAddress()))) return;
@@ -709,7 +730,7 @@ public final class AndroidBleHidTransport {
     }
 
     private void markReady() {
-        if (!ready && callback != null && isBonded()) {
+        if (serverStarted && !ready && callback != null && isBonded()) {
             ready = true;
             callback.onConnected();
         }
@@ -766,13 +787,19 @@ public final class AndroidBleHidTransport {
             ctlChar.getDescriptor(CCCD).setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
             audioChar.getDescriptor(CCCD).setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
         }
+        // При восстановлении живого ACL хост уже согласовал MTU и может не повторить
+        // обмен. Не меняем MTU посреди long-read карты при первичном сопряжении.
+        if (retainedLink && !reportMapComplete) {
+            reportMapComplete = true;
+            restoreMtu();
+        }
         // При повторном подключении HID может не запрашивать Report Map вовсе.
         if (!reportMapComplete) main.postDelayed(capsTimeout, 2500L);
         releasePendingCaps();
     }
 
     private void releasePendingCaps() {
-        if (!pendingCaps || !ctlSubscribed || !reportMapComplete) return;
+        if (!serverStarted || !pendingCaps || !ctlSubscribed || !reportMapComplete) return;
         pendingCaps = false;
         main.removeCallbacks(capsTimeout);
         enqueueCtl(AtvvProtocol.capsResponseV04());
@@ -841,6 +868,15 @@ public final class AndroidBleHidTransport {
         }
     }
 
+    private void restoreMtu() {
+        if (priorityProbe == null || mtu >= AtvvProtocol.FRAME_SIZE + 3) return;
+        try {
+            priorityProbe.requestMtu(AtvvProtocol.FRAME_SIZE + 3);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Cannot refresh negotiated MTU", e);
+        }
+    }
+
     /** GATT-клиент использует тот же ACL; держим до разрыва, иначе Android закрывает связь. */
     private void requestHighPriorityConnection() {
         final BluetoothDevice dev = connectedDevice;
@@ -859,7 +895,19 @@ public final class AndroidBleHidTransport {
                     main.post(() -> {
                         if (newState == BluetoothProfile.STATE_DISCONNECTED && g == priorityProbe) {
                             closePriorityProbe();
+                        } else if (newState == BluetoothProfile.STATE_CONNECTED && g == priorityProbe
+                                && retainedLink && serverStarted && capsSent) {
+                            restoreMtu();
                         }
+                    });
+                }
+
+                @Override
+                public void onMtuChanged(BluetoothGatt g, int negotiated, int status) {
+                    main.post(() -> {
+                        if (g != priorityProbe || status != BluetoothGatt.GATT_SUCCESS || negotiated < 23) return;
+                        mtu = negotiated;
+                        Log.i(TAG, "Negotiated MTU from shared ACL=" + mtu);
                     });
                 }
             }, BluetoothDevice.TRANSPORT_LE);
@@ -926,6 +974,7 @@ public final class AndroidBleHidTransport {
 
     private void resetLink() {
         connectedDevice = null;
+        retainedLink = false;
         ready = false;
         voiceReady = false;
         ctlSubscribed = audioSubscribed = cccdWritten = false;
@@ -1094,6 +1143,7 @@ public final class AndroidBleHidTransport {
     }
 
     private void closeServer() {
+        main.removeCallbacks(registerDeviceInfo);
         BluetoothGattServer server = gattServer;
         gattServer = null;
         gattCallback = null;
