@@ -70,6 +70,17 @@ public final class RemoteTvBtHid extends RemoteTV {
         this.textDelayMs = Math.max(0L, textDelayMs);
         this.mouseGain = mouseGain;
         this.mouse = new HidMouse(transport::sendReport);
+        this.transport.setVoiceCallback(new BtHidTransport.VoiceCallback() {
+            @Override
+            public void onVoiceOpened() {
+                onThread(RemoteTvBtHid.this::voiceOpened);
+            }
+
+            @Override
+            public void onVoiceClosed() {
+                onThread(RemoteTvBtHid.this::voiceClosed);
+            }
+        });
     }
 
     public BtProfile profile() {
@@ -80,7 +91,7 @@ public final class RemoteTvBtHid extends RemoteTV {
 
     @Override
     public boolean supportsVoice() {
-        return false;
+        return transport.supportsVoice();
     }
 
     @Override
@@ -230,14 +241,19 @@ public final class RemoteTvBtHid extends RemoteTV {
 
     @Override
     protected void requestVoice() {
+        if (!transport.requestVoice()) {
+            voiceFailed("voice request failed");
+        }
     }
 
     @Override
     protected void sendVoiceOnLink(byte[] pcm) {
+        transport.sendVoicePcm(pcm);
     }
 
     @Override
     protected void endVoice() {
+        transport.finishVoice();
     }
 
     private static void sleep(long millis) {

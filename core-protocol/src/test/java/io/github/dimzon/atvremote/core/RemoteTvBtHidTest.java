@@ -6,6 +6,7 @@ package io.github.dimzon.atvremote.core;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -41,6 +42,39 @@ public class RemoteTvBtHidTest {
         volatile boolean throwOnConnect;
         volatile int disconnects;
         volatile boolean sendResult = true;
+        boolean voiceSupported;
+        boolean requestVoiceResult = true;
+        VoiceCallback voiceCallback;
+        final List<byte[]> voicePcm = new ArrayList<>();
+        int voiceRequests;
+        int finishVoiceCalls;
+
+        @Override
+        public boolean supportsVoice() {
+            return voiceSupported;
+        }
+
+        @Override
+        public void setVoiceCallback(VoiceCallback callback) {
+            voiceCallback = callback;
+        }
+
+        @Override
+        public boolean requestVoice() {
+            voiceRequests++;
+            return requestVoiceResult;
+        }
+
+        @Override
+        public boolean sendVoicePcm(byte[] pcm) {
+            voicePcm.add(pcm.clone());
+            return true;
+        }
+
+        @Override
+        public void finishVoice() {
+            finishVoiceCalls++;
+        }
 
         @Override
         public boolean connect(String address, Callback callback) {
@@ -76,6 +110,9 @@ public class RemoteTvBtHidTest {
     private static final class States implements RemoteTV.Listener {
         final List<RemoteTV.State> states = new CopyOnWriteArrayList<>();
         final List<String> details = new CopyOnWriteArrayList<>();
+        volatile int voiceStarted;
+        volatile int voiceStopped;
+        final List<String> voiceFailures = new CopyOnWriteArrayList<>();
 
         @Override
         public void onState(RemoteTV.State state, String detail) {
@@ -84,9 +121,9 @@ public class RemoteTvBtHidTest {
         }
 
         @Override public void onIdentityChanged() { }
-        @Override public void onVoiceStarted() { }
-        @Override public void onVoiceStopped() { }
-        @Override public void onVoiceFailed(String reason) { }
+        @Override public void onVoiceStarted() { voiceStarted++; }
+        @Override public void onVoiceStopped() { voiceStopped++; }
+        @Override public void onVoiceFailed(String reason) { voiceFailures.add(reason); }
     }
 
     private static void await(String what, BooleanSupplier condition) throws Exception {
@@ -391,6 +428,63 @@ public class RemoteTvBtHidTest {
         Report last = reports.get(reports.size() - 1);
         assertEquals(HidReportMap.REPORT_ID_CONSUMER, last.id);
         assertArrayEquals(new byte[]{0x00, 0x00}, last.data);
+        tv.close();
+    }
+
+    @Test
+    public void voiceOverBleTransportLifecycle() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.voiceSupported = true;
+        States states = new States();
+        RemoteTvBtHid tv = connect(transport, BtProfile.ANDROID_TV, states);
+        assertTrue(tv.supportsVoice());
+        assertNotNull(transport.voiceCallback);
+
+        tv.startVoiceSearch();
+        await("requestVoice", () -> transport.voiceRequests == 1);
+        assertTrue(tv.isVoiceActive());
+
+        // Хост прислал MIC_OPEN -> начинается запись и отправка PCM.
+        transport.voiceCallback.onVoiceOpened();
+        await("voiceStarted", () -> states.voiceStarted == 1 && tv.isVoiceActive());
+        byte[] pcm = new byte[]{1, 2, 3, 4};
+        tv.sendVoice(pcm);
+        await("pcm forwarded", () -> transport.voicePcm.size() == 1);
+        assertArrayEquals(pcm, transport.voicePcm.get(0));
+
+        // Хост закрыл микрофон (MIC_CLOSE) -> voiceClosed -> onVoiceStopped.
+        transport.voiceCallback.onVoiceClosed();
+        await("voiceStopped", () -> states.voiceStopped == 1 && !tv.isVoiceActive());
+        tv.close();
+    }
+
+    @Test
+    public void voiceRequestFailureReportsError() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.voiceSupported = true;
+        transport.requestVoiceResult = false;
+        States states = new States();
+        RemoteTvBtHid tv = connect(transport, BtProfile.ANDROID_TV, states);
+        tv.startVoiceSearch();
+        await("voiceFailed", () -> !states.voiceFailures.isEmpty());
+        assertEquals("voice request failed", states.voiceFailures.get(0));
+        assertFalse(tv.isVoiceActive());
+        tv.close();
+    }
+
+    @Test
+    public void endVoiceCallsTransportFinish() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.voiceSupported = true;
+        States states = new States();
+        RemoteTvBtHid tv = connect(transport, BtProfile.ANDROID_TV, states);
+        tv.startVoiceSearch();
+        await("requestVoice", () -> transport.voiceRequests == 1);
+        transport.voiceCallback.onVoiceOpened();
+        await("voiceStarted", () -> states.voiceStarted == 1);
+        tv.stopVoiceSearch();
+        await("finishVoice", () -> transport.finishVoiceCalls >= 1);
+        assertFalse(tv.isVoiceActive());
         tv.close();
     }
 

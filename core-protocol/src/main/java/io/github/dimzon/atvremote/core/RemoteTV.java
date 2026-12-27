@@ -46,8 +46,11 @@ public abstract class RemoteTV implements AutoCloseable {
     /** tvQuickActions (HTTP к демону «ADB Speed Up», порт 15000; демон ставит сам tvQA). */
     public static final String TVQA = "tvqa";
 
-    /** Bluetooth HID Device: телефон — клавиатура/мышь/медиа-пульт для любой BT-цели. */
+    /** Bluetooth HID Device (классический BR/EDR): клавиатура/мышь/медиа для любой BT-цели. */
     public static final String BT = "bt";
+
+    /** Bluetooth LE HID (HOGP) + Google ATVV (голос) для Android TV. */
+    public static final String BLE = "ble";
 
     public enum State {
         /** Не подключены и не пытаемся. */
@@ -186,7 +189,7 @@ public abstract class RemoteTV implements AutoCloseable {
     public static RemoteTV create(String protocol, String host, int port, String clientName,
                                   IdentityStore identity, ProtocolLog log, Listener listener,
                                   BtHidTransport btTransport, BtProfile btProfile) {
-        if (BT.equals(protocol)) {
+        if (BT.equals(protocol) || BLE.equals(protocol)) {
             if (btTransport == null) {
                 throw new IllegalArgumentException("Bluetooth transport required");
             }
@@ -764,6 +767,20 @@ public abstract class RemoteTV implements AutoCloseable {
             closeLink();
             cancel(reconnectTimer);
             setState(State.PAIRING_REQUIRED, "");
+        });
+    }
+
+    /** Сессия голоса сорвалась до открытия микрофона. */
+    protected final void voiceFailed(String reason) {
+        onThread(() -> {
+            cancel(voiceTimer);
+            voiceTimer = null;
+            boolean was = voiceRequested || listening;
+            voiceRequested = false;
+            listening = false;
+            if (was) {
+                listener.onVoiceFailed(reason);
+            }
         });
     }
 

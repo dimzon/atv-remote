@@ -18,6 +18,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.util.Base64;
 import android.util.Log;
+import io.github.dimzon.atvremote.bt.AndroidBleHidTransport;
 import io.github.dimzon.atvremote.bt.AndroidBtHidTransport;
 import io.github.dimzon.atvremote.core.IdentityStore;
 import io.github.dimzon.atvremote.core.ProtocolLog;
@@ -115,6 +116,8 @@ public final class ConnectionService extends Service {
     private IdentityStore identity;
     /** HID-транспорт (только API 28+); null на старых Android. */
     private BtHidTransport btTransport;
+    /** BLE HID (HOGP) + ATVV транспорт для Android TV. */
+    private AndroidBleHidTransport bleTransport;
     private io.github.dimzon.atvremote.adb.AdbMdnsDiscovery adbMdns;
     /** Порт сопряжения, введённый пользователем явно (0 — брать из mDNS). */
     private volatile int preferredPairingPort;
@@ -174,6 +177,7 @@ public final class ConnectionService extends Service {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             btTransport = new AndroidBtHidTransport(this);
         }
+        bleTransport = new AndroidBleHidTransport(this);
         adbMdns = new io.github.dimzon.atvremote.adb.AdbMdnsDiscovery(this,
                 new io.github.dimzon.atvremote.adb.AdbMdnsDiscovery.Listener() { });
         adbMdns.start();
@@ -294,7 +298,9 @@ public final class ConnectionService extends Service {
         final RemoteTV[] me = new RemoteTV[1];
         String protocol = device.protocol == null || device.protocol.isEmpty()
                 ? RemoteTV.LEGACY : device.protocol;
-        if (RemoteTV.BT.equals(protocol) && btTransport == null) {
+        boolean isBle = RemoteTV.BLE.equals(protocol);
+        BtHidTransport transport = isBle ? bleTransport : btTransport;
+        if ((RemoteTV.BT.equals(protocol) || isBle) && transport == null) {
             publish(RemoteTV.State.FAILED, getString(R.string.bt_unsupported), 0);
             return;
         }
@@ -372,7 +378,7 @@ public final class ConnectionService extends Service {
                             }
                         });
                     }
-                }, btTransport, btProfile);
+                }, transport, btProfile);
         me[0] = created;
         remote = created;
         if (active) {
@@ -387,7 +393,7 @@ public final class ConnectionService extends Service {
         if (device == null) {
             return;
         }
-        if (RemoteTV.BT.equals(device.protocol)) {
+        if (RemoteTV.BT.equals(device.protocol) || RemoteTV.BLE.equals(device.protocol)) {
             // Bluetooth-устройство привязано к MAC, а не к Wi-Fi сети.
             device.fingerprint = device.host == null ? "" : device.host;
             device.networkHash = "";
@@ -647,6 +653,9 @@ public final class ConnectionService extends Service {
             tv.close();
         }
         releaseBtTransport();
+        if (bleTransport != null) {
+            bleTransport.disconnect();
+        }
         super.onDestroy();
     }
 

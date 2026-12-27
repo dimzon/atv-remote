@@ -45,6 +45,6 @@ public final class Device {
 
     /** Это Bluetooth HID-устройство (host — MAC, сеть не важна). */
     public boolean isBluetooth() {
-        return "bt".equals(protocol);
+        return "bt".equals(protocol) || "ble".equals(protocol);
     }
 }

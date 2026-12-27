@@ -32,4 +32,35 @@ public interface BtHidTransport {
 
     /** Отправить HID-репорт. Безопасно вызывать с любого потока. */
     boolean sendReport(int reportId, byte[] data);
+
+    // ---- Голос (ATVV поверх BLE); по умолчанию не поддерживается ----
+
+    interface VoiceCallback {
+        /** Хост открыл микрофон (прислал MIC_OPEN) — можно слать PCM в sendVoicePcm. */
+        void onVoiceOpened();
+
+        /** Хост закрыл микрофон (MIC_CLOSE) или сессия оборвалась. */
+        void onVoiceClosed();
+    }
+
+    default boolean supportsVoice() {
+        return false;
+    }
+
+    default void setVoiceCallback(VoiceCallback callback) {
+    }
+
+    /** Попросить ассистента на хосте открыть микрофон (START_SEARCH). */
+    default boolean requestVoice() {
+        return false;
+    }
+
+    /** Порция PCM16 LE 8кГц моно; транспорт кодирует и отправляет по ATVV. */
+    default boolean sendVoicePcm(byte[] pcm) {
+        return false;
+    }
+
+    /** Завершить голосовую сессию (хост закрыл микрофон / отмена). */
+    default void finishVoice() {
+    }
 }

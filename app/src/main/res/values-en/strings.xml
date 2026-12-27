@@ -434,6 +434,9 @@
     <string name="ir_adb_pair_code_bad">Enter the pairing port and 6-digit code</string>
     <string name="ir_adb_pair_port_found">Pairing port found: %1$d</string>
     <!-- Bluetooth HID remote -->
+    <string name="bt_mode_title">Bluetooth mode</string>
+    <string name="bt_mode_classic">Classic HID — keyboard and mouse (TV, PC, phone)</string>
+    <string name="bt_mode_ble">BLE HID + voice — Android TV (ATVV)</string>
     <string name="add_bt_remote">Bluetooth remote</string>
     <string name="add_device_bt_hint">Keyboard, mouse and media remote for TV, PC and phone</string>
     <string name="bt_intro">Your phone becomes a Bluetooth keyboard, mouse and media remote. Works with Android TV, Windows, macOS, Linux, iOS and other Bluetooth HID devices without an app on the target.</string>

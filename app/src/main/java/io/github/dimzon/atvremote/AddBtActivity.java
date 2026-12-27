@@ -37,6 +37,7 @@ public final class AddBtActivity extends Activity {
     private View btnDiscoverable;
     private View btnRefresh;
     private RadioGroup profileGroup;
+    private RadioGroup modeGroup;
     private boolean permissionAsked;
 
     @Override
@@ -55,6 +56,8 @@ public final class AddBtActivity extends Activity {
         btnRefresh = findViewById(R.id.btn_bt_refresh);
         profileGroup = findViewById(R.id.bt_profile_group);
         profileGroup.check(R.id.bt_profile_tv);
+        modeGroup = findViewById(R.id.bt_mode_group);
+        modeGroup.check(R.id.bt_mode_classic);
 
         btnEnable.setOnClickListener(v -> requestEnable());
         btnDiscoverable.setOnClickListener(v -> requestDiscoverable());
@@ -67,6 +70,7 @@ public final class AddBtActivity extends Activity {
             btnDiscoverable.setVisibility(View.GONE);
             btnRefresh.setVisibility(View.GONE);
             profileGroup.setVisibility(View.GONE);
+            modeGroup.setVisibility(View.GONE);
             emptyView.setVisibility(View.GONE);
             devicesContainer.setVisibility(View.GONE);
             return;
@@ -239,9 +243,11 @@ public final class AddBtActivity extends Activity {
         Device existing = repository.findByAddress("", mac, 0);
         String name = existing != null && existing.name != null && !existing.name.isEmpty()
                 ? existing.name : bonded.displayName();
+        String protocol = modeGroup.getCheckedRadioButtonId() == R.id.bt_mode_ble
+                ? RemoteTV.BLE : RemoteTV.BT;
         Device device = existing != null ? existing : new Device(name, mac, 0);
         device.name = name;
-        device.protocol = RemoteTV.BT;
+        device.protocol = protocol;
         device.fingerprint = mac;
         device.networkHash = "";
         device.btProfile = profileId;
@@ -254,7 +260,7 @@ public final class AddBtActivity extends Activity {
         intent.putExtra("host", device.host);
         intent.putExtra("port", 0);
         intent.putExtra("name", device.name);
-        intent.putExtra("protocol", RemoteTV.BT);
+        intent.putExtra("protocol", protocol);
         intent.putExtra("fingerprint", device.fingerprint);
         intent.putExtra("btProfile", device.btProfile);
         startActivity(intent);

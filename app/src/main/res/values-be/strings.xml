@@ -434,6 +434,9 @@
     <string name="ir_adb_pair_code_bad">Увядзіце порт супраўджвання і 6-значны код</string>
     <string name="ir_adb_pair_port_found">Порт супраўджвання знойдзены: %1$d</string>
     <!-- Bluetooth HID remote -->
+    <string name="bt_mode_title">Рэжым Bluetooth</string>
+    <string name="bt_mode_classic">Classic HID — клавіятура і мыш (ТВ, ПК, тэлефон)</string>
+    <string name="bt_mode_ble">BLE HID + голас — Android TV (ATVV)</string>
     <string name="add_bt_remote">Bluetooth-пульт</string>
     <string name="add_device_bt_hint">Клавіятура, мыш і медыя-пульт для ТВ, ПК і тэлефона</string>
     <string name="bt_intro">Тэлефон стане Bluetooth-клавіятурай, мышшу і медыя-пультам. Працуе з Android TV, Windows, macOS, Linux, iOS і іншымі прыладамі з Bluetooth HID без праграмы на цэлі.</string>

@@ -434,6 +434,9 @@
     <string name="ir_adb_pair_code_bad">Введите порт сопряжения и 6-значный код</string>
     <string name="ir_adb_pair_port_found">Порт сопряжения найден: %1$d</string>
     <!-- Bluetooth HID remote -->
+    <string name="bt_mode_title">Режим Bluetooth</string>
+    <string name="bt_mode_classic">Classic HID — клавиатура и мышь (ТВ, ПК, телефон)</string>
+    <string name="bt_mode_ble">BLE HID + голос — Android TV (ATVV)</string>
     <string name="add_bt_remote">Bluetooth-пульт</string>
     <string name="add_device_bt_hint">Клавиатура, мышь и медиа-пульт для ТВ, ПК и телефона</string>
     <string name="bt_intro">Телефон станет Bluetooth-клавиатурой, мышью и медиа-пультом. Работает с Android TV, Windows, macOS, Linux, iOS и другими устройствами с Bluetooth HID без приложения на цели.</string>

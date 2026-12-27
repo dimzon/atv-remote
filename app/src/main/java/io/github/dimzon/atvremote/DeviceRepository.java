@@ -57,7 +57,7 @@ public final class DeviceRepository {
      */
     public List<Device> forNetwork(String networkHash) {
         String sql = "SELECT * FROM (SELECT * FROM " + TABLE
-                + " WHERE network_hash=? OR protocol='bt' "
+                + " WHERE network_hash=? OR protocol IN ('bt','ble') "
                 + "ORDER BY last_seen DESC) GROUP BY fingerprint ORDER BY name";
         return query(sql, new String[]{networkHash == null ? "" : networkHash});
     }

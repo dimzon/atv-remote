@@ -45,6 +45,29 @@
             <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:paddingTop="18dp" android:textSize="12sp"
                 android:textColor="@color/color_text_secondary"
+                android:text="@string/bt_mode_title" />
+
+            <RadioGroup android:id="@+id/bt_mode_group"
+                android:orientation="vertical"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="4dp">
+
+                <RadioButton android:id="@+id/bt_mode_classic"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:minHeight="44dp"
+                    android:text="@string/bt_mode_classic" android:textSize="14sp"
+                    android:textColor="@color/color_text_primary" />
+
+                <RadioButton android:id="@+id/bt_mode_ble"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:minHeight="44dp"
+                    android:text="@string/bt_mode_ble" android:textSize="14sp"
+                    android:textColor="@color/color_text_primary" />
+            </RadioGroup>
+
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:paddingTop="18dp" android:textSize="12sp"
+                android:textColor="@color/color_text_secondary"
                 android:text="@string/bt_profile_title" />
 
             <RadioGroup android:id="@+id/bt_profile_group"
