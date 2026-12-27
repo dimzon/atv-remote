@@ -282,10 +282,13 @@ public final class ConnectionService extends Service {
         }
         previous = current;
         candidate = device;
-        handler.post(() -> openRemote(device));
+        handler.post(() -> {
+            if (candidate == device) openRemote(device);
+        });
     }
 
     private void openRemote(Device device) {
+        recorder.stop();
         RemoteTV old = remote;
         remote = null;
         if (old != null) {
@@ -299,7 +302,7 @@ public final class ConnectionService extends Service {
         String protocol = device.protocol == null || device.protocol.isEmpty()
                 ? RemoteTV.LEGACY : device.protocol;
         boolean isBle = RemoteTV.BLE.equals(protocol);
-        BtHidTransport transport = isBle ? bleTransport : btTransport;
+        BtHidTransport transport = isBle ? bleTransport.newLink() : btTransport;
         if ((RemoteTV.BT.equals(protocol) || isBle) && transport == null) {
             publish(RemoteTV.State.FAILED, getString(R.string.bt_unsupported), 0);
             return;
@@ -356,7 +359,7 @@ public final class ConnectionService extends Service {
                     public void onVoiceFailed(String reason) {
                         ui(() -> {
                             for (Callback callback : callbacks) {
-                                callback.onVoiceFailed(reason);
+                                callback.onVoiceFailed(isBle ? getString(R.string.ble_voice_unavailable) : reason);
                             }
                         });
                     }
@@ -395,7 +398,6 @@ public final class ConnectionService extends Service {
         }
         if (RemoteTV.BT.equals(device.protocol) || RemoteTV.BLE.equals(device.protocol)) {
             // Bluetooth-устройство привязано к MAC, а не к Wi-Fi сети.
-            device.fingerprint = device.host == null ? "" : device.host;
             device.networkHash = "";
             if (device.btProfile == null || device.btProfile.isEmpty()) {
                 device.btProfile = "android_tv";
@@ -489,6 +491,7 @@ public final class ConnectionService extends Service {
         candidate = null;
         previous = null;
         handler.post(() -> {
+            recorder.stop();
             RemoteTV old = remote;
             remote = null;
             if (old != null) {
@@ -643,6 +646,7 @@ public final class ConnectionService extends Service {
 
     @Override
     public void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
         if (adbMdns != null) {
             adbMdns.stop();
         }
@@ -654,7 +658,7 @@ public final class ConnectionService extends Service {
         }
         releaseBtTransport();
         if (bleTransport != null) {
-            bleTransport.disconnect();
+            bleTransport.release();
         }
         super.onDestroy();
     }

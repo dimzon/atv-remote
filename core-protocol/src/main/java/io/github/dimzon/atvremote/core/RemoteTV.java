@@ -662,6 +662,7 @@ public abstract class RemoteTV implements AutoCloseable {
             }
             // Как в оригинале: повторное нажатие до открытия микрофона шлёт ещё один
             // START_VOICE — ТВ переживает дубли, а молчаливый гард делал голос «через раз».
+            cancel(voiceTimer);
             voiceRequested = true;
             requestVoice();
             voiceTimer = executor.schedule(() -> guarded(() -> {
@@ -713,6 +714,8 @@ public abstract class RemoteTV implements AutoCloseable {
         listening = false;
         if (wasListening) {
             endVoice();
+        } else if (was) {
+            cancelVoiceRequest();
         }
         if (was) {
             listener.onVoiceStopped();
@@ -724,6 +727,8 @@ public abstract class RemoteTV implements AutoCloseable {
     /** Канал готов: ТВ принял конфигурацию, можно управлять. */
     protected final void ready() {
         onThread(() -> {
+            cancel(reconnectTimer);
+            reconnectTimer = null;
             reconnectAttempt = 0;
             setState(State.CONNECTED, "");
         });
@@ -894,6 +899,9 @@ public abstract class RemoteTV implements AutoCloseable {
 
     /** Попросить ТВ открыть наш микрофон; ответ придёт через voiceOpened / voiceClosed. */
     protected abstract void requestVoice();
+
+    /** Отмена до ответа ТВ. Некоторые протоколы держат запрос до явного отказа. */
+    protected void cancelVoiceRequest() { }
 
     /** Звук в формате {@link #voiceFormat()}. */
     protected abstract void sendVoiceOnLink(byte[] pcm);

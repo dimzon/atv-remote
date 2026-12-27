@@ -437,6 +437,11 @@
     <string name="bt_mode_title">Bluetooth mode</string>
     <string name="bt_mode_classic">Classic HID — keyboard and mouse (TV, PC, phone)</string>
     <string name="bt_mode_ble">BLE HID + voice — Android TV (ATVV)</string>
+    <string name="ble_address">Enter TV Bluetooth address</string>
+    <string name="ble_link_failed">The TV could not establish a BLE connection. Select the phone again in the accessories list.</string>
+    <string name="ble_voice_unavailable">The TV did not open the ATVV voice channel. Check the BLE connection on the TV.</string>
+    <string name="ble_hint">Select the TV by address or enter its Bluetooth address manually. Search for accessories on the TV and select your phone. Confirm pairing on the phone. Voice search requires ATVV support on the TV.</string>
+    <string name="ble_waiting">Waiting for you to connect the phone in the TV accessories menu…</string>
     <string name="add_bt_remote">Bluetooth remote</string>
     <string name="add_device_bt_hint">Keyboard, mouse and media remote for TV, PC and phone</string>
     <string name="bt_intro">Your phone becomes a Bluetooth keyboard, mouse and media remote. Works with Android TV, Windows, macOS, Linux, iOS and other Bluetooth HID devices without an app on the target.</string>

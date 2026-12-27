@@ -13,6 +13,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import io.github.dimzon.atvremote.Device;
 import io.github.dimzon.atvremote.ProtocolIcon;
@@ -28,6 +29,8 @@ public final class DeviceSwitcherSheet {
         void onAll();
 
         void onAdd();
+
+        void onAddBluetooth();
 
         void onInfo();
     }
@@ -95,7 +98,7 @@ public final class DeviceSwitcherSheet {
                 name.setTextColor(activity.getColor(
                         current ? R.color.color_accent : R.color.color_text_primary));
                 texts.addView(name);
-                String sub = device.host + ":" + device.port + " · "
+                String sub = (device.isBluetooth() ? device.host : device.key()) + " · "
                         + ProtocolNames.label(device.protocol)
                         + (current ? " · " + activity.getString(R.string.current_tv) : "");
                 TextView subtitle = new TextView(activity);
@@ -123,9 +126,13 @@ public final class DeviceSwitcherSheet {
                 listener == null ? null : listener::onAll);
         addFooterAction(activity, root, holder, R.string.switcher_add, selectable,
                 listener == null ? null : listener::onAdd);
+        addFooterAction(activity, root, holder, R.string.add_bt_remote, selectable,
+                listener == null ? null : listener::onAddBluetooth);
         addFooterAction(activity, root, holder, R.string.switcher_info, selectable,
                 listener == null ? null : listener::onInfo);
-        holder[0] = BottomSheet.show(activity, root);
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(root);
+        holder[0] = BottomSheet.show(activity, scroll);
     }
 
     private interface Action {

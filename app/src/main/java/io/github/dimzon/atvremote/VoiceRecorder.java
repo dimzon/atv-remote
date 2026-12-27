@@ -160,7 +160,7 @@ final class VoiceRecorder {
         long reportedAt = SystemClock.elapsedRealtime();
         while (!current.stopped.get()) {
             int count = mic.read(chunk, filled, chunk.length - filled);
-            if (count <= 0) {
+            if (count <= 0 || current.stopped.get()) {
                 break;
             }
             filled += count;

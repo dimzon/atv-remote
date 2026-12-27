@@ -46,8 +46,8 @@ public class RemoteTvBtHidTest {
         boolean requestVoiceResult = true;
         VoiceCallback voiceCallback;
         final List<byte[]> voicePcm = new ArrayList<>();
-        int voiceRequests;
-        int finishVoiceCalls;
+        volatile int voiceRequests;
+        volatile int finishVoiceCalls;
 
         @Override
         public boolean supportsVoice() {
@@ -456,6 +456,25 @@ public class RemoteTvBtHidTest {
         transport.voiceCallback.onVoiceClosed();
         await("voiceStopped", () -> states.voiceStopped == 1 && !tv.isVoiceActive());
         tv.close();
+    }
+
+    @Test
+    public void releaseBeforeMicOpenWithdrawsRequestAndAllowsNextSearch() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.voiceSupported = true;
+        States states = new States();
+        try (RemoteTvBtHid tv = connect(transport, BtProfile.ANDROID_TV, states)) {
+            tv.startVoiceSearch();
+            await("request", () -> transport.voiceRequests == 1);
+            tv.stopVoiceSearch();
+            await("cancel", () -> transport.finishVoiceCalls == 1);
+            assertEquals(0, states.voiceStarted);
+            tv.startVoiceSearch();
+            await("retry", () -> transport.voiceRequests == 2);
+            transport.voiceCallback.onVoiceOpened();
+            await("open", () -> states.voiceStarted == 1);
+            assertTrue(states.voiceFailures.isEmpty());
+        }
     }
 
     @Test

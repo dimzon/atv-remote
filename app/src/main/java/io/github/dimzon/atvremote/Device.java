@@ -47,4 +47,8 @@ public final class Device {
     public boolean isBluetooth() {
         return "bt".equals(protocol) || "ble".equals(protocol);
     }
+
+    static String bluetoothFingerprint(String protocol, String address) {
+        return protocol + ":" + address.toUpperCase(java.util.Locale.ROOT);
+    }
 }

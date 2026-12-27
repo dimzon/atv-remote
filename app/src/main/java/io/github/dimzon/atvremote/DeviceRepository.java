@@ -17,7 +17,7 @@ import java.util.List;
  */
 public final class DeviceRepository {
     private static final String DB = "atv-devices.db";
-    private static final int VERSION = 2;
+    private static final int VERSION = 3;
     private static final String TABLE = "devices";
 
     private final SQLiteOpenHelper helper;
@@ -46,6 +46,11 @@ public final class DeviceRepository {
                 if (oldVersion < 2) {
                     db.execSQL("ALTER TABLE " + TABLE
                             + " ADD COLUMN bt_profile TEXT NOT NULL DEFAULT 'android_tv'");
+                }
+                if (oldVersion < 3) {
+                    // Classic и BLE могут иметь один MAC. uiKey уже содержит протокол.
+                    db.execSQL("UPDATE " + TABLE + " SET fingerprint=protocol || ':' || upper(host)"
+                            + " WHERE protocol IN ('bt','ble')");
                 }
             }
         };
@@ -79,9 +84,18 @@ public final class DeviceRepository {
         return found.isEmpty() ? null : found.get(0);
     }
 
+    public Device findBluetooth(String protocol, String address) {
+        List<Device> found = addresses(Device.bluetoothFingerprint(protocol, address));
+        return found.isEmpty() ? null : found.get(0);
+    }
+
     public void upsert(Device device) {
         if (device.host == null) {
             return;
+        }
+        if (device.isBluetooth()) {
+            device.fingerprint = Device.bluetoothFingerprint(device.protocol, device.host);
+            device.networkHash = "";
         }
         if (device.fingerprint == null) {
             device.fingerprint = ""; // кандидат, сертификат ещё не проверен

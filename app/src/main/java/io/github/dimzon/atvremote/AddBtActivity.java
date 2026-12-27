@@ -13,6 +13,7 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.RadioGroup;
 import android.widget.TextView;
@@ -34,7 +35,7 @@ public final class AddBtActivity extends Activity {
     private TextView emptyView;
     private LinearLayout devicesContainer;
     private View btnEnable;
-    private View btnDiscoverable;
+    private Button btnDiscoverable;
     private View btnRefresh;
     private RadioGroup profileGroup;
     private RadioGroup modeGroup;
@@ -58,6 +59,7 @@ public final class AddBtActivity extends Activity {
         profileGroup.check(R.id.bt_profile_tv);
         modeGroup = findViewById(R.id.bt_mode_group);
         modeGroup.check(R.id.bt_mode_classic);
+        modeGroup.setOnCheckedChangeListener((group, id) -> refresh());
 
         btnEnable.setOnClickListener(v -> requestEnable());
         btnDiscoverable.setOnClickListener(v -> requestDiscoverable());
@@ -85,7 +87,7 @@ public final class AddBtActivity extends Activity {
             return;
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                && !BluetoothSupport.hasConnectPermission(this)
+                && (!BluetoothSupport.hasConnectPermission(this) || !BluetoothSupport.hasAdvertisePermission(this))
                 && !permissionAsked) {
             permissionAsked = true;
             requestPermissions(new String[]{
@@ -144,6 +146,25 @@ public final class AddBtActivity extends Activity {
             }, REQ_PERMISSIONS);
             return;
         }
+        if (modeGroup.getCheckedRadioButtonId() == R.id.bt_mode_ble) {
+            // Для первого BLE-сопряжения ещё нет записи в getBondedDevices().
+            EditText input = new EditText(this);
+            input.setHint("AA:BB:CC:DD:EE:FF");
+            input.setSingleLine();
+            android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                    .setTitle(R.string.ble_address).setView(input)
+                    .setNegativeButton(R.string.cancel, null).setPositiveButton(R.string.connect, null).show();
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String address = input.getText().toString().trim().replace('-', ':').toUpperCase(Locale.ROOT);
+                if (!BluetoothAdapter.checkBluetoothAddress(address)) {
+                    input.setError(input.getHint());
+                    return;
+                }
+                dialog.dismiss();
+                pick(address, address, false);
+            });
+            return;
+        }
         try {
             Intent intent = new Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE);
             intent.putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION,
@@ -160,6 +181,9 @@ public final class AddBtActivity extends Activity {
             return;
         }
         devicesContainer.removeAllViews();
+        boolean ble = modeGroup.getCheckedRadioButtonId() == R.id.bt_mode_ble;
+        btnDiscoverable.setText(ble ? R.string.ble_address : R.string.btn_bt_discoverable);
+        ((TextView) findViewById(R.id.bt_hint)).setText(ble ? R.string.ble_hint : R.string.bt_discoverable_hint);
         if (!BluetoothSupport.isEnabled(this)) {
             statusView.setText(R.string.bt_disabled);
             statusView.setTextColor(getColor(R.color.color_danger));
@@ -189,7 +213,8 @@ public final class AddBtActivity extends Activity {
             statusView.setText(R.string.bt_ready);
             statusView.setTextColor(getColor(R.color.color_text_secondary));
             statusView.setVisibility(View.VISIBLE);
-            emptyView.setVisibility(View.VISIBLE);
+            emptyView.setVisibility(ble ? View.GONE : View.VISIBLE);
+            if (ble) statusView.setVisibility(View.GONE);
             return;
         }
         statusView.setText(R.string.bt_ready);
@@ -232,29 +257,28 @@ public final class AddBtActivity extends Activity {
         sub.setPadding(0, dp(2), 0, 0);
         text.addView(sub);
         row.addView(text);
-        row.setOnClickListener(v -> pick(device));
+        row.setOnClickListener(v -> pick(device.address, device.displayName(), true));
         return row;
     }
 
-    private void pick(BluetoothSupport.Bonded bonded) {
-        String mac = bonded.address.toUpperCase(Locale.ROOT);
+    private void pick(String mac, String displayName, boolean bonded) {
         String profileId = profileGroup.getCheckedRadioButtonId() == R.id.bt_profile_universal
                 ? BtProfile.UNIVERSAL.id : BtProfile.ANDROID_TV.id;
-        Device existing = repository.findByAddress("", mac, 0);
-        String name = existing != null && existing.name != null && !existing.name.isEmpty()
-                ? existing.name : bonded.displayName();
         String protocol = modeGroup.getCheckedRadioButtonId() == R.id.bt_mode_ble
                 ? RemoteTV.BLE : RemoteTV.BT;
+        Device existing = repository.findBluetooth(protocol, mac);
+        String name = existing != null && existing.name != null && !existing.name.isEmpty()
+                ? existing.name : displayName;
         Device device = existing != null ? existing : new Device(name, mac, 0);
         device.name = name;
         device.protocol = protocol;
-        device.fingerprint = mac;
+        device.fingerprint = Device.bluetoothFingerprint(protocol, mac);
         device.networkHash = "";
         device.btProfile = profileId;
-        device.paired = true;
+        device.paired = bonded || device.paired;
         device.source = "bt";
         device.lastSeen = System.currentTimeMillis();
-        repository.upsert(device);
+        if (bonded) repository.upsert(device);
 
         Intent intent = new Intent(this, RemoteActivity.class);
         intent.putExtra("host", device.host);

@@ -39,6 +39,7 @@ public final class AtvvProtocol {
     public static final int CODEC_ADPCM_8K = 0x01;
     public static final int SAMPLE_RATE = 8000;
     public static final int FRAME_SAMPLES = 256;          // 32 мс при 8 кГц
+    public static final int FRAME_MS = FRAME_SAMPLES * 1000 / SAMPLE_RATE;
     public static final int FRAME_PCM_BYTES = FRAME_SAMPLES * 2;
     public static final int ADPCM_BYTES = FRAME_SAMPLES / 2;
     public static final int FRAME_SIZE = 6 + ADPCM_BYTES; // 134 байта (v0.4e)
@@ -108,8 +109,15 @@ public final class AtvvProtocol {
 
     /** AUDIO_START: reason=0 (MIC_OPEN), codec, streamId. */
     public static byte[] audioStart(int codec, int streamId) {
-        int c = codec == CODEC_ADPCM_8K ? CODEC_ADPCM_8K : CODEC_ADPCM_8K;
-        return new byte[]{OP_AUDIO_START, 0x00, (byte) c, (byte) streamId};
+        if (codec != CODEC_ADPCM_8K) {
+            throw new IllegalArgumentException("Unsupported ATVV codec");
+        }
+        return new byte[]{OP_AUDIO_START, 0x00, (byte) codec, (byte) streamId};
+    }
+
+    /** Отменить ожидающий MIC_OPEN. Код 0x0F80 не прерывает уже открытый поток на ТВ. */
+    public static byte[] micOpenError() {
+        return new byte[]{OP_MIC_OPEN_ERROR, 0x0F, (byte) 0x80};
     }
 
     /** AUDIO_STOP: reason (0 = MIC_CLOSE). */

@@ -16,8 +16,8 @@ import io.github.dimzon.atvremote.core.bt.HidUsages;
  * Consumer Control) и управляет любой целью, принимающей Bluetooth HID: Android TV,
  * Windows, macOS, Linux, iOS/iPadOS и т. п.
  *
- * <p>Формат на проводе — деталь {@link BtHidTransport}. По HID нельзя передать голос
- * (микрофонный звук) и абсолютный тач; трекпад работает как свайпы-D-pad (локально в UI)
+ * <p>Формат на проводе — деталь {@link BtHidTransport}. Голос — через ATVV поверх BLE;
+ * трекпад работает как свайпы-D-pad (локально в UI)
  * и режим мыши. Ввод текста — HID-клавиатурой (ASCII/US-раскладка).
  */
 public final class RemoteTvBtHid extends RemoteTV {
@@ -34,19 +34,19 @@ public final class RemoteTvBtHid extends RemoteTV {
     private final BtHidTransport.Callback transportCallback = new BtHidTransport.Callback() {
         @Override
         public void onConnected() {
-            onThread(RemoteTvBtHid.this::ready);
+            ready();
         }
 
         @Override
         public void onDisconnected(String reason) {
             final String detail = reason == null || reason.isEmpty() ? "disconnected" : reason;
-            onThread(() -> linkLost(detail));
+            linkLost(detail);
         }
 
         @Override
         public void onFailed(String reason) {
             final String detail = reason == null || reason.isEmpty() ? "failed" : reason;
-            onThread(() -> rejected(detail));
+            rejected(detail);
         }
     };
 
@@ -73,12 +73,12 @@ public final class RemoteTvBtHid extends RemoteTV {
         this.transport.setVoiceCallback(new BtHidTransport.VoiceCallback() {
             @Override
             public void onVoiceOpened() {
-                onThread(RemoteTvBtHid.this::voiceOpened);
+                voiceOpened();
             }
 
             @Override
             public void onVoiceClosed() {
-                onThread(RemoteTvBtHid.this::voiceClosed);
+                voiceClosed();
             }
         });
     }
@@ -237,7 +237,7 @@ public final class RemoteTvBtHid extends RemoteTV {
     protected void sendFinishComposingText() {
     }
 
-    // ------------------------------------------------------------------ голос (недоступен)
+    // ------------------------------------------------------------------ голос ATVV
 
     @Override
     protected void requestVoice() {
@@ -249,6 +249,11 @@ public final class RemoteTvBtHid extends RemoteTV {
     @Override
     protected void sendVoiceOnLink(byte[] pcm) {
         transport.sendVoicePcm(pcm);
+    }
+
+    @Override
+    protected void cancelVoiceRequest() {
+        transport.finishVoice();
     }
 
     @Override

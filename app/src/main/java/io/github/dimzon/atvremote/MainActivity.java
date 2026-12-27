@@ -122,6 +122,22 @@ public final class MainActivity extends ListActivity {
         irStore = new IrRemoteStore(this);
         chooser = getIntent().getBooleanExtra("chooser", false);
 
+        // Пульт Bluetooth не требует поиска по сети при возобновлении.
+        if (!chooser && settings.openLastRemote()
+                && LastDeviceStore.KIND_TV.equals(LastDeviceStore.lastKind(this))) {
+            String last = LastDeviceStore.get(this);
+            if (last != null && (last.endsWith(":bt") || last.endsWith(":ble"))) {
+                for (Device device : new DeviceRepository(this).forNetwork("")) {
+                    if (device.isBluetooth() && last.equals(device.uiKey())) {
+                        autoResumeDone = skipNextResume = true;
+                        startConnectionService();
+                        open(device);
+                        return;
+                    }
+                }
+            }
+        }
+
         // Быстрый автостарт ИК-пульта: не поднимаем MainActivity UI/сеть/RSA-identity, пока
         // пользователь открывает последний ИК-пульт. Полная инициализация произойдёт в onResume
         // при возврате назад.
@@ -271,13 +287,17 @@ public final class MainActivity extends ListActivity {
             }
         });
         scanQueue.start();
+        bindService(startConnectionService(), serviceConnection, Context.BIND_AUTO_CREATE);
+    }
+
+    private Intent startConnectionService() {
         Intent serviceIntent = new Intent(this, ConnectionService.class);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(serviceIntent);
         } else {
             startService(serviceIntent);
         }
-        bindService(serviceIntent, serviceConnection, Context.BIND_AUTO_CREATE);
+        return serviceIntent;
     }
 
     private IdentityStore loadIdentity() {

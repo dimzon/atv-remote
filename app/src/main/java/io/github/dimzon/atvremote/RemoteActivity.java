@@ -529,7 +529,7 @@ public final class RemoteActivity extends Activity {
     private void showSwitcher() {
         List<Device> devices = repository.forNetwork(NetworkKey.current(this));
         String currentKey = service != null
-                ? service.currentUiKey()
+                ? service.targetUiKey()
                 : (current == null ? null : current.uiKey());
         DeviceSwitcherSheet.show(this, devices, currentKey, new DeviceSwitcherSheet.Listener() {
             @Override
@@ -551,6 +551,11 @@ public final class RemoteActivity extends Activity {
             }
 
             @Override
+            public void onAddBluetooth() {
+                startActivity(new Intent(RemoteActivity.this, AddBtActivity.class));
+            }
+
+            @Override
             public void onInfo() {
                 ProtocolInfoSheet.show(RemoteActivity.this,
                         current == null ? "" : ProtocolNames.label(current.protocol), tv());
@@ -562,9 +567,11 @@ public final class RemoteActivity extends Activity {
         if (device == null) {
             return;
         }
-        boolean same = current != null && device.uiKey().equals(current.uiKey());
+        boolean same = current != null && device.uiKey().equals(current.uiKey())
+                && (!device.isBluetooth() || java.util.Objects.equals(device.btProfile, current.btProfile));
         current = device;
         showHeader(device);
+        if (device.isBluetooth()) LastDeviceStore.set(this, device.uiKey());
         if (same && service != null && service.remote() != null
                 && tv() != null && tv().state() == RemoteTV.State.CONNECTED) {
             return;
@@ -586,7 +593,9 @@ public final class RemoteActivity extends Activity {
             return;
         }
         statusBanner.setVisibility(View.VISIBLE);
-        bannerText.setText(lastStateText);
+        boolean waitingBle = lastState == RemoteTV.State.CONNECTING && current != null
+                && RemoteTV.BLE.equals(current.protocol);
+        bannerText.setText(waitingBle ? getString(R.string.ble_waiting) : lastStateText);
         bannerProgress.setVisibility(lastState == RemoteTV.State.CONNECTING
                 || lastState == RemoteTV.State.RECONNECTING ? View.VISIBLE : View.GONE);
         bannerAction1.setVisibility(View.GONE);
@@ -594,7 +603,7 @@ public final class RemoteActivity extends Activity {
         bannerAction1.setOnClickListener(null);
         bannerAction2.setOnClickListener(null);
         int color = R.color.color_text_primary;
-        if (lastState == RemoteTV.State.RECONNECTING) {
+        if (lastState == RemoteTV.State.RECONNECTING || waitingBle) {
             color = R.color.color_warning;
             bannerAction1.setVisibility(View.VISIBLE);
             bannerAction1.setText(R.string.action_switch_tv);
@@ -931,18 +940,9 @@ public final class RemoteActivity extends Activity {
         if (fingerprint != null) {
             device.fingerprint = fingerprint;
         }
-        showHeader(device);
-        if (current != null && current.uiKey().equals(device.uiKey())) {
-            return;
-        }
-        current = device;
-        pairVisible = false;
-        pairSession = false;
-        pairingPanel.setVisibility(View.GONE);
-        clearPin();
-        if (service != null) {
-            service.connect(current);
-        }
+        String profile = intent.getStringExtra("btProfile");
+        if (profile != null && !profile.isEmpty()) device.btProfile = profile;
+        connectTo(device);
     }
 
     @Override
@@ -1021,7 +1021,8 @@ public final class RemoteActivity extends Activity {
 
     private void stopVoiceHold() {
         RemoteTV tv = tv();
-        if (tv != null && tv.isVoiceActive()) {
+        // ACTION_UP может прийти раньше обработки startVoiceSearch() на потоке пульта.
+        if (tv != null && tv.supportsVoice()) {
             tv.stopVoiceSearch();
         }
     }

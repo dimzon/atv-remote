@@ -20,7 +20,10 @@ import android.bluetooth.le.AdvertiseCallback;
 import android.bluetooth.le.AdvertiseData;
 import android.bluetooth.le.AdvertiseSettings;
 import android.bluetooth.le.BluetoothLeAdvertiser;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -29,11 +32,14 @@ import android.os.SystemClock;
 import android.util.Log;
 import io.github.dimzon.atvremote.R;
 import io.github.dimzon.atvremote.core.bt.AtvvProtocol;
+import io.github.dimzon.atvremote.core.bt.AtvvStream;
 import io.github.dimzon.atvremote.core.bt.BtHidTransport;
+import io.github.dimzon.atvremote.core.bt.BtHidTransport.Callback;
+import io.github.dimzon.atvremote.core.bt.BtHidTransport.VoiceCallback;
 import io.github.dimzon.atvremote.core.bt.HidBinding;
+import io.github.dimzon.atvremote.core.bt.HidEncoder;
 import io.github.dimzon.atvremote.core.bt.HidReportMap;
 import io.github.dimzon.atvremote.core.bt.HidUsages;
-import io.github.dimzon.atvremote.core.bt.ImaAdpcmEncoder;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Locale;
@@ -45,7 +51,7 @@ import java.util.function.BooleanSupplier;
  * Телефон рекламируется, Android TV (или другой BLE-хост) подключается как central
  * и после бондинга получает HID-репорты и голосовой поток в IMA ADPCM.
  */
-public final class AndroidBleHidTransport implements BtHidTransport {
+public final class AndroidBleHidTransport {
     private static final String TAG = "AtvBle";
     private static final UUID HID_SERVICE = UUID.fromString("00001812-0000-1000-8000-00805f9b34fb");
     private static final UUID HID_INFO = UUID.fromString("00002a4a-0000-1000-8000-00805f9b34fb");
@@ -64,33 +70,49 @@ public final class AndroidBleHidTransport implements BtHidTransport {
     private final Context context;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final BluetoothAdapter adapter;
-    private final ImaAdpcmEncoder encoder = new ImaAdpcmEncoder();
-    private final Object notifyLock = new Object();
-    private final Object audioLock = new Object();
+    private final AtvvStream stream = new AtvvStream(this::enqueueCtl, this::enqueueAudioFrame,
+            this::launchAssistant);
     private final ArrayDeque<BooleanSupplier> servicesToAdd = new ArrayDeque<>();
     private final ArrayDeque<Notification> notifyQueue = new ArrayDeque<>();
     private final ArrayDeque<Notification> audioQueue = new ArrayDeque<>();
-    private final byte[] pcmPending = new byte[AtvvProtocol.FRAME_PCM_BYTES];
-    private final Runnable capsTimeout = this::releasePendingCaps;
-    private int pcmPendingPos;
-    private int pendingStopCode = -1;
+    private final Runnable capsTimeout = () -> {
+        reportMapComplete = true;
+        releasePendingCaps();
+    };
+    private final Runnable pump = this::pumpNotifications;
+    private final Runnable priorityRequest = this::requestHighPriorityConnection;
+    private final Runnable notifyTimeout = () -> linkLost(R.string.bt_reason_disconnected);
+    private final Runnable releaseAssist = () -> sendReport(HidReportMap.REPORT_ID_CONSUMER,
+            HidBinding.consumer(HidUsages.CONSUMER_VOICE_COMMAND).up());
 
+    private volatile Link owner;
     private Callback callback;
-    private VoiceCallback voiceCallback;
     private String targetAddress = "";
+    private ServerCallback gattCallback;
     private BluetoothGattServer gattServer;
     private BluetoothLeAdvertiser advertiser;
-    private BluetoothDevice connectedDevice;
-    private volatile boolean connected;
-    private volatile boolean ctlSubscribed;
-    private volatile boolean audioSubscribed;
-    private volatile boolean voiceActive;
-    private volatile int mtu = 23;
-    private boolean advertising;
+    private volatile BluetoothDevice connectedDevice;
+    private boolean ctlSubscribed;
+    private boolean audioSubscribed;
+    private boolean cccdWritten;
+    private boolean capsSent;
+    private volatile boolean voiceReady;
+    private int mtu = 23;
     private boolean serverStarted;
+    private boolean watchingAdapter;
+    private boolean ready;
     private boolean pendingCaps;
-    private volatile boolean reportMapComplete;
+    private boolean reportMapComplete;
     private BluetoothGatt priorityProbe;
+    private final BroadcastReceiver adapterState = new BroadcastReceiver() {
+        @Override public void onReceive(Context ignored, Intent intent) {
+            int state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1);
+            if (state == BluetoothAdapter.STATE_TURNING_OFF || state == BluetoothAdapter.STATE_OFF) {
+                linkLost(R.string.bt_err_bluetooth_off);
+                closeServer();
+            }
+        }
+    };
 
     private BluetoothGattCharacteristic txChar;
     private BluetoothGattCharacteristic audioChar;
@@ -99,7 +121,7 @@ public final class AndroidBleHidTransport implements BtHidTransport {
     private BluetoothGattCharacteristic reportConsumer;
     private BluetoothGattCharacteristic reportMouse;
     private BluetoothGattCharacteristic protocolModeChar;
-    private byte[] hidInfoValue = new byte[]{0x11, 0x01, 0x00, 0x02};
+    private final byte[] hidInfoValue = new byte[]{0x11, 0x01, 0x00, 0x02};
     private byte[] protocolModeValue = new byte[]{0x01};
 
     public AndroidBleHidTransport(Context context) {
@@ -109,32 +131,86 @@ public final class AndroidBleHidTransport implements BtHidTransport {
         this.adapter = manager == null ? null : manager.getAdapter();
     }
 
-    @Override
-    public boolean supportsVoice() {
-        return true;
+    /** Один сервер на сервис, отдельный владелец для каждого RemoteTV. Старый close() асинхронен. */
+    public BtHidTransport newLink() {
+        if (owner != null) detach();
+        owner = new Link();
+        return owner;
     }
 
-    @Override
-    public void setVoiceCallback(VoiceCallback callback) {
-        voiceCallback = callback;
+    private final class Link implements BtHidTransport {
+        private VoiceCallback voiceCallback;
+
+        @Override public boolean supportsVoice() { return true; }
+
+        @Override public void setVoiceCallback(VoiceCallback cb) { voiceCallback = cb; }
+
+        @Override public boolean connect(String address, Callback cb) {
+            String mac = address == null ? "" : address.trim().toUpperCase(Locale.ROOT);
+            if (!BluetoothAdapter.checkBluetoothAddress(mac) || owner != this) return false;
+            main.post(() -> {
+                if (owner == this) doConnect(mac, cb);
+            });
+            return true;
+        }
+
+        @Override public void disconnect() {
+            main.post(() -> {
+                if (owner == this) detach();
+            });
+        }
+
+        private boolean onLink(Runnable action) {
+            BluetoothDevice peer = connectedDevice;
+            if (owner != this || peer == null) return false;
+            return main.post(() -> {
+                if (owner == this && connectedDevice == peer) action.run();
+            });
+        }
+
+        @Override public boolean sendReport(int reportId, byte[] data) {
+            if (data == null) return false;
+            byte[] copy = data.clone();
+            return onLink(() -> AndroidBleHidTransport.this.sendReport(reportId, copy));
+        }
+
+        @Override public boolean requestVoice() {
+            return voiceReady && onLink(() -> {
+                if (!voiceReady) {
+                    if (voiceCallback != null) voiceCallback.onVoiceClosed();
+                    return;
+                }
+                stream.request();
+            });
+        }
+
+        @Override public boolean sendVoicePcm(byte[] pcm) {
+            return pcm != null && onLink(() -> stream.write(pcm));
+        }
+
+        @Override public void finishVoice() {
+            onLink(() -> {
+                stream.finish();
+                pumpNotifications();
+            });
+        }
     }
 
-    @Override
-    public boolean connect(String address, Callback callback) {
-        final String mac = address == null ? "" : address.trim().toUpperCase(Locale.ROOT);
-        main.post(() -> doConnect(mac, callback));
-        return true;
+    public void release() {
+        owner = null;
+        detach();
+        closeServer();
+        if (watchingAdapter) {
+            context.unregisterReceiver(adapterState);
+            watchingAdapter = false;
+        }
     }
 
     private void doConnect(String mac, Callback cb) {
         callback = cb;
         targetAddress = mac;
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP || adapter == null) {
+        if (adapter == null) {
             fail(context.getString(R.string.bt_err_unavailable));
-            return;
-        }
-        if (!adapter.isEnabled()) {
-            fail(context.getString(R.string.bt_err_bluetooth_off));
             return;
         }
         if (!BluetoothSupport.hasConnectPermission(context)
@@ -142,28 +218,26 @@ public final class AndroidBleHidTransport implements BtHidTransport {
             fail(context.getString(R.string.bt_err_permission));
             return;
         }
-        if (connected && connectedDevice != null) {
-            if (targetMatches(connectedDevice.getAddress())) {
-                Callback old = callback;
-                if (old != null) {
-                    old.onConnected();
-                }
-                return;
-            }
+        if (!adapter.isEnabled()) {
+            linkLost(R.string.bt_err_bluetooth_off);
+            closeServer();
+            return;
+        }
+        if (connectedDevice != null && targetMatches(connectedDevice.getAddress())) {
+            if (ready) cb.onConnected();
+            return;
         }
         if (gattServer == null) {
             if (!startGattServer()) {
                 return;
             }
-        } else if (!advertising) {
+        } else if (serverStarted && advertiseCallback == null) {
             startAdvertising();
         }
     }
 
     private boolean targetMatches(String address) {
-        // Central может использовать тот же публичный адрес, что и classic-интерфейс ТВ,
-        // но не обязан: в BLE-связке важен сам факт подключения к нашему GATT-серверу.
-        return true;
+        return callback != null && targetAddress.equalsIgnoreCase(address);
     }
 
     private boolean startGattServer() {
@@ -174,6 +248,7 @@ public final class AndroidBleHidTransport implements BtHidTransport {
             return false;
         }
         BluetoothGattServer server;
+        gattCallback = new ServerCallback();
         try {
             server = manager.openGattServer(context, gattCallback);
         } catch (SecurityException e) {
@@ -185,6 +260,15 @@ public final class AndroidBleHidTransport implements BtHidTransport {
             return false;
         }
         gattServer = server;
+        if (!watchingAdapter) {
+            IntentFilter filter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
+            if (Build.VERSION.SDK_INT >= 33) {
+                context.registerReceiver(adapterState, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                context.registerReceiver(adapterState, filter);
+            }
+            watchingAdapter = true;
+        }
         Log.i(TAG, "openGattServer ok");
         serverStarted = false;
         servicesToAdd.clear();
@@ -203,8 +287,8 @@ public final class AndroidBleHidTransport implements BtHidTransport {
         BooleanSupplier next = servicesToAdd.poll();
         if (next == null) {
             serverStarted = true;
-            Log.i(TAG, "all GATT services added");
-            if (!connected) {
+            Log.i(TAG, "GATT ready, ATVV TX handle=" + txChar.getInstanceId());
+            if (callback != null && connectedDevice == null) {
                 startAdvertising();
             }
             return;
@@ -277,6 +361,8 @@ public final class AndroidBleHidTransport implements BtHidTransport {
                 BluetoothGattDescriptor.PERMISSION_READ_ENCRYPTED);
         ref.setValue(new byte[]{(byte) reportId, 0x01});
         report.addDescriptor(ref);
+        report.setValue(reportId == HidReportMap.REPORT_ID_MOUSE ? HidEncoder.MOUSE_NONE.clone()
+                : HidEncoder.KEYBOARD_NONE.clone());
         return report;
     }
 
@@ -288,8 +374,8 @@ public final class AndroidBleHidTransport implements BtHidTransport {
 
                 txChar = new BluetoothGattCharacteristic(
                         AtvvProtocol.CHAR_TX_UUID,
-                        BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE
-                                | BluetoothGattCharacteristic.PROPERTY_WRITE,
+                        // Google TV: подтверждаемый Write Request, включая повторную настройку CCCD.
+                        BluetoothGattCharacteristic.PROPERTY_WRITE,
                         BluetoothGattCharacteristic.PERMISSION_WRITE_ENCRYPTED);
                 service.addCharacteristic(txChar);
 
@@ -345,9 +431,7 @@ public final class AndroidBleHidTransport implements BtHidTransport {
     }
 
     private boolean startAdvertising() {
-        if (advertising || adapter == null || !adapter.isEnabled()) {
-            return advertising;
-        }
+        if (advertiseCallback != null) return true;
         try {
             advertiser = adapter.getBluetoothLeAdvertiser();
         } catch (SecurityException e) {
@@ -372,54 +456,71 @@ public final class AndroidBleHidTransport implements BtHidTransport {
                 .setIncludeDeviceName(true)
                 .build();
         try {
-            advertising = true;
+            advertiseCallback = new Advertising();
             advertiser.startAdvertising(settings, data, scanResponse, advertiseCallback);
             return true;
         } catch (RuntimeException e) {
-            advertising = false;
+            Log.w(TAG, "advertising failed", e);
             fail(context.getString(R.string.bt_err_connect_failed));
             return false;
         }
     }
 
     private void stopAdvertising() {
-        advertising = false;
         BluetoothLeAdvertiser adv = advertiser;
-        if (adv != null) {
+        AdvertiseCallback previous = advertiseCallback;
+        advertiser = null;
+        advertiseCallback = null;
+        if (adv != null && previous != null) {
             try {
-                adv.stopAdvertising(advertiseCallback);
+                adv.stopAdvertising(previous);
             } catch (RuntimeException ignored) {
             }
         }
     }
 
-    private final AdvertiseCallback advertiseCallback = new AdvertiseCallback() {
+    private AdvertiseCallback advertiseCallback;
+
+    private final class Advertising extends AdvertiseCallback {
         @Override
         public void onStartSuccess(AdvertiseSettings settingsInEffect) {
-            Log.i(TAG, "advertising started");
+            if (this == advertiseCallback) Log.i(TAG, "advertising for " + targetAddress);
         }
 
         @Override
         public void onStartFailure(int errorCode) {
+            if (this != advertiseCallback) return;
             Log.w(TAG, "advertising failed: " + errorCode);
             if (errorCode == AdvertiseCallback.ADVERTISE_FAILED_ALREADY_STARTED) {
                 // Стек сам перезапустил рекламу после разрыва — это не ошибка.
-                advertising = true;
                 return;
             }
-            advertising = false;
-            if (callback != null && !connected) {
-                // Не роняем терминально: телефон мог не успеть поднять рекламу.
-                callback.onFailed(context.getString(R.string.bt_err_connect_failed));
+            if (callback != null && connectedDevice == null) {
+                fail(context.getString(R.string.bt_err_connect_failed));
             }
         }
-    };
+    }
 
-    private final BluetoothGattServerCallback gattCallback = new BluetoothGattServerCallback() {
+    private final class ServerCallback extends BluetoothGattServerCallback {
+        // Один порядок для подключения, MTU, CCCD, ATVV и подтверждений отправки.
+        private void dispatch(Runnable task) {
+            main.post(() -> {
+                if (this == gattCallback && gattServer != null) task.run();
+            });
+        }
+
+        private boolean accepts(BluetoothDevice device, int requestId, boolean responseNeeded) {
+            if (device != null && device.equals(connectedDevice)) return true;
+            if (responseNeeded) {
+                sendResponse(device, requestId, BluetoothGatt.GATT_INSUFFICIENT_AUTHORIZATION, 0, null);
+            }
+            return false;
+        }
+
         @Override
         public void onServiceAdded(int status, BluetoothGattService service) {
-            Log.i(TAG, "onServiceAdded status=" + status + " uuid=" + service.getUuid());
-            main.post(() -> {
+            dispatch(() -> {
+                Log.i(TAG, "service=" + service.getUuid() + " status=" + status);
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     fail(context.getString(R.string.bt_err_connect_failed));
                     return;
@@ -432,67 +533,57 @@ public final class AndroidBleHidTransport implements BtHidTransport {
         public void onConnectionStateChange(BluetoothDevice device, int status, int newState) {
             Log.i(TAG, "onConnectionStateChange device=" + (device == null ? "null"
                     : device.getAddress()) + " status=" + status + " state=" + newState);
-            main.post(() -> handleConnectionState(device, status, newState));
+            dispatch(() -> handleConnectionState(device, status, newState));
         }
 
         @Override
         public void onMtuChanged(BluetoothDevice device, int newMtu) {
-            Log.i(TAG, "mtu=" + newMtu + " device=" + (device == null ? "null" : device.getAddress()));
-            if (device != null && targetMatches(device.getAddress())) {
-                mtu = newMtu;
-            }
+            dispatch(() -> {
+                if (device != null && device.equals(connectedDevice)) {
+                    mtu = newMtu;
+                    Log.i(TAG, "mtu=" + mtu);
+                }
+            });
         }
 
         @Override
         public void onCharacteristicReadRequest(BluetoothDevice device, int requestId,
                                                 int offset, BluetoothGattCharacteristic ch) {
-            if (gattServer == null) {
-                return;
-            }
-            byte[] value = valueForRead(ch);
-            Log.i(TAG, "read " + (ch == null ? "null" : ch.getUuid()) + " offset=" + offset
-                    + " full=" + (value == null ? -1 : value.length));
-            if (value == null) {
-                sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, 0, null);
-                return;
-            }
-            if (offset > value.length) {
-                sendResponse(device, requestId, BluetoothGatt.GATT_INVALID_OFFSET, offset, null);
-                return;
-            }
-            int max = Math.max(1, mtu - 1);
-            int end = Math.min(value.length, offset + max);
-            byte[] part = Arrays.copyOfRange(value, offset, end);
-            Log.i(TAG, "read resp offset=" + offset + " len=" + part.length + " mtu=" + mtu
-                    + (end >= value.length ? " final" : ""));
-            boolean ok = sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, part);
-            if (ok && ch != null && REPORT_MAP.equals(ch.getUuid()) && end >= value.length) {
-                // Не даём параллельному ATVV-клиенту поднять MTU посреди long-read карты HID.
-                main.post(() -> {
+            dispatch(() -> {
+                if (!accepts(device, requestId, true)) return;
+                if (read(device, requestId, offset, valueForRead(ch)) && REPORT_MAP.equals(ch.getUuid())) {
+                    Log.i(TAG, "HID report map complete: " + HidReportMap.DESCRIPTOR.length);
                     reportMapComplete = true;
                     releasePendingCaps();
-                });
-            }
+                }
+            });
         }
 
         @Override
         public void onDescriptorReadRequest(BluetoothDevice device, int requestId, int offset,
                                             BluetoothGattDescriptor descriptor) {
-            byte[] value = descriptor.getValue();
-            Log.i(TAG, "descriptor read " + (descriptor == null ? "null" : descriptor.getUuid())
-                    + " offset=" + offset + " full=" + (value == null ? -1 : value.length));
-            if (gattServer == null || value == null) {
+            dispatch(() -> {
+                if (!accepts(device, requestId, true)) return;
+                byte[] value = descriptor.getValue();
+                if (value == null && CCCD.equals(descriptor.getUuid())) {
+                    value = BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE;
+                }
+                read(device, requestId, offset, value);
+            });
+        }
+
+        private boolean read(BluetoothDevice device, int requestId, int offset, byte[] value) {
+            if (value == null) {
                 sendResponse(device, requestId, BluetoothGatt.GATT_FAILURE, 0, null);
-                return;
+                return false;
             }
-            if (offset > value.length) {
+            if (offset < 0 || offset > value.length) {
                 sendResponse(device, requestId, BluetoothGatt.GATT_INVALID_OFFSET, offset, null);
-                return;
+                return false;
             }
-            int max = Math.max(1, mtu - 1);
-            int end = Math.min(value.length, offset + max);
-            sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset,
-                    Arrays.copyOfRange(value, offset, end));
+            int end = Math.min(value.length, offset + mtu - 1);
+            return sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset,
+                    Arrays.copyOfRange(value, offset, end)) && end == value.length;
         }
 
         @Override
@@ -500,29 +591,25 @@ public final class AndroidBleHidTransport implements BtHidTransport {
                                              BluetoothGattDescriptor descriptor,
                                              boolean preparedWrite, boolean responseNeeded,
                                              int offset, byte[] value) {
-            if (responseNeeded) {
-                sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null);
-            }
-            if (descriptor == null || value == null) {
-                return;
-            }
-            final boolean enabled = Arrays.equals(value, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
-                    || Arrays.equals(value, BluetoothGattDescriptor.ENABLE_INDICATION_VALUE);
-            final UUID chUuid = descriptor.getCharacteristic() == null ? null
-                    : descriptor.getCharacteristic().getUuid();
-            Log.i(TAG, "descriptor write " + descriptor.getUuid() + " ch=" + chUuid
-                    + " enabled=" + enabled);
-            main.post(() -> {
-                if (CCCD.equals(descriptor.getUuid())) {
-                    descriptor.setValue(value);
-                    if (AtvvProtocol.CHAR_CTL_UUID.equals(chUuid)) {
-                        ctlSubscribed = enabled;
-                    } else if (AtvvProtocol.CHAR_AUDIO_UUID.equals(chUuid)) {
-                        audioSubscribed = enabled;
-                        if (!enabled && voiceActive) {
-                            stopVoiceByHost();
-                        }
-                    }
+            dispatch(() -> {
+                if (!accepts(device, requestId, responseNeeded)) return;
+                boolean enabled = Arrays.equals(value, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                boolean valid = !preparedWrite && offset == 0 && CCCD.equals(descriptor.getUuid())
+                        && (enabled || Arrays.equals(value, BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE));
+                if (responseNeeded && !sendResponse(device, requestId, valid ? BluetoothGatt.GATT_SUCCESS
+                        : BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)) return;
+                if (!valid) return;
+                descriptor.setValue(value);
+                BluetoothGattCharacteristic ch = descriptor.getCharacteristic();
+                if (enabled && REPORT.equals(ch.getUuid())) markReady();
+                if (ch == ctlChar || ch == audioChar) {
+                    cccdWritten = true;
+                    if (ch == ctlChar) ctlSubscribed = enabled;
+                    else audioSubscribed = enabled;
+                    Log.i(TAG, "CCCD ctl=" + ctlSubscribed + " audio=" + audioSubscribed);
+                    if (!enabled) onMicClose(ctlSubscribed);
+                    updateVoiceReady();
+                    releasePendingCaps();
                 }
             });
         }
@@ -532,28 +619,34 @@ public final class AndroidBleHidTransport implements BtHidTransport {
                                                  BluetoothGattCharacteristic ch,
                                                  boolean preparedWrite, boolean responseNeeded,
                                                  int offset, byte[] value) {
-            if (responseNeeded && gattServer != null) {
-                sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, 0, null);
-            }
-            if (value == null) {
-                return;
-            }
-            final byte[] copy = value.clone();
-            main.post(() -> handleCharacteristicWrite(ch, copy));
+            dispatch(() -> {
+                if (!accepts(device, requestId, responseNeeded)) return;
+                boolean valid = !preparedWrite && offset == 0 && value != null && value.length > 0
+                        && (ch == txChar || ch == protocolModeChar || HID_CONTROL_POINT.equals(ch.getUuid()));
+                if (responseNeeded && !sendResponse(device, requestId, valid ? BluetoothGatt.GATT_SUCCESS
+                        : BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED, 0, null)) return;
+                if (valid) {
+                    Log.i(TAG, "write handle=" + ch.getInstanceId() + " response=" + responseNeeded);
+                    handleCharacteristicWrite(ch, value);
+                }
+            });
         }
 
         @Override
         public void onNotificationSent(BluetoothDevice device, int status) {
-            main.post(() -> {
-                synchronized (notifyLock) {
-                    if (notificationsInFlight > 0) {
-                        notificationsInFlight--;
-                    }
+            dispatch(() -> {
+                if (device == null || !device.equals(connectedDevice) || notificationsInFlight == 0) return;
+                notificationsInFlight--;
+                main.removeCallbacks(notifyTimeout);
+                if (notificationsInFlight > 0) main.postDelayed(notifyTimeout, 3000L);
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    Log.w(TAG, "notify status=" + status);
+                    if (stream.active() || stream.pending() || stream.draining()) onMicClose(true);
                 }
                 pumpNotifications();
             });
         }
-    };
+    }
 
     private byte[] valueForRead(BluetoothGattCharacteristic ch) {
         UUID uuid = ch.getUuid();
@@ -587,13 +680,11 @@ public final class AndroidBleHidTransport implements BtHidTransport {
     }
 
     private void handleConnectionState(BluetoothDevice device, int status, int newState) {
+        if (device == null) return;
         if (newState == BluetoothProfile.STATE_CONNECTED) {
-            if (device == null) {
-                return;
-            }
-            Log.i(TAG, "GATT connected from " + device.getAddress() + " target=" + targetAddress
-                    + " bond=" + device.getBondState());
-            if (!targetMatches(device.getAddress())) {
+            if (status != BluetoothGatt.GATT_SUCCESS || device.equals(connectedDevice)) return;
+            Log.i(TAG, "GATT connected from " + device.getAddress() + " target=" + targetAddress);
+            if (!serverStarted || !targetMatches(device.getAddress())) {
                 // Не наша цель: не даём чужому central подключиться к пульту.
                 BluetoothGattServer server = gattServer;
                 if (server != null) {
@@ -604,46 +695,31 @@ public final class AndroidBleHidTransport implements BtHidTransport {
                 }
                 return;
             }
+            stopAdvertising();
             connectedDevice = device;
-            connected = true;
-            advertising = false;
-            mtu = 23;
-            pendingCaps = false;
-            reportMapComplete = false;
-            closePriorityProbe();
-            main.removeCallbacks(capsTimeout);
-            resetVoiceState();
-            Callback cb = callback;
-            if (cb != null) {
-                cb.onConnected();
-            }
+            // Хост с кэшированной картой HID может не читать/писать ни одного атрибута.
+            markReady();
             preferFastPhy(device);
-            main.postDelayed(this::requestHighPriorityConnection, 200L);
+            main.postDelayed(priorityRequest, 200L);
         } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-            connected = false;
-            connectedDevice = null;
-            ctlSubscribed = false;
-            audioSubscribed = false;
-            pendingCaps = false;
-            reportMapComplete = false;
-            closePriorityProbe();
-            main.removeCallbacks(capsTimeout);
-            synchronized (notifyLock) {
-                notifyQueue.clear();
-                audioQueue.clear();
-                notificationsInFlight = 0;
-            }
-            boolean wasVoice = voiceActive;
-            resetVoiceState();
-            VoiceCallback vc = voiceCallback;
-            if (wasVoice && vc != null) {
-                vc.onVoiceClosed();
-            }
-            Callback cb = callback;
-            if (cb != null) {
-                cb.onDisconnected(context.getString(R.string.bt_reason_disconnected));
-            }
+            if (!device.equals(connectedDevice) && (connectedDevice != null
+                    || !targetMatches(device.getAddress()))) return;
+            linkLost(connectedDevice == null ? R.string.ble_link_failed : R.string.bt_reason_disconnected);
         }
+    }
+
+    private void markReady() {
+        if (!ready && callback != null && isBonded()) {
+            ready = true;
+            callback.onConnected();
+        }
+    }
+
+    private void linkLost(int reason) {
+        Callback cb = callback;
+        Log.i(TAG, "link lost for " + targetAddress + ", GATT connected=" + (connectedDevice != null));
+        detach();
+        if (cb != null) cb.onDisconnected(context.getString(reason));
     }
 
     private void handleCharacteristicWrite(BluetoothGattCharacteristic ch, byte[] value) {
@@ -684,164 +760,73 @@ public final class AndroidBleHidTransport implements BtHidTransport {
     private void requestCapsResponse() {
         pendingCaps = true;
         main.removeCallbacks(capsTimeout);
-        if (reportMapComplete) {
-            releasePendingCaps();
-        } else {
-            // HID-хосту нужно дочитать Report Map при MTU 23; смена MTU на 137
-            // посреди long-read обрезает дескриптор на стороне хоста.
-            main.postDelayed(capsTimeout, 2500L);
+        // Старый кэш ТВ мог пропустить CCCD. Зашифрованный GET_CAPS приходит и в этом режиме.
+        if (!cccdWritten && isBonded()) {
+            ctlSubscribed = audioSubscribed = true;
+            ctlChar.getDescriptor(CCCD).setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+            audioChar.getDescriptor(CCCD).setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
         }
+        // При повторном подключении HID может не запрашивать Report Map вовсе.
+        if (!reportMapComplete) main.postDelayed(capsTimeout, 2500L);
+        releasePendingCaps();
     }
 
     private void releasePendingCaps() {
-        if (!pendingCaps) {
-            return;
-        }
+        if (!pendingCaps || !ctlSubscribed || !reportMapComplete) return;
         pendingCaps = false;
         main.removeCallbacks(capsTimeout);
         enqueueCtl(AtvvProtocol.capsResponseV04());
+        capsSent = true;
+        updateVoiceReady();
+    }
+
+    private void updateVoiceReady() {
+        voiceReady = capsSent && ctlSubscribed && audioSubscribed && connectedDevice != null;
+        if (voiceReady) markReady();
+    }
+
+    private void launchAssistant() {
+        // START_SEARCH готовит аудиомост, HID Voice Command открывает ассистента.
+        sendReport(HidReportMap.REPORT_ID_CONSUMER,
+                HidBinding.consumer(HidUsages.CONSUMER_VOICE_COMMAND).down());
+        main.postDelayed(releaseAssist, 60L);
+    }
+
+    private boolean isBonded() {
+        try {
+            return connectedDevice != null && connectedDevice.getBondState() == BluetoothDevice.BOND_BONDED;
+        } catch (SecurityException e) {
+            return false;
+        }
     }
 
     private void onMicOpen(int codec) {
-        if (!connected || !ctlSubscribed || !audioSubscribed) {
+        if (!voiceReady || !isBonded()) {
+            onMicClose(true);
             return;
         }
-        synchronized (audioLock) {
-            voiceActive = true;
-            encoder.reset();
-            pcmPendingPos = 0;
-        }
-        clearPendingAudio();
-        clearStopSchedule();
-        preferFastPhy(connectedDevice);
-        requestHighPriorityConnection();
-        enqueueCtl(AtvvProtocol.audioStart(AtvvProtocol.CODEC_ADPCM_8K, 0));
-        // Стартовая «подушка» тишины в очереди ТВ: даём буферу AudioTrack запас,
-        // чтобы джиттер BLE/планировщика ТВ не вызывал underrun.
-        byte[] silence = new byte[AtvvProtocol.FRAME_PCM_BYTES];
-        for (int i = 0; i < VOICE_LEAD_FRAMES; i++) {
-            enqueueAudioFrame(encoder.encodeFrame(silence, 0));
-        }
-        VoiceCallback vc = voiceCallback;
-        if (vc != null) {
-            vc.onVoiceOpened();
+        boolean requested = stream.pending();
+        if (stream.open(codec)) {
+            preferFastPhy(connectedDevice);
+            requestHighPriorityConnection();
+            if (owner.voiceCallback != null) owner.voiceCallback.onVoiceOpened();
+        } else if (requested && owner.voiceCallback != null) {
+            owner.voiceCallback.onVoiceClosed();
         }
     }
 
     private void onMicClose(boolean notifyHost) {
-        boolean wasActive;
-        synchronized (audioLock) {
-            wasActive = voiceActive;
-            voiceActive = false;
-            pcmPendingPos = 0;
-        }
-        boolean hadPending;
-        synchronized (notifyLock) {
-            hadPending = pendingStopCode >= 0;
-        }
-        clearPendingAudio();
-        if (notifyHost && (wasActive || hadPending)) {
-            enqueueCtl(AtvvProtocol.audioStop(0));
-        }
-        if (wasActive) {
-            VoiceCallback vc = voiceCallback;
-            if (vc != null) {
-                vc.onVoiceClosed();
-            }
+        boolean wasActive = stream.pending() || stream.active() || stream.queued();
+        main.removeCallbacks(stopTick);
+        audioQueue.clear();
+        if (stream.queued() && (!ctlSubscribed || !audioSubscribed)) stream.finish();
+        if (notifyHost) stream.hostClosed();
+        else stream.reset();
+        if (wasActive && !stream.pending() && owner != null && owner.voiceCallback != null) {
+            owner.voiceCallback.onVoiceClosed();
         }
     }
 
-    private void stopVoiceByHost() {
-        // Central отписался от AUDIO: сессию закрываем, как при MIC_CLOSE.
-        onMicClose(false);
-    }
-
-    private void resetVoiceState() {
-        synchronized (audioLock) {
-            voiceActive = false;
-            pcmPendingPos = 0;
-            encoder.reset();
-        }
-        synchronized (notifyLock) {
-            pendingStopCode = -1;
-        }
-    }
-
-    @Override
-    public boolean requestVoice() {
-        if (!connected || !ctlSubscribed) {
-            return false;
-        }
-        main.post(() -> {
-            if (connected && ctlSubscribed) {
-                enqueueCtl(AtvvProtocol.startSearch());
-                // ATVV START_SEARCH только готовит аудиомост на ТВ; ассистента
-                // открывает обычная HID-кнопка Voice Command.
-                final HidBinding assist = HidBinding.consumer(HidUsages.CONSUMER_VOICE_COMMAND);
-                sendReport(HidReportMap.REPORT_ID_CONSUMER, assist.down());
-                main.postDelayed(() -> sendReport(HidReportMap.REPORT_ID_CONSUMER, assist.up()), 60L);
-            }
-        });
-        return true;
-    }
-
-    @Override
-    public boolean sendVoicePcm(byte[] pcm) {
-        if (pcm == null || pcm.length == 0) {
-            return true;
-        }
-        synchronized (audioLock) {
-            if (!voiceActive || !connected) {
-                return false;
-            }
-            int src = 0;
-            while (src < pcm.length) {
-                int room = pcmPending.length - pcmPendingPos;
-                int take = Math.min(room, pcm.length - src);
-                System.arraycopy(pcm, src, pcmPending, pcmPendingPos, take);
-                pcmPendingPos += take;
-                src += take;
-                if (pcmPendingPos == pcmPending.length) {
-                    byte[] frame = encoder.encodeFrame(pcmPending, 0);
-                    pcmPendingPos = 0;
-                    enqueueAudioFrame(frame);
-                }
-            }
-        }
-        return true;
-    }
-
-    @Override
-    public void finishVoice() {
-        boolean wasActive;
-        synchronized (audioLock) {
-            wasActive = voiceActive;
-            if (wasActive) {
-                voiceActive = false;
-                if (pcmPendingPos > 0) {
-                    byte[] tail = new byte[pcmPending.length];
-                    System.arraycopy(pcmPending, 0, tail, 0, pcmPendingPos);
-                    pcmPendingPos = 0;
-                    enqueueAudioFrame(encoder.encodeFrame(tail, 0));
-                }
-            }
-        }
-        if (wasActive) {
-            // Дожидаемся отправки очереди аудио (при отставании на ~300 мс хвост
-            // фразы ещё в очереди), и только затем шлём stop: иначе теряется конец.
-            synchronized (notifyLock) {
-                pendingStopCode = 0x80;
-            }
-            main.post(this::pumpNotifications);
-        }
-    }
-
-    /**
-     * Просит высокий приоритет BLE-соединения (короткий connection interval 15-18.75 мс).
-     * Публичного API для peripheral-роли нет, поэтому создаём временный GATT-клиент к тому же
-     * адресу и вызываем {@link BluetoothGatt#requestConnectionPriority(int)}: нативный слой
-     * Android применяет параметры к существующему ACL по адресу устройства.
-     */
     private void preferFastPhy(BluetoothDevice device) {
         BluetoothGattServer server = gattServer;
         if (server == null || device == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
@@ -856,9 +841,10 @@ public final class AndroidBleHidTransport implements BtHidTransport {
         }
     }
 
+    /** GATT-клиент использует тот же ACL; держим до разрыва, иначе Android закрывает связь. */
     private void requestHighPriorityConnection() {
         final BluetoothDevice dev = connectedDevice;
-        if (!connected || dev == null) {
+        if (dev == null) {
             return;
         }
         BluetoothGatt existing = priorityProbe;
@@ -870,10 +856,11 @@ public final class AndroidBleHidTransport implements BtHidTransport {
             BluetoothGatt gatt = dev.connectGatt(context, true, new BluetoothGattCallback() {
                 @Override
                 public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
-                    if (newState == BluetoothProfile.STATE_DISCONNECTED && g == priorityProbe) {
-                        priorityProbe = null;
-                        closeQuietly(g);
-                    }
+                    main.post(() -> {
+                        if (newState == BluetoothProfile.STATE_DISCONNECTED && g == priorityProbe) {
+                            closePriorityProbe();
+                        }
+                    });
                 }
             }, BluetoothDevice.TRANSPORT_LE);
             if (gatt == null) {
@@ -884,10 +871,7 @@ public final class AndroidBleHidTransport implements BtHidTransport {
             final int[] tries = {0};
             final Runnable[] attempt = new Runnable[1];
             attempt[0] = () -> {
-                if (!connected || connectedDevice != dev) {
-                    closePriorityProbe();
-                    return;
-                }
+                if (connectedDevice != dev || priorityProbe != gatt) return;
                 boolean ok = requestFastInterval(gatt);
                 if (ok) {
                     Log.i(TAG, "fast interval requested try=" + tries[0]);
@@ -940,52 +924,49 @@ public final class AndroidBleHidTransport implements BtHidTransport {
         }
     }
 
-    private void clearPendingAudio() {
-        synchronized (notifyLock) {
-            audioQueue.clear();
-            pendingStopCode = -1;
+    private void resetLink() {
+        connectedDevice = null;
+        ready = false;
+        voiceReady = false;
+        ctlSubscribed = audioSubscribed = cccdWritten = false;
+        capsSent = pendingCaps = reportMapComplete = false;
+        mtu = 23;
+        main.removeCallbacks(capsTimeout);
+        main.removeCallbacks(priorityRequest);
+        main.removeCallbacks(releaseAssist);
+        main.removeCallbacks(stopTick);
+        main.removeCallbacks(pump);
+        main.removeCallbacks(notifyTimeout);
+        closePriorityProbe();
+        stream.reset();
+        notifyQueue.clear();
+        audioQueue.clear();
+        notifyFailures = notificationsInFlight = 0;
+        protocolModeValue = new byte[]{1};
+        for (BluetoothGattCharacteristic ch : new BluetoothGattCharacteristic[]{
+                ctlChar, audioChar, reportKeyboard, reportConsumer, reportMouse}) {
+            if (ch != null) ch.getDescriptor(CCCD).setValue(BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE);
+        }
+        if (reportKeyboard != null) reportKeyboard.setValue(HidEncoder.KEYBOARD_NONE.clone());
+        if (reportConsumer != null) reportConsumer.setValue(HidEncoder.CONSUMER_NONE.clone());
+        if (reportMouse != null) reportMouse.setValue(HidEncoder.MOUSE_NONE.clone());
+    }
+
+    /** Меняем центральное устройство, не инвалидируя таблицу GATT в кэше ТВ. */
+    private void detach() {
+        callback = null;
+        stopAdvertising();
+        BluetoothDevice dev = connectedDevice;
+        resetLink();
+        if (gattServer != null && dev != null) {
+            try {
+                gattServer.cancelConnection(dev);
+            } catch (RuntimeException ignored) { }
         }
     }
 
-    @Override
-    public void disconnect() {
-        main.post(() -> {
-            callback = null;
-            stopAdvertising();
-            closePriorityProbe();
-            BluetoothGattServer server = gattServer;
-            if (server != null) {
-                BluetoothDevice dev = connectedDevice;
-                if (dev != null) {
-                    try {
-                        server.cancelConnection(dev);
-                    } catch (RuntimeException ignored) {
-                    }
-                }
-                try {
-                    server.clearServices();
-                    server.close();
-                } catch (RuntimeException ignored) {
-                }
-            }
-            gattServer = null;
-            connected = false;
-            connectedDevice = null;
-            serverStarted = false;
-            ctlSubscribed = false;
-            audioSubscribed = false;
-            synchronized (notifyLock) {
-                notifyQueue.clear();
-                audioQueue.clear();
-                notificationsInFlight = 0;
-            }
-            resetVoiceState();
-        });
-    }
-
-    @Override
-    public boolean sendReport(int reportId, byte[] data) {
-        if (data == null || !connected) {
+    private boolean sendReport(int reportId, byte[] data) {
+        if (data == null || connectedDevice == null) {
             return false;
         }
         BluetoothGattCharacteristic ch;
@@ -1002,31 +983,32 @@ public final class AndroidBleHidTransport implements BtHidTransport {
             return false;
         }
         ch.setValue(data);
-        enqueueNotify(ch, data.clone());
+        enqueueNotify(ch, data);
         return true;
     }
 
     private void enqueueCtl(byte[] value) {
         BluetoothGattCharacteristic ch = ctlChar;
-        if (ch != null && connected && ctlSubscribed) {
-            enqueueNotify(ch, value.clone());
+        if (ch != null && connectedDevice != null && ctlSubscribed) {
+            Log.i(TAG, "CTL op=0x" + Integer.toHexString(value[0] & 0xff));
+            enqueueNotify(ch, value);
         }
     }
 
     private void enqueueAudioFrame(byte[] frame) {
         BluetoothGattCharacteristic ch = audioChar;
-        if (ch == null || !connected || !audioSubscribed) {
+        if (ch == null || connectedDevice == null || !audioSubscribed) {
             return;
         }
         int max = Math.max(20, mtu - 3);
         if (max >= frame.length) {
-            enqueueAudioNotify(ch, frame);
+            enqueueNotify(ch, frame);
             return;
         }
         int offset = 0;
         while (offset < frame.length) {
             int len = Math.min(max, frame.length - offset);
-            enqueueAudioNotify(ch, Arrays.copyOfRange(frame, offset, offset + len));
+            enqueueNotify(ch, Arrays.copyOfRange(frame, offset, offset + len));
             offset += len;
         }
     }
@@ -1042,101 +1024,31 @@ public final class AndroidBleHidTransport implements BtHidTransport {
     }
 
     private static final int NOTIFY_WINDOW = 4;
-    /** Сколько кадров тишины (по 32 мс) отдать ТВ в начале сессии как запас буфера. */
-    private static final int VOICE_LEAD_FRAMES = 12;
-    private static final long AUDIO_FRAME_MS = 32L;
-    /** Запас на доставку stop-контрола: приходит чуть раньше конца последнего кадра. */
-    private static final long STOP_DELIVERY_MARGIN_MS = 20L;
-    /** Задержка от отправки первого аудио-уведомления до старта его проигрывания на ТВ. */
-    private static final long PLAYBACK_START_MARGIN_MS = 25L;
     private int notificationsInFlight;
     private int notifyFailures;
-    private long firstAudioSentAt;
-    private int audioNotificationsSent;
-    private boolean stopScheduled;
-    private final Runnable stopTick = () -> {
-        synchronized (notifyLock) {
-            stopScheduled = false;
-        }
-        pumpNotifications();
-    };
-
-    private void clearStopSchedule() {
-        synchronized (notifyLock) {
-            firstAudioSentAt = 0L;
-            audioNotificationsSent = 0;
-            stopScheduled = false;
-        }
-    }
+    private final Runnable stopTick = this::pumpNotifications;
 
     private void enqueueNotify(BluetoothGattCharacteristic ch, byte[] value) {
-        if (!connected || connectedDevice == null) {
-            return;
-        }
-        synchronized (notifyLock) {
-            notifyQueue.add(new Notification(ch, value));
-        }
-        main.post(this::pumpNotifications);
-    }
-
-    private void enqueueAudioNotify(BluetoothGattCharacteristic ch, byte[] value) {
-        if (!connected || connectedDevice == null) {
-            return;
-        }
-        synchronized (notifyLock) {
-            audioQueue.add(new Notification(ch, value));
-        }
-        main.post(this::pumpNotifications);
+        if (connectedDevice == null) return;
+        ArrayDeque<Notification> queue = ch == audioChar ? audioQueue : notifyQueue;
+        queue.add(new Notification(ch, value));
+        if (queue.size() == 1) main.post(pump);
     }
 
     @SuppressLint("MissingPermission")
     private void pumpNotifications() {
         BluetoothGattServer server = gattServer;
         BluetoothDevice device = connectedDevice;
-        if (server == null || device == null || !connected) {
-            synchronized (notifyLock) {
-                notifyQueue.clear();
-                audioQueue.clear();
-                notificationsInFlight = 0;
-                pendingStopCode = -1;
+        if (server == null || device == null) return;
+        while (notificationsInFlight < NOTIFY_WINDOW) {
+            if (stream.draining() && audioQueue.isEmpty() && notificationsInFlight == 0) {
+                main.removeCallbacks(stopTick);
+                long delay = stream.drained(SystemClock.uptimeMillis());
+                if (delay > 0) main.postDelayed(stopTick, delay);
             }
-            return;
-        }
-        while (true) {
-            Notification n;
-            synchronized (notifyLock) {
-                if (notificationsInFlight >= NOTIFY_WINDOW) {
-                    return;
-                }
-                if (pendingStopCode >= 0 && audioQueue.isEmpty() && notificationsInFlight == 0
-                        && !stopScheduled) {
-                    long now = SystemClock.uptimeMillis();
-                    long playbackEnd = firstAudioSentAt > 0L && audioNotificationsSent > 0
-                            ? firstAudioSentAt + PLAYBACK_START_MARGIN_MS
-                                    + audioNotificationsSent * AUDIO_FRAME_MS
-                            : 0L;
-                    long delay = playbackEnd - STOP_DELIVERY_MARGIN_MS - now;
-                    if (delay > 0L) {
-                        stopScheduled = true;
-                        main.postDelayed(stopTick, delay);
-                        return;
-                    }
-                    int code = pendingStopCode;
-                    pendingStopCode = -1;
-                    BluetoothGattCharacteristic ch = ctlChar;
-                    if (ch != null && ctlSubscribed && connected) {
-                        notifyQueue.add(new Notification(ch, AtvvProtocol.audioStop(code)));
-                    }
-                }
-                n = notifyQueue.poll();
-                if (n == null) {
-                    n = audioQueue.poll();
-                }
-                if (n == null) {
-                    return;
-                }
-                notificationsInFlight++;
-            }
+            ArrayDeque<Notification> queue = notifyQueue.isEmpty() ? audioQueue : notifyQueue;
+            Notification n = queue.peek();
+            if (n == null) return;
             boolean ok;
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1151,58 +1063,47 @@ public final class AndroidBleHidTransport implements BtHidTransport {
                 ok = false;
             }
             if (!ok) {
-                synchronized (notifyLock) {
-                    if (notificationsInFlight > 0) {
-                        notificationsInFlight--;
-                    }
-                    if (connected) {
-                        if (n.characteristic == audioChar) {
-                            audioQueue.addFirst(n);
-                        } else {
-                            notifyQueue.addFirst(n);
-                        }
-                    }
-                }
-                if (notifyFailures < 5) {
-                    notifyFailures++;
+                if (++notifyFailures == 1) {
                     Log.w(TAG, "notify failed char=" + n.characteristic.getUuid()
                             + " len=" + n.value.length + " mtu=" + mtu);
                 }
-                if (connected) {
-                    main.postDelayed(this::pumpNotifications, 15L);
+                if (notifyFailures >= 20) {
+                    linkLost(R.string.bt_reason_disconnected);
+                } else {
+                    main.removeCallbacks(pump);
+                    main.postDelayed(pump, 15L);
                 }
                 return;
             }
+            queue.remove();
+            if (notificationsInFlight++ == 0) main.postDelayed(notifyTimeout, 3000L);
             notifyFailures = 0;
             if (n.characteristic == audioChar) {
-                synchronized (notifyLock) {
-                    if (firstAudioSentAt == 0L) {
-                        firstAudioSentAt = SystemClock.uptimeMillis();
-                    }
-                    audioNotificationsSent++;
-                }
+                stream.audioSent(SystemClock.uptimeMillis());
             }
         }
     }
 
     private void fail(String reason) {
         Callback cb = callback;
-        callback = null;
-        connected = false;
-        connectedDevice = null;
-        stopAdvertising();
-        closePriorityProbe();
+        detach();
+        if (!serverStarted || !BluetoothSupport.hasConnectPermission(context) || !adapter.isEnabled()) {
+            closeServer();
+        }
+        if (cb != null) cb.onFailed(reason);
+    }
+
+    private void closeServer() {
         BluetoothGattServer server = gattServer;
         gattServer = null;
+        gattCallback = null;
+        serverStarted = false;
+        servicesToAdd.clear();
         if (server != null) {
             try {
-                server.clearServices();
                 server.close();
             } catch (RuntimeException ignored) {
             }
-        }
-        if (cb != null) {
-            cb.onFailed(reason);
         }
     }
 }

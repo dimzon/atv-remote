@@ -437,6 +437,11 @@
     <string name="bt_mode_title">Режим Bluetooth</string>
     <string name="bt_mode_classic">Classic HID — клавіатура й миша (ТВ, ПК, телефон)</string>
     <string name="bt_mode_ble">BLE HID + голос — Android TV (ATVV)</string>
+    <string name="ble_address">Ввести Bluetooth-адресу ТВ</string>
+    <string name="ble_link_failed">ТВ не встановив з’єднання BLE. Виберіть телефон у списку аксесуарів ще раз.</string>
+    <string name="ble_voice_unavailable">ТВ не відкрив голосовий канал ATVV. Перевірте з’єднання BLE на ТВ.</string>
+    <string name="ble_hint">Виберіть ТВ за адресою або введіть його Bluetooth-адресу вручну. На ТВ відкрийте пошук аксесуарів і виберіть телефон. Підтвердьте сполучення на телефоні. Для голосового пошуку ТВ має підтримувати ATVV.</string>
+    <string name="ble_waiting">Чекаємо на підключення телефона в меню аксесуарів ТВ…</string>
     <string name="add_bt_remote">Bluetooth-пульт</string>
     <string name="add_device_bt_hint">Клавіатура, миша й медіа-пульт для ТВ, ПК і телефона</string>
     <string name="bt_intro">Телефон стане Bluetooth-клавіатурою, мишею й медіа-пультом. Працює з Android TV, Windows, macOS, Linux, iOS та іншими пристроями з Bluetooth HID без застосунку на цілі.</string>
