@@ -54,7 +54,7 @@ android {
         targetSdk 35
         versionCode ciVersionCode ? ciVersionCode.toInteger() : 1
         versionName ciVersionName ?: '0.1.0'
-        resConfigs 'ru', 'en', 'be', 'uk'
+        resConfigs 'ru', 'en', 'be', 'uk', 'ar', 'es', 'fr', 'zh', 'de', 'kk', 'b+crh', 'he'
     }
 
     signingConfigs {
@@ -165,7 +165,7 @@ tasks.register('validateTranslations') {
 }
 
 // Храповик на захардкоженные строки (порт из Ру-Торчика): новый кириллический строковый
-// литерал в java-исходниках валит сборку, пока строка не уехала в strings.xml (все четыре
+// литерал в java-исходниках валит сборку, пока строка не уехала в strings.xml (во все
 // локали) или не попала в tools/i18n/hardcoded_baseline.txt. Baseline может только сужаться.
 def pythonExe = org.gradle.internal.os.OperatingSystem.current().isWindows() ? 'python' : 'python3'
 
