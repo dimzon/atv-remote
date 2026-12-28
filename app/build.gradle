@@ -2,6 +2,35 @@ plugins {
     id 'com.android.application'
 }
 
+// Базовая локаль в values/ — русская, но Android 7+ (LocaleList) не считает default
+// русским: если в списке языков системы [ru, en], а values-ru нет, выбирается values-en.
+// Генерируем явный values-ru из базового strings.xml, не дублируя строки в репозитории.
+abstract class GenerateRuValues extends DefaultTask {
+    @InputFile
+    abstract RegularFileProperty getSourceFile()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDir()
+
+    @TaskAction
+    void generate() {
+        File dest = new File(outputDir.get().asFile, 'values-ru/strings.xml')
+        dest.parentFile.mkdirs()
+        dest.bytes = sourceFile.get().asFile.bytes
+    }
+}
+
+def generateRuValues = tasks.register('generateRuValues', GenerateRuValues) {
+    sourceFile.set(file('src/main/res/values/strings.xml'))
+    outputDir.set(layout.buildDirectory.dir('generated/ruValues'))
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.sources.res?.addGeneratedSourceDirectory(generateRuValues) { it.outputDir }
+    }
+}
+
 // Подпись по схеме 4PDA-Обновлятора: keystore.properties (gitignored) указывает на
 // keystore/atv-remote.jks, им подписаны и debug, и release. Нет файла — debug падает
 // на стандартный debug-ключ, чтобы проект собирался у свежего клона.
